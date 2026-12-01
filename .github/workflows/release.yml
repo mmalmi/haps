@@ -136,6 +136,7 @@ jobs:
               for name in ('TMPDIR', 'TMP', 'TEMP'):
                   output.write(name + '=' + str(scratch) + '\n')
               output.write('CARGO_HOME=' + str(scratch / 'cargo') + '\n')
+              output.write('RUSTUP_HOME=' + str(scratch / 'rustup') + '\n')
           PY
       - name: Check hosted filesystem capacity before acquiring inputs
         # 4 GiB authenticated Rust staging plus 8 GiB for Cargo caches/targets,

@@ -17,8 +17,12 @@ use nostr_pubsub::{
 use sha2::{Digest, Sha256};
 use std::{
     path::{Path, PathBuf},
+    sync::Arc,
     time::Duration,
 };
+use tokio::sync::OnceCell;
+
+type CachedIndex = Option<(Box<hashtree_client::Client>, Cid)>;
 
 #[derive(Clone)]
 pub struct IndexReader {
@@ -26,6 +30,7 @@ pub struct IndexReader {
     author: String,
     home: PathBuf,
     timeout: Duration,
+    cached: Arc<OnceCell<CachedIndex>>,
 }
 impl IndexReader {
     pub fn new(home: &Path, location: &str, author: &str) -> Self {
@@ -34,6 +39,7 @@ impl IndexReader {
             location: location.into(),
             author: author.into(),
             timeout: Duration::from_secs(3),
+            cached: Arc::new(OnceCell::new()),
         }
     }
     /// Bound the complete index query, including its background reader.
@@ -43,40 +49,49 @@ impl IndexReader {
     }
     async fn read(&self, filters: Vec<Filter>, options: QueryOptions) -> Result<QueryReport> {
         if self.location.starts_with("htree://") || self.location.starts_with("nhash") {
-            let client = hashtree_client::Client::new(
-                hashtree_client::ClientConfig::from_env()?,
-                &self.home.join("cache/transport"),
-            )?;
-            let immutable =
-                self.location.starts_with("htree://nhash") || self.location.starts_with("nhash");
-            let root = if immutable {
-                crate::event_catalog::decode_root(&self.location)?
-            } else {
-                let reference = hashtree_client::Reference::parse(&self.location)?;
-                let (author, _) = reference
-                    .key
-                    .split_once('/')
-                    .context("invalid Hashtree index reference")?;
-                ensure!(
-                    nostr::PublicKey::parse(author)?.to_hex() == self.author,
-                    "index publisher mismatch"
-                );
-                Box::pin(client.resolve_ready(&reference)).await?
-            };
-            let store = client.store();
-            let index = hashtree_nostr::NostrEventStore::new(store.clone());
-            let manifest = index.get_manifest(Some(&root)).await?;
-            if manifest.by_id.is_some() {
-                index.validate_index_root(Some(&root)).await?;
+            let cached = self
+                .cached
+                .get_or_try_init(|| async {
+                    let client = hashtree_client::Client::new(
+                        hashtree_client::ClientConfig::from_env()?,
+                        &self.home.join("cache/transport"),
+                    )?;
+                    let immutable = self.location.starts_with("htree://nhash")
+                        || self.location.starts_with("nhash");
+                    let root = if immutable {
+                        crate::event_catalog::decode_root(&self.location)?
+                    } else {
+                        let reference = hashtree_client::Reference::parse(&self.location)?;
+                        let (author, _) = reference
+                            .key
+                            .split_once('/')
+                            .context("invalid Hashtree index reference")?;
+                        ensure!(
+                            nostr::PublicKey::parse(author)?.to_hex() == self.author,
+                            "index publisher mismatch"
+                        );
+                        Box::pin(client.resolve_ready(&reference)).await?
+                    };
+                    let store = client.store();
+                    let index = hashtree_nostr::NostrEventStore::new(store);
+                    let manifest = index.get_manifest(Some(&root)).await?;
+                    if manifest.by_id.is_some() {
+                        index.validate_index_root(Some(&root)).await?;
+                        return Ok(Some((Box::new(client), root)));
+                    }
+                    ensure!(!immutable, "root is not a Hashtree Nostr event index");
+                    Ok(None)
+                })
+                .await?;
+            if let Some((client, root)) = cached {
                 return Ok(HashtreeNostrIndexEventBus::new(
-                    store,
-                    Some(root),
+                    client.store(),
+                    Some(root.clone()),
                     EventSource::local_index(&self.location),
                 )
                 .query(filters, options)
                 .await?);
             }
-            ensure!(!immutable, "root is not a Hashtree Nostr event index");
             // Older named Haps indexes are directories with signed index.json.
         }
         let repo = Repository::open(&self.location, &self.home.join("cache"))?;

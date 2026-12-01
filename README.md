@@ -1314,8 +1314,7 @@ the hosted job logs; this does not claim bit-for-bit OS or compiler bootstrappin
 
 Each binary-release job has a 35-minute deadline. Native builds use two Cargo
 workers, disable incremental compilation, and clear compiler wrappers and flags.
-On Windows, Cargo's cache and temporary files share the runner's work drive;
-the pinned compiler stays in its normal prefix. Before input acquisition,
+On Windows, Cargo's cache, temporary files, and the pinned compiler share the runner's work drive. Before input acquisition,
 compilation, packaging, artifact transfers, and indexing, capacity checks require
 20 GiB free reserve on every output filesystem, plus the phase's planned growth,
 2 GiB for background writers, and 1 GiB response margin. The build entry plan is

@@ -72,9 +72,13 @@ def require_capacity(paths, planned_bytes, phase, toolchain_root=None):
     return report
 
 
+def rustup_home():
+    return Path(os.environ.get('RUSTUP_HOME', str(Path.home() / '.rustup')))
+
+
 def capacity_paths(work):
     root = Path(__file__).resolve().parents[1]
-    return [work, root, Path.home() / '.rustup',
+    return [work, root, rustup_home(),
             Path(os.environ.get('CARGO_HOME', str(Path.home() / '.cargo'))),
             Path(os.environ.get('CARGO_TARGET_DIR', str(root / 'target'))),
             Path(tempfile.gettempdir())]
@@ -83,7 +87,7 @@ def capacity_paths(work):
 def check_capacity(work, phase, extra_paths=(), planned_bytes=None):
     return require_capacity([*capacity_paths(work), *extra_paths],
                             PHASE_GROWTH[phase] if planned_bytes is None else planned_bytes, phase,
-                            toolchain_root=Path.home() / '.rustup')
+                            toolchain_root=rustup_home())
 
 
 def rust_expansion(archive, root, components):
@@ -202,7 +206,7 @@ def install_rust(lock, work, target=None, bash=None):
     rust = lock['rust']
     # Use an existing trusted-tool root so Haps's unchanged isolation policy can
     # expose this exact compiler to source builds without exposing runner scratch.
-    prefix = (Path.home() / '.rustup' / 'toolchains' / ('haps-pinned-' + rust['version'] + '-' + target)).resolve()
+    prefix = (rustup_home() / 'toolchains' / ('haps-pinned-' + rust['version'] + '-' + target)).resolve()
     if prefix.exists():
         raise ValueError('Pinned toolchain destination already exists; use a fresh CI runner')
     components = ['rustc', 'cargo', 'rust-std-' + target, 'rustfmt-preview', 'clippy-preview']

@@ -48,6 +48,7 @@ jobs:
               for name in ('TMPDIR', 'TMP', 'TEMP'):
                   output.write(name + '=' + str(scratch) + '\n')
               output.write('CARGO_HOME=' + str(scratch / 'cargo') + '\n')
+              output.write('RUSTUP_HOME=' + str(scratch / 'rustup') + '\n')
           PY
       - name: Check hosted filesystem capacity before acquiring inputs
         run: '"$HAPS_CI_PYTHON" scripts/build-inputs.py check-capacity --phase job --work "$RUNNER_TEMP/build-inputs"'

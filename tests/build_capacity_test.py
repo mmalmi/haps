@@ -227,6 +227,15 @@ class BuildCapacity(unittest.TestCase):
         self.execute.assert_called_once()
         self.assertEqual(self.execute.call_args.args[0][0], 'tar')
 
+    def test_rustup_home_override_moves_toolchain_root_without_weakening_reserves(self):
+        custom = self.root / 'work-rustup'
+        with patch.dict(os.environ, RUSTUP_HOME=str(custom)):
+            self.assertEqual(module.rustup_home(), custom)
+            self.assertIn(custom, module.capacity_paths(self.root))
+            with patch.object(module.shutil, 'disk_usage', return_value=SimpleNamespace(free=35 * module.GIB)):
+                result = module.check_capacity(self.root, 'job')
+            self.assertEqual(result['required_free_bytes'], 35 * module.GIB)
+
 
 if __name__ == '__main__':
     unittest.main()
