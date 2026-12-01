@@ -431,6 +431,21 @@ fn model_path_source_url_and_evidence_hardening() {
     let mut bad_reported = evidence("agent-rebuild", &release);
     bad_reported.reviewer.as_mut().unwrap().reported_model = Some("--flag".into());
     assert!(bad_reported.validate().is_err());
+
+    let temp = tempfile::tempdir().unwrap();
+    assert_eq!(
+        read_regular_text(&temp.path().join("missing.txt")).unwrap(),
+        None
+    );
+    let regular = temp.path().join("ok.txt");
+    fs::write(&regular, "hello").unwrap();
+    assert_eq!(
+        read_regular_text(&regular).unwrap().as_deref(),
+        Some("hello")
+    );
+    let oversized = temp.path().join("big.txt");
+    fs::write(&oversized, vec![b'a'; haps::model::MAX_METADATA + 1]).unwrap();
+    assert!(read_regular_text(&oversized).is_err());
 }
 
 #[cfg(unix)]

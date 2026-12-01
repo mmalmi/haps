@@ -216,6 +216,7 @@ enum Update {
 
 #[derive(Default)]
 struct Pending {
+    streaming: bool,
     streams: SelectAll<LocalBoxStream<'static, Result<Update>>>,
     lookups: Vec<(Lookup, Arc<tokio::sync::Semaphore>)>,
     queries: Vec<Vec<Filter>>,
@@ -283,6 +284,7 @@ impl Pending {
         query: &str,
         permits: &Arc<tokio::sync::Semaphore>,
     ) -> Result<()> {
+        let index_timeout = Duration::from_secs(if self.streaming { 15 } else { 3 });
         for source in config.indexes.values() {
             if self.indexes.len() >= 256 {
                 break;
@@ -293,11 +295,10 @@ impl Pending {
             {
                 continue;
             }
-            let reader = Arc::new(haps::index_reader::IndexReader::new(
-                home,
-                &source.location,
-                &source.author,
-            ));
+            let reader = Arc::new(
+                haps::index_reader::IndexReader::new(home, &source.location, &source.author)
+                    .with_timeout(index_timeout),
+            );
             self.lookup(
                 Lookup::default()
                     .index(&format!("{}:{}", source.author, source.location), reader)?,
@@ -503,7 +504,10 @@ pub(super) async fn run(
     // A snapshot has one network budget, including queued follow-up queries.
     // Streaming callers already receive ready rows and can keep discovering.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
-    let mut pending = Pending::default();
+    let mut pending = Pending {
+        streaming,
+        ..Default::default()
+    };
     // Do not wait for relay setup before starting independent index readers.
     if networking_enabled(config) {
         let home = home.to_path_buf();
