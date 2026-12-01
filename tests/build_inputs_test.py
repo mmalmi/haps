@@ -134,7 +134,10 @@ class BuildInputs(unittest.TestCase):
                     patch.object(module, 'rust_expansion', return_value=(1024, 512)) as expand, \
                     patch.object(module.subprocess, 'run', side_effect=fake_run), \
                     patch.object(module.subprocess, 'check_output', side_effect=['rustc 1.99.1 (x)', 'cargo 1.99.1 (x)']), \
-                    patch.object(module, 'prepare_rust_helpers'):
+                    patch.object(module, 'prepare_rust_helpers'), \
+                    patch.dict(module.os.environ, {}, clear=False):
+                module.os.environ.pop('GITHUB_PATH', None)
+                module.os.environ.pop('GITHUB_ENV', None)
                 module.install_rust(lock, root, bash='bash', release_only=True)
             self.assertEqual(expand.call_args.args[2], ['rustc', 'cargo', 'rust-std-fixture'])
             self.assertEqual(commands[0][:5], ['tar', '--exclude', 'rust-1.99.1-fixture/rust-docs',
