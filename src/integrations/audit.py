@@ -62,7 +62,8 @@ def agents():
     available = [name for name in ('codex', 'claude') if executable(name)]
     default = Path.home() / '.config/omarchy/defaults/agent'
     if default.is_file():
-        preferred = default.read_text()[:100].strip()
+        with default.open() as file:
+            preferred = file.read(100).strip()
         if preferred in available:
             available.remove(preferred)
             available.insert(0, preferred)
@@ -73,8 +74,11 @@ class SourceSnapshot:
     """Read only pinned Git objects. Agent-selected paths never access the host filesystem."""
     def __init__(self, root, recipe):
         self.root, self.recipe = root, recipe
-        self.env = dict(os.environ, GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull)
-        for key in ('GIT_CONFIG_COUNT', 'GIT_CONFIG_PARAMETERS', 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE'):
+        self.env = dict(os.environ, GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull,
+                        GIT_NO_REPLACE_OBJECTS='1', GIT_TERMINAL_PROMPT='0')
+        for key in ('GIT_CONFIG_COUNT', 'GIT_CONFIG_PARAMETERS', 'GIT_DIR', 'GIT_COMMON_DIR',
+                    'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY',
+                    'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_SHALLOW_FILE', 'GIT_EXTERNAL_DIFF'):
             self.env.pop(key, None)
         self.entries, self.files, self.size = {}, {}, 0
         self.inspected_bytes = 0
@@ -245,6 +249,8 @@ def review_once(root, recipe, agent, model=None, snapshot=None, observations="",
             if not planning:
                 args += ['--allowedTools', 'WebFetch,WebSearch']
         if model:
+            if model.startswith('-') or len(model) > 200 or any(ord(c) < 32 for c in model):
+                raise ValueError('invalid audit model')
             args += ['--model', model]
         # Files avoid pipe deadlocks and keep oversized agent output out of RAM.
         with (work / 'prompt').open('w+') as stdin, (work / 'stdout').open('w+') as stdout, (work / 'stderr').open('w+') as stderr:

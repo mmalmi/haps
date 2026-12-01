@@ -145,26 +145,18 @@ main() {
     cp -R "$tmp/payload/." "$stage/"
     chmod 755 "$stage/haps"
     bundle_name=${stage##*/}
-    link_stage=$(mktemp "$bin_dir/.haps-link.XXXXXXXX")
-    rm -f "$link_stage"
-    ln -s ".haps/$bundle_name/haps" "$link_stage"
-    mv -f "$link_stage" "$bin_dir/haps"
-    link_stage=
+    swap_link ".haps/$bundle_name/haps" "$bin_dir/haps"
     # Keep the previous bundle available for recovery. Only replace helper links
     # we own; separate Cargo, Homebrew, or system installations stay in place.
     stage=
     if [ "$bundled" = true ]; then
         for tool in htree git-remote-htree; do
             managed=false
-            case "$(readlink "$bin_dir/$tool" 2>/dev/null || true)" in
-                .haps/*/libexec/"$tool") managed=true ;;
-            esac
+            if managed_helper "$bin_dir/$tool" "$tool"; then
+                managed=true
+            fi
             if [ "$managed" = true ] || { [ ! -e "$bin_dir/$tool" ] && [ ! -L "$bin_dir/$tool" ] && ! command -v "$tool" >/dev/null 2>&1; }; then
-                link_stage=$(mktemp "$bin_dir/.haps-link.XXXXXXXX")
-                rm -f "$link_stage"
-                ln -s ".haps/$bundle_name/libexec/$tool" "$link_stage"
-                mv -f "$link_stage" "$bin_dir/$tool"
-                link_stage=
+                swap_link ".haps/$bundle_name/libexec/$tool" "$bin_dir/$tool"
             fi
         done
         printf 'Included htree and git-remote-htree; existing tools were preserved.\n'
@@ -173,13 +165,32 @@ main() {
     path_notice
 }
 
+swap_link() {
+    link_stage=$(mktemp -d "$bin_dir/.haps-link.XXXXXXXX")
+    ln -s "$1" "$link_stage/link"
+    mv -f "$link_stage/link" "$2"
+    rmdir "$link_stage"
+    link_stage=
+}
+managed_bundle() {
+    case "$2" in ''|.|..|*/*) return 1 ;; esac
+    [ ! -L "$1/.haps" ] && [ ! -L "$1/.haps/$2" ]
+}
 managed_install() {
     owned_link=$(readlink "$1" 2>/dev/null || true)
     case "$owned_link" in
         .haps/*/haps)
             owned_bundle=${owned_link#.haps/}; owned_bundle=${owned_bundle%/haps}
-            case "$owned_bundle" in ''|.|..|*/*) return 1 ;; esac
-            [ ! -L "${1%/*}/.haps" ] && [ ! -L "${1%/*}/.haps/$owned_bundle" ] ;;
+            managed_bundle "${1%/*}" "$owned_bundle" ;;
+        *) return 1 ;;
+    esac
+}
+managed_helper() {
+    owned_link=$(readlink "$1" 2>/dev/null || true)
+    case "$owned_link" in
+        .haps/*/libexec/"$2")
+            owned_bundle=${owned_link#.haps/}; owned_bundle=${owned_bundle%/libexec/"$2"}
+            managed_bundle "${1%/*}" "$owned_bundle" ;;
         *) return 1 ;;
     esac
 }
@@ -221,7 +232,7 @@ fetch() {
         --tlsv1.2 --retry 2 --connect-timeout 10 --max-time 180 "$1" -o "$2"
 }
 cleanup() {
-    [ -z "${link_stage:-}" ] || rm -f "$link_stage"
+    [ -z "${link_stage:-}" ] || rm -rf "$link_stage"
     [ -z "${stage:-}" ] || rm -rf "$stage"
     [ -z "${tmp:-}" ] || rm -rf "$tmp"
 }

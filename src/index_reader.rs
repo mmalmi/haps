@@ -53,7 +53,10 @@ impl IndexReader {
                 crate::event_catalog::decode_root(&self.location)?
             } else {
                 let reference = hashtree_client::Reference::parse(&self.location)?;
-                let (author, _) = reference.key.split_once('/').unwrap();
+                let (author, _) = reference
+                    .key
+                    .split_once('/')
+                    .context("invalid Hashtree index reference")?;
                 ensure!(
                     nostr::PublicKey::parse(author)?.to_hex() == self.author,
                     "index publisher mismatch"

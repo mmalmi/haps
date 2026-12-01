@@ -6,10 +6,12 @@ from pathlib import Path
 import shutil
 import subprocess
 import tarfile
+import tempfile
 import urllib.request
 import zipfile
 
 ROOT = Path(__file__).resolve().parent
+MAX_ARCHIVE_BYTES = 256 * 1024 * 1024
 
 def check_release():
     """Fail before building if companions are not publicly downloadable."""
@@ -33,9 +35,26 @@ def stage_helpers(target, destination, cache):
     archive = cache / asset['name']
     if not archive.exists():
         url = f'https://github.com/mmalmi/hashtree/releases/download/{lock["tag"]}/{asset["name"]}'
-        with urllib.request.urlopen(url, timeout=120) as response, archive.open('wb') as output:
-            shutil.copyfileobj(response, output)
-    if hashlib.sha256(archive.read_bytes()).hexdigest() != asset['sha256']:
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=cache, delete=False) as output:
+                temporary = Path(output.name)
+                digest = hashlib.sha256()
+                total = 0
+                with urllib.request.urlopen(url, timeout=120) as response:
+                    while chunk := response.read(1024 * 1024):
+                        total += len(chunk)
+                        if total > MAX_ARCHIVE_BYTES:
+                            raise ValueError('Hashtree archive exceeds download size limit')
+                        digest.update(chunk)
+                        output.write(chunk)
+            if digest.hexdigest() != asset['sha256']:
+                raise ValueError('Hashtree archive checksum mismatch')
+            temporary.replace(archive)
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+    if archive.stat().st_size > MAX_ARCHIVE_BYTES or hashlib.sha256(archive.read_bytes()).hexdigest() != asset['sha256']:
         raise ValueError('Hashtree archive checksum mismatch')
     suffix = '.exe' if 'windows' in target else ''
     destination.mkdir(parents=True, exist_ok=True)

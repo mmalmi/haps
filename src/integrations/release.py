@@ -3,7 +3,6 @@ import hashlib
 import json
 from pathlib import Path, PurePosixPath
 import re
-import shutil
 import stat
 import sys
 import tarfile
@@ -74,9 +73,14 @@ def unpack(archive, destination):
         if size < 0 or total > MAX_BYTES or count > MAX_FILES:
             raise ValueError('archive exceeds package limits')
         path.parent.mkdir(parents=True, exist_ok=True)
+        written = 0
         with path.open('xb') as file:
-            shutil.copyfileobj(stream, file, 1024 * 1024)
-        if path.stat().st_size != size:
+            while chunk := stream.read(1024 * 1024):
+                written += len(chunk)
+                if written > size or (total - size + written) > MAX_BYTES:
+                    raise ValueError('archive member exceeds declared or package size limit')
+                file.write(chunk)
+        if written != size:
             raise ValueError('truncated archive member')
         path.chmod(0o755 if mode & 0o111 else 0o644)
 
@@ -92,7 +96,7 @@ def unpack(archive, destination):
                 size = int(header[48:58])
                 if size < 0 or size > MAX_BYTES:
                     raise ValueError('invalid ar member size')
-                if name.startswith('data.tar'):
+                if re.fullmatch(r'data\.tar(?:\.(?:gz|xz|bz2|zst))?', name):
                     import tempfile
                     with tempfile.TemporaryDirectory() as temp:
                         data = Path(temp) / name

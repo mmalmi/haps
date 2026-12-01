@@ -44,9 +44,12 @@ impl Installation {
                     self.progress.advance(chunk.len() as u64, 0);
                 }
                 ensure!(written == file.size, "incomplete file: {}", file.path);
-                // Check existence even for empty files: a missing root must not masquerade as empty content.
-                use hashtree_core::Store;
-                ensure!(repo.store.has(&cid.hash).await?, "file root is unavailable");
+                // Check existence for empty files: a missing root must not masquerade as empty content.
+                // Non-empty files already read and verified bytes from their content root above.
+                if file.size == 0 {
+                    use hashtree_core::Store;
+                    ensure!(repo.store.has(&cid.hash).await?, "file root is unavailable");
+                }
                 #[cfg(unix)]
                 {
                     use std::os::unix::fs::PermissionsExt;
@@ -54,7 +57,10 @@ impl Installation {
                         if file.executable { 0o755 } else { 0o644 },
                     ))?;
                 }
-                destination.sync_all()?;
+                // On macOS, File::sync_data invokes F_FULLFSYNC per file (flushing the entire
+                // drive write cache N times); sync once on the activated directory below instead.
+                #[cfg(not(target_os = "macos"))]
+                destination.sync_data()?;
                 self.progress.advance(0, 1);
                 Ok(())
             })
@@ -67,6 +73,8 @@ impl Installation {
             fs::remove_dir_all(&final_dir)?;
         }
         fs::rename(stage.path(), &final_dir)?;
+        #[cfg(target_os = "macos")]
+        fs::File::open(&final_dir)?.sync_all()?;
         Ok(())
     }
 }

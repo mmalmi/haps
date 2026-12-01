@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import subprocess
@@ -79,7 +80,8 @@ def configure(home, args):
         print(policy.read_text() if policy.exists() else 'Automatic source scans are disabled.')
     else:
         rules, scanner = args
-        content = Path(rules).read_bytes()
+        with Path(rules).open('rb') as file:
+            content = file.read(MAX_OUTPUT + 1)
         if not content or len(content) > MAX_OUTPUT:
             raise ValueError('rules must be a nonempty local file of at most 32 MiB')
         if not Path(scanner).is_absolute():
@@ -99,7 +101,19 @@ def configure(home, args):
               'Reports stay private. Add --attest-scan to build --execute --install to share its passing result.')
 
 
+def git_env():
+    env = dict(os.environ, GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull,
+               GIT_NO_REPLACE_OBJECTS='1', GIT_TERMINAL_PROMPT='0')
+    for key in ('GIT_CONFIG_COUNT', 'GIT_CONFIG_PARAMETERS', 'GIT_DIR', 'GIT_COMMON_DIR',
+                'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY',
+                'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_SHALLOW_FILE', 'GIT_EXTERNAL_DIFF'):
+        env.pop(key, None)
+    return env
+
+
 def scan(home, root, revision):
+    if not re.fullmatch(r'[0-9a-fA-F]{40}|[0-9a-fA-F]{64}', revision):
+        raise ValueError('invalid source revision')
     directory = private_dir(home / 'security')
     policy = json.loads((directory / 'policy.json').read_text())
     if policy.get('schema') != 1:
@@ -112,7 +126,9 @@ def scan(home, root, revision):
         raise ValueError('configured rules changed; enable the intended rules again')
     # Only committed regular files go to the scanner. Unfetched submodules and
     # symlinks are incomplete coverage, never a passing scan.
-    entries = subprocess.check_output(['git', '-C', str(root), 'ls-files', '--stage', '-z']).split(b'\0')
+    entries = subprocess.check_output(
+        ['git', '-C', str(root), 'ls-files', '--stage', '-z'], env=git_env(), timeout=60
+    ).split(b'\0')
     paths = []
     for entry in filter(None, entries):
         metadata, raw = entry.split(b'\t', 1)
@@ -128,10 +144,11 @@ def scan(home, root, revision):
         temporary = Path(temporary)
         source = temporary / 'source'
         source.mkdir()
+        resolved_root = root.resolve()
         size = 0
         for relative in paths:
             original = root / relative
-            if original.is_symlink() or not original.resolve().is_relative_to(root.resolve()):
+            if original.is_symlink() or not original.resolve().is_relative_to(resolved_root):
                 raise ValueError('source path escapes checkout')
             size += original.stat().st_size
             if size > 1024**3:
@@ -163,14 +180,17 @@ def scan(home, root, revision):
         if result['results']:
             raise ValueError(f'{len(result["results"])} finding(s); private report: {report_path}')
         scanned = result.get('paths', {}).get('scanned', [])
+        path_set = set(paths)
+        resolved_source = source.resolve()
         scanned_paths = set()
         for name in scanned:
             path = Path(name)
             path = path if path.is_absolute() else temporary / path
-            if not path.resolve().is_relative_to(source.resolve()):
+            resolved = path.resolve()
+            if not resolved.is_relative_to(resolved_source):
                 raise ValueError('scanner reported a path outside the source')
-            relative = path.resolve().relative_to(source.resolve())
-            if relative in paths and relative.name != '.semgrepignore':
+            relative = resolved.relative_to(resolved_source)
+            if relative in path_set and relative.name != '.semgrepignore':
                 scanned_paths.add(str(relative))
         if not scanned_paths or not result.get('version'):
             raise ValueError('scanner did not analyze any source files or identify its version')

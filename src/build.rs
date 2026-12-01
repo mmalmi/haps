@@ -4,7 +4,7 @@ mod artifacts;
 pub mod manifest;
 pub mod sandbox;
 
-use crate::model::{MAX_METADATA, PackageSpec, SourceInfo, safe_path, target};
+use crate::model::{PackageSpec, SourceInfo, read_text, safe_path, target};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -65,12 +65,15 @@ pub(crate) fn git() -> Command {
         .env_remove("GIT_CONFIG_COUNT")
         .env_remove("GIT_CONFIG_PARAMETERS")
         .env_remove("GIT_DIR")
+        .env_remove("GIT_COMMON_DIR")
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_INDEX_FILE")
         .env_remove("GIT_OBJECT_DIRECTORY")
         .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES")
         .env_remove("GIT_SHALLOW_FILE")
+        .env_remove("GIT_EXTERNAL_DIFF")
         .env("GIT_NO_REPLACE_OBJECTS", "1")
+        .env("GIT_TERMINAL_PROMPT", "0")
         .args([
             "-c",
             "protocol.ext.allow=never",
@@ -244,12 +247,7 @@ impl SourceCheckout {
                 path.starts_with(root.canonicalize()?),
                 "recipe escapes checkout"
             );
-            ensure!(
-                fs::metadata(&path)?.len() <= MAX_METADATA as u64,
-                "build recipe is too large"
-            );
-            let document =
-                manifest::Manifest::select(&fs::read_to_string(path)?, target(), package)?;
+            let document = manifest::Manifest::select(&read_text(&path)?, target(), package)?;
             if let Some(build) = document.build {
                 return Ok(Some(Recipe {
                     package: document.package,

@@ -202,7 +202,7 @@ impl Installation {
             // Migrate only an exact launcher previously generated for this signed
             // release. User edits still fail the transaction's ownership check.
             if let Some(previous) = old.as_ref().or(new.as_ref()) {
-                let existing = fs::read_to_string(&path).ok();
+                let existing = read_regular_text(&path).ok().flatten();
                 for legacy in
                     crate::desktop::previous_entries(previous, &self.version_dir(previous))?
                         .into_iter()

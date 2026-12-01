@@ -145,17 +145,23 @@ pub(crate) fn validate_location(location: &str) -> Result<()> {
 }
 
 fn retained(event: &Event) -> bool {
-    if serde_json::to_vec(event).map_or(true, |bytes| bytes.len() > 32_768) {
+    let index_kind = crate::event_catalog::INDEX_KIND;
+    if event.kind != SOFTWARE_KIND && event.kind != APP_KIND && event.kind != index_kind {
         return false;
     }
-    if event.created_at.as_secs() > nostr::Timestamp::now().as_secs().saturating_add(600) {
+    if event.created_at.as_secs() > nostr::Timestamp::now().as_secs().saturating_add(600)
+        || serde_json::to_vec(event).map_or(true, |bytes| bytes.len() > 32_768)
+    {
         return false;
     }
     if event.kind == SOFTWARE_KIND {
-        return Announcement::verify(event.clone()).is_ok();
+        Announcement::verify(event.clone()).is_ok()
+    } else if event.kind == index_kind {
+        crate::event_catalog::IndexAnnouncement::verify(event.clone()).is_ok()
+    } else {
+        Release::verify(event.clone()).is_ok()
+            || crate::event_catalog::IndexAnnouncement::verify(event.clone()).is_ok()
     }
-    crate::event_catalog::IndexAnnouncement::verify(event.clone()).is_ok()
-        || (event.kind == APP_KIND && Release::verify(event.clone()).is_ok())
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -221,6 +227,20 @@ impl Discovery {
         events: impl IntoIterator<Item = Event>,
         replace: bool,
     ) -> Result<usize> {
+        // Bound work on untrusted streams while preventing invalid/unrelated
+        // events from starving valid discovery records out of the retention cap.
+        let mut incoming = BTreeMap::new();
+        for event in events.into_iter().take(LIMIT * 8) {
+            if incoming.len() >= LIMIT {
+                break;
+            }
+            if !incoming.contains_key(&event.id) && retained(&event) {
+                incoming.insert(event.id, event);
+            }
+        }
+        if incoming.is_empty() && !replace {
+            return Ok(0);
+        }
         let mut state = self.cache.lock().await;
         let previous = cached_events(&state, vec![Filter::new()]).await?;
         let mut merged: BTreeMap<_, _> = previous
@@ -229,9 +249,9 @@ impl Discovery {
             .map(|event| (event.id, event.clone()))
             .collect();
         let mut count = 0;
-        for event in events.into_iter().take(LIMIT) {
-            if retained(&event) && !merged.contains_key(&event.id) {
-                merged.insert(event.id, event);
+        for (id, event) in incoming {
+            if let std::collections::btree_map::Entry::Vacant(slot) = merged.entry(id) {
+                slot.insert(event);
                 count += 1;
             }
         }
@@ -365,33 +385,37 @@ impl Discovery {
         } else {
             filter = filter.hashtag("haps");
         }
-        let mut events = lookup.query(vec![filter]).await?;
-        if let Some(query) = query {
-            // NIP-50 searches event content, but package names are in `d` tags.
-            // Match the bounded package metadata locally, including queries
-            // whose words span the name and description, before fetching releases.
-            events.retain(|event| {
-                let Ok(announcement) = Announcement::verify(event.clone()) else {
-                    return false;
-                };
+        let mut announcements = Vec::new();
+        for event in lookup.query(vec![filter]).await? {
+            let Ok(announcement) = Announcement::verify(event) else {
+                continue;
+            };
+            if let Some(query) = query {
+                // NIP-50 searches event content, but package names are in `d` tags.
+                // Match the bounded package metadata locally, including queries
+                // whose words span the name and description, before fetching releases.
                 let description = announcement
                     .head
                     .as_ref()
                     .map(|head| head.description.as_str())
-                    .unwrap_or(&event.content);
+                    .unwrap_or(&announcement.event.content);
                 let text = format!("{} {description}", announcement.name).to_lowercase();
-                query
+                if !query
                     .split_whitespace()
                     .all(|term| text.contains(&term.to_lowercase()))
-            });
+                {
+                    continue;
+                }
+            }
+            announcements.push(announcement);
         }
-        let ids: Vec<_> = events
+        let ids: Vec<_> = announcements
             .iter()
-            .filter_map(|event| Announcement::verify(event.clone()).ok())
-            .filter_map(|a| a.head)
-            .flat_map(|head| head.releases.into_iter())
+            .filter_map(|announcement| announcement.head.as_ref())
+            .flat_map(|head| head.releases.iter())
             .filter_map(|pointer| nostr::EventId::from_hex(&pointer.id).ok())
             .collect();
+        let mut events: Vec<_> = announcements.into_iter().map(|a| a.event).collect();
         if !ids.is_empty() {
             events.extend(
                 lookup

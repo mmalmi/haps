@@ -88,7 +88,7 @@ pub(super) async fn install(
             .get(&candidate.release.identity())
             .map_or(0, |r| r.minimum_attestations),
     );
-    use std::io::IsTerminal;
+    let interactive = is_interactive(non_interactive || json);
     let requested =
         audit || audit_review.audit_agent.is_some() || audit_review.audit_model.is_some();
     let enough = trust.audits(&candidate.release).len() >= require_attestations;
@@ -100,10 +100,7 @@ pub(super) async fn install(
         && !requested
         && !reuse_review
         && !allow_unaudited
-        && !non_interactive
-        && !json
-        && std::io::stdin().is_terminal()
-        && std::io::stderr().is_terminal()
+        && interactive
         && !enough
         && candidate.release.data.package.source.is_some()
     {
@@ -166,10 +163,7 @@ pub(super) async fn install(
                     trust,
                     &candidate.release,
                     &error,
-                    !non_interactive
-                        && !json
-                        && std::io::stdin().is_terminal()
-                        && std::io::stderr().is_terminal(),
+                    interactive,
                 )
                 .await
                 {
@@ -202,16 +196,7 @@ pub(super) async fn install(
         },
     )
     .await?;
-    if !trust.socially_trusted(&candidate.release) {
-        eprintln!(
-            "Warning: {} is not authored or vouched for by your social graph (or its author/vouchers are overmuted); proceeding with your explicit choice.",
-            release_label(&candidate.release, &config.aliases)
-        );
-    }
-    if !json {
-        print_install_start(&candidate.release, trust, &config.aliases);
-    }
-    cli_dependencies::install(
+    install_authorized_candidate(
         home,
         config,
         trust,
@@ -232,6 +217,7 @@ pub(super) async fn install(
         },
         allow_untrusted,
         &pinned_candidates,
+        json,
     )
     .await?;
     progress.clear();

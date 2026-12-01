@@ -74,7 +74,7 @@ pub fn verify(event: &Event) -> Result<Scope> {
     );
     ensure!(event.tags.len() <= 64, "too many comment tags");
     ensure!(
-        event.created_at.as_secs() <= nostr::Timestamp::now().as_secs() + 300,
+        event.created_at.as_secs() <= nostr::Timestamp::now().as_secs().saturating_add(300),
         "comment is too far in the future"
     );
     for name in ["K", "P", "k"] {
@@ -103,13 +103,18 @@ pub fn verify(event: &Event) -> Result<Scope> {
     let root = scope_of_target(&extract_root(event).context("comment root is missing")?)?;
     // NIP-22 addressable parents include both `a` and a concrete `e`. The
     // nostr helper prefers `e`; validate the stable address first in that case.
-    let address_parent = event.tags.iter().find_map(|tag| {
-        let values = tag.as_slice();
-        (values.first().is_some_and(|v| v == "a"))
-            .then(|| values.get(1))
-            .flatten()
-    });
-    if let Some(address) = address_parent {
+    let address_parents: Vec<_> = event
+        .tags
+        .iter()
+        .filter_map(|tag| {
+            let values = tag.as_slice();
+            (values.first().is_some_and(|v| v == "a"))
+                .then(|| values.get(1))
+                .flatten()
+        })
+        .collect();
+    ensure!(address_parents.len() <= 1, "ambiguous comment a tag");
+    if let Some(address) = address_parents.first() {
         let coordinate = nostr::nips::nip01::Coordinate::parse(address)?;
         let parent = CommentTarget::coordinate(std::borrow::Cow::Owned(coordinate), None);
         ensure!(
@@ -182,30 +187,34 @@ pub fn create(
 
 #[derive(Default)]
 pub struct Comments {
-    events: BTreeMap<EventId, Event>,
+    events: BTreeMap<EventId, (Event, Scope)>,
 }
 
 impl Comments {
     pub fn ingest(&mut self, event: Event) -> Result<()> {
-        verify(&event)?;
+        let scope = verify(&event)?;
         ensure!(
             self.events.len() < 10_000 || self.events.contains_key(&event.id),
             "comment limit exceeded"
         );
-        self.events.insert(event.id, event);
+        self.events.insert(event.id, (event, scope));
         Ok(())
     }
     pub fn get(&self, id: &EventId) -> Option<&Event> {
-        self.events.get(id)
+        self.events.get(id).map(|(event, _)| event)
     }
     pub fn events(&self) -> Vec<Event> {
-        self.events.values().cloned().collect()
+        self.events
+            .values()
+            .map(|(event, _)| event.clone())
+            .collect()
     }
     pub fn thread(&self, scope: &Scope) -> Vec<&Event> {
         let mut events: Vec<_> = self
             .events
             .values()
-            .filter(|event| verify(event).as_ref().is_ok_and(|s| s == scope))
+            .filter(|(_, event_scope)| event_scope == scope)
+            .map(|(event, _)| event)
             .collect();
         events.sort_by_key(|e| (e.created_at, e.id));
         events

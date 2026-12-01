@@ -106,6 +106,23 @@ print(json.dumps(result))
         with patch.object(security, 'MAX_OUTPUT', 64):
             with self.assertRaisesRegex(ValueError, 'output exceeded'):
                 security.run_scanner([sys.executable, '-c', 'print("x"*100)'], directory, 30)
+            big_rules = self.root / 'big-rules.yaml'
+            big_rules.write_text('x' * 128)
+            with self.assertRaisesRegex(ValueError, 'at most 32 MiB'):
+                security.configure(self.root / 'big-home', [str(big_rules), str(self.scanner)])
+
+    def test_rejects_invalid_revision_and_ignores_polluted_git_env(self):
+        for bad_rev in ('../escape', 'not-a-hash', 'a' * 39):
+            with self.assertRaisesRegex(ValueError, 'invalid source revision'):
+                security.scan(self.home, self.repo, bad_rev)
+        with patch.dict(os.environ, {
+            'GIT_DIR': str(self.root / 'nonexistent-git-dir'),
+            'GIT_WORK_TREE': str(self.root),
+            'GIT_INDEX_FILE': str(self.root / 'bad-index'),
+            'GIT_EXTERNAL_DIFF': '/bin/false',
+        }):
+            report = json.loads(self.capture(security.scan, self.home, self.repo, self.revision))
+            self.assertEqual(report['source_commit'], self.revision)
 
     def test_source_build_gate_and_explicit_signed_scan(self):
         self.assertTrue(BINARY.exists(), 'build haps before integration tests')

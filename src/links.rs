@@ -1,5 +1,5 @@
 //! Explicit, owned launchers that follow package update and rollback receipts.
-use crate::model::{Release, read_json};
+use crate::model::{Release, read_json, read_regular_text};
 use anyhow::{Context, Result, ensure};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -195,28 +195,19 @@ fn transaction_inner(
     for name in names {
         let path = directory.join(name);
         // Only the migration path admits the exact active installer symlink.
-        if let Ok(meta) = fs::symlink_metadata(&path) {
-            let installer_target = installer_targets.and_then(|targets| targets.get(name));
-            if meta.is_symlink() && installer_target.is_some() {
-                let target = fs::read_link(&path)?;
-                ensure!(
-                    Some(&target) == installer_target,
-                    "installer command changed during the update"
-                );
-                changes.push((path, Previous::Symlink(target), after.get(name)));
-                continue;
-            }
+        let installer_target = installer_targets.and_then(|targets| targets.get(name));
+        if installer_target.is_some()
+            && fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_symlink())
+        {
+            let target = fs::read_link(&path)?;
             ensure!(
-                meta.is_file(),
-                "launcher is not an owned regular file: {}",
-                path.display()
+                Some(&target) == installer_target,
+                "installer command changed during the update"
             );
+            changes.push((path, Previous::Symlink(target), after.get(name)));
+            continue;
         }
-        let current = match fs::read_to_string(&path) {
-            Ok(text) => Some(text),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => return Err(e.into()),
-        };
+        let current = read_regular_text(&path)?;
         ensure!(
             current.is_none()
                 || current.as_ref() == before.get(name)

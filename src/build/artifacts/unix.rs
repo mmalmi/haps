@@ -82,6 +82,7 @@ pub(super) fn names(directory: &File) -> Result<impl Iterator<Item = Result<OsSt
 }
 
 pub(super) fn copy_file(input: File, destination: &Path, metadata: &Metadata) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
     let mut output = File::create_new(destination)?;
     // Read the opened inode, never reopen its pathname. A changing file cannot
     // bypass the package byte budget or keep the parent copying indefinitely.
@@ -93,7 +94,13 @@ pub(super) fn copy_file(input: File, destination: &Path, metadata: &Metadata) ->
         copied == metadata.len(),
         "build artifact changed size during collection"
     );
-    output.set_permissions(metadata.permissions())?;
+    // Preserve only the executable bit; never propagate setuid/setgid or unreadable modes.
+    let mode = if metadata.permissions().mode() & 0o111 != 0 {
+        0o755
+    } else {
+        0o644
+    };
+    output.set_permissions(std::fs::Permissions::from_mode(mode))?;
     Ok(())
 }
 
@@ -199,5 +206,29 @@ mod tests {
         let metadata = input.metadata().unwrap();
         assert!(copy_file(input, &output, &metadata).is_err());
         assert_eq!(fs::read_to_string(output).unwrap(), "existing output");
+    }
+
+    #[test]
+    fn normalizes_copied_permissions_without_special_bits() {
+        use std::os::unix::fs::PermissionsExt;
+        let (temp, root, _outside) = fixture();
+        for (source_mode, expected_mode) in [
+            (0o4755, 0o755),
+            (0o2711, 0o755),
+            (0o2644, 0o644),
+            (0o0600, 0o644),
+        ] {
+            let source = root.join(format!("mode-{source_mode:o}"));
+            let output = temp.path().join(format!("out-{source_mode:o}"));
+            fs::write(&source, "artifact").unwrap();
+            fs::set_permissions(&source, fs::Permissions::from_mode(source_mode)).unwrap();
+            let input = File::open(&source).unwrap();
+            let metadata = input.metadata().unwrap();
+            copy_file(input, &output, &metadata).unwrap();
+            assert_eq!(
+                fs::metadata(&output).unwrap().permissions().mode() & 0o7777,
+                expected_mode
+            );
+        }
     }
 }

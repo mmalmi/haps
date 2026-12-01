@@ -29,52 +29,103 @@ fn matches(query: &str, name: &str, description: &str) -> bool {
 #[derive(Default)]
 struct Results {
     heads: BTreeMap<(String, String), Announcement>,
-    events: BTreeMap<EventId, Event>,
+    releases: BTreeMap<EventId, Release>,
     indexes: BTreeMap<(String, String), IndexAnnouncement>,
     catalogs: BTreeMap<(String, String), Vec<Release>>,
     seen: BTreeSet<EventId>,
 }
 
 impl Results {
-    fn ingest(&mut self, events: &[Event], trust: &mut Trust) {
+    fn ingest(&mut self, events: &[Event], trust: &mut Trust) -> (Vec<Event>, bool) {
+        let now_limit = Timestamp::now().as_secs().saturating_add(300);
+        let fact_kind = Kind::from(nostr_identity::FACT_SNAPSHOT_KIND);
+        let mut discovery_events = Vec::new();
+        let mut trust_events = Vec::new();
         for event in events {
             if self.seen.len() >= 10_000 || self.seen.contains(&event.id) {
                 continue;
             }
-            if event.verify().is_err()
-                || event.created_at.as_secs() > Timestamp::now().as_secs().saturating_add(300)
+            let relevant_kind = event.kind == SOFTWARE_KIND
+                || event.kind == INDEX_KIND
+                || event.kind == APP_KIND
+                || event.kind == Kind::ContactList
+                || event.kind == Kind::MuteList
+                || event.kind == fact_kind;
+            if !relevant_kind
+                || event.created_at.as_secs() > now_limit
                 || serde_json::to_vec(event).map_or(true, |bytes| bytes.len() > 32_768)
             {
                 continue;
             }
-            self.seen.insert(event.id);
-            if let Ok(head) = Announcement::verify(event.clone()) {
-                let key = (head.author(), head.name.clone());
-                if self
-                    .heads
-                    .get(&key)
-                    .is_none_or(|old| newer(event, &old.event))
-                {
-                    self.heads.insert(key, head);
+            if event.kind == SOFTWARE_KIND {
+                if let Ok(head) = Announcement::verify(event.clone()) {
+                    self.seen.insert(event.id);
+                    let key = (head.author(), head.name.clone());
+                    if self
+                        .heads
+                        .get(&key)
+                        .is_none_or(|old| newer(event, &old.event))
+                    {
+                        self.heads.insert(key, head);
+                    }
+                    discovery_events.push(event.clone());
                 }
-            } else if let Ok(index) = IndexAnnouncement::verify(event.clone()) {
-                let key = (event.pubkey.to_hex(), tag_value(event, "d").unwrap().into());
-                if self
-                    .indexes
-                    .get(&key)
-                    .is_none_or(|old| newer(event, &old.event))
-                {
-                    self.indexes.insert(key, index);
+            } else if event.kind == INDEX_KIND {
+                if let Ok(index) = IndexAnnouncement::verify(event.clone()) {
+                    self.seen.insert(event.id);
+                    self.record_index(index);
+                    discovery_events.push(event.clone());
                 }
-            } else if Release::verify(event.clone()).is_ok() {
-                self.events.insert(event.id, event.clone());
-            } else if (event.kind == Kind::ContactList
+            } else if event.kind == APP_KIND {
+                if let Ok(release) = Release::verify(event.clone()) {
+                    self.seen.insert(event.id);
+                    self.releases.insert(event.id, release);
+                    discovery_events.push(event.clone());
+                } else if let Ok(index) = IndexAnnouncement::verify(event.clone()) {
+                    self.seen.insert(event.id);
+                    self.record_index(index);
+                    discovery_events.push(event.clone());
+                } else if tag_value(event, "d").is_ok_and(|d| d.starts_with("haps/attestation/")) {
+                    trust_events.push(event.clone());
+                }
+            } else if event.kind == Kind::ContactList
                 || event.kind == Kind::MuteList
-                || parse_attestation(event).is_ok())
-                && let Err(error) = trust.ingest(event.clone())
+                || event.kind == fact_kind
             {
-                eprintln!("Invalid social event: {error:#}");
+                trust_events.push(event.clone());
             }
+        }
+        let mut trust_changed = false;
+        if !trust_events.is_empty() {
+            let ids: Vec<_> = trust_events.iter().map(|event| event.id).collect();
+            let mut rejected = BTreeSet::new();
+            match trust.ingest_valid(trust_events, |id, error| {
+                rejected.insert(id);
+                eprintln!("Invalid social event: {error:#}");
+            }) {
+                Ok(changed) => trust_changed = changed,
+                Err(error) => eprintln!("Invalid social event: {error:#}"),
+            }
+            for id in ids {
+                if !rejected.contains(&id) && self.seen.len() < 10_000 {
+                    self.seen.insert(id);
+                }
+            }
+        }
+        (discovery_events, trust_changed)
+    }
+
+    fn record_index(&mut self, index: IndexAnnouncement) {
+        let key = (
+            index.event.pubkey.to_hex(),
+            tag_value(&index.event, "d").unwrap().into(),
+        );
+        if self
+            .indexes
+            .get(&key)
+            .is_none_or(|old| newer(&index.event, &old.event))
+        {
+            self.indexes.insert(key, index);
         }
     }
 
@@ -87,16 +138,12 @@ impl Results {
             if !matches(query, &announcement.name, &head.description) {
                 continue;
             }
+            let author = announcement.author();
             for pointer in &head.releases {
                 let id = EventId::from_hex(&pointer.id)?;
-                if let Some(event) = self.events.get(&id) {
-                    let release = head.verify_release(
-                        pointer,
-                        event.clone(),
-                        &announcement.author(),
-                        &announcement.name,
-                    )?;
-                    found.insert(release.coordinate(), release);
+                if let Some(release) = self.releases.get(&id) {
+                    head.matches_verified_release(pointer, release, &author, &announcement.name)?;
+                    found.insert(release.coordinate(), release.clone());
                 }
             }
         }
@@ -144,58 +191,13 @@ impl Results {
     }
 
     fn sources(&self, config: &mut Config, trust: &Trust, query: &str) -> Result<()> {
-        config.indexes.retain(|name, source| {
-            !name.starts_with("social-")
-                || (!trust.muted(&source.author)
-                    && !trust.overmuted(&source.author)
-                    && trust.distance(&source.author).is_some_and(|d| d <= 2))
-        });
-        for index in self.indexes.values() {
-            let author = index.event.pubkey.to_hex();
-            if trust.muted(&author)
-                || trust.overmuted(&author)
-                || !trust.distance(&author).is_some_and(|d| d <= 2)
-            {
-                continue;
-            }
-            let name = format!(
-                "social-{author}-{}",
-                hex::encode(tag_value(&index.event, "d")?)
-            );
-            config.indexes.insert(
-                name,
-                Source {
-                    location: index.location.clone(),
-                    author,
-                    sequence: 0,
-                    event_id: String::new(),
-                },
-            );
-        }
+        sync_social_indexes(config, trust, self.indexes.values())?;
         for announcement in self.heads.values() {
-            if announcement.head.is_some()
-                || !matches(query, &announcement.name, &announcement.event.content)
-                || config.sources.values().any(|source| {
-                    source.author == announcement.author()
-                        && source.location == announcement.location
-                })
+            if announcement.head.is_none()
+                && matches(query, &announcement.name, &announcement.event.content)
             {
-                continue;
+                record_legacy_source(config, announcement);
             }
-            config
-                .sources
-                .entry(format!(
-                    "discovered-{}-{}",
-                    announcement.author(),
-                    announcement.name
-                ))
-                .or_insert_with(|| Source {
-                    location: announcement.location.clone(),
-                    author: announcement.author(),
-                    sequence: 0,
-                    event_id: String::new(),
-                })
-                .location = announcement.location.clone();
         }
         Ok(())
     }
@@ -355,7 +357,7 @@ impl Pending {
                 if self.feedback.len() < LIMIT && self.feedback.insert(id) {
                     findings.push(id.to_hex());
                 }
-                if results.events.contains_key(&id) {
+                if results.releases.contains_key(&id) {
                     continue;
                 }
                 ids.push(id);
@@ -523,6 +525,9 @@ pub(super) async fn run(
     let permits = Arc::new(tokio::sync::Semaphore::new(8));
     results.sources(config, trust, query)?;
     pending.plan(home, config, trust, &results, query, &permits)?;
+    let mut pending_discovery = Vec::new();
+    let mut trust_dirty = false;
+    let mut last_persisted = tokio::time::Instant::now();
     loop {
         let update = if streaming {
             pending.streams.next().await
@@ -578,10 +583,12 @@ pub(super) async fn run(
             .into_values()
             .filter(|event| !results.seen.contains(&event.id))
             .collect();
-        results.ingest(&events, trust);
+        let (new_discovery, new_trust) = results.ingest(&events, trust);
+        pending_discovery.extend(new_discovery);
+        trust_dirty |= new_trust;
         // A relay/index response makes its slower block fallback redundant.
         for event in &events {
-            if results.events.contains_key(&event.id)
+            if results.releases.contains_key(&event.id)
                 && let Some(fetch) = pending.fetches.remove(&event.id)
             {
                 fetch.abort();
@@ -597,15 +604,33 @@ pub(super) async fn run(
                 &mut previous,
                 &mut std::io::stdout(),
             )?;
-        }
-        if !events.is_empty() {
-            discovery.ingest(events).await?;
-            save_trust(home, trust)?;
+            // Coalesce cache/trust writes during streaming so relay bursts do not
+            // stall behind repeated discovery-store rebuilds and fsyncs.
+            if (!pending_discovery.is_empty() || trust_dirty)
+                && last_persisted.elapsed() >= Duration::from_millis(500)
+            {
+                if !pending_discovery.is_empty() {
+                    discovery
+                        .ingest(std::mem::take(&mut pending_discovery))
+                        .await?;
+                }
+                if trust_dirty {
+                    save_trust(home, trust)?;
+                    trust_dirty = false;
+                }
+                last_persisted = tokio::time::Instant::now();
+            }
         }
         results.sources(config, trust, query)?;
         pending.plan(home, config, trust, &results, query, &permits)?;
     }
     drop(pending);
+    if !pending_discovery.is_empty() {
+        discovery.ingest(pending_discovery).await?;
+    }
+    if trust_dirty {
+        save_trust(home, trust)?;
+    }
     save_config(home, config)?;
     if !streaming {
         if json {

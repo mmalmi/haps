@@ -65,6 +65,49 @@ class ReleaseAdapter(unittest.TestCase):
         self.assertEqual(adapter.version('v2026.10.5.2', 'date-revision'), '2026.10.502')
         self.assertEqual(adapter.version('v2026.10.6', 'date-revision'), '2026.10.600')
 
+    def test_unpack_rejects_oversized_zip_stream_and_bad_deb_member_names(self):
+        import struct
+        import zipfile
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            bomb = root / 'bomb.zip'
+            with zipfile.ZipFile(bomb, 'w', compression=zipfile.ZIP_DEFLATED) as bundle:
+                bundle.writestr('payload.bin', b'A' * (2 * 1024 * 1024))
+            with patch.object(adapter, 'MAX_BYTES', 512):
+                with self.assertRaisesRegex(ValueError, 'limit'):
+                    adapter.unpack(bomb, root / 'out-limit')
+
+            # Spoof the ZIP header's declared uncompressed size to be tiny while the
+            # stream actually expands far past it: unpack must fail and never write 2 MiB.
+            raw = bytearray(bomb.read_bytes())
+            struct.pack_into('<I', raw, 22, 16)
+            cd = raw.index(b'PK\x01\x02')
+            struct.pack_into('<I', raw, cd + 24, 16)
+            spoofed = root / 'spoofed.zip'
+            spoofed.write_bytes(raw)
+            with self.assertRaises((ValueError, zipfile.BadZipFile)):
+                adapter.unpack(spoofed, root / 'out-spoofed')
+            written = root / 'out-spoofed' / 'payload.bin'
+            self.assertTrue(not written.exists() or written.stat().st_size <= 16)
+
+            # Even if a decompressor yields more bytes than the member's declared size,
+            # unpack stops while streaming and rejects the entry.
+            small = root / 'small.zip'
+            with zipfile.ZipFile(small, 'w') as bundle:
+                bundle.writestr('payload.bin', b'x' * 16)
+            with patch.object(zipfile.ZipFile, 'open', return_value=io.BytesIO(b'x' * 4096)):
+                with self.assertRaisesRegex(ValueError, 'exceeds declared'):
+                    adapter.unpack(small, root / 'out-overflow')
+
+            for bad_name in (b'data.tar/../evil', b'data.tar.evil'):
+                deb = root / f'{bad_name.decode().replace("/", "_")}.deb'
+                header = bad_name.ljust(16, b' ') + b'0'.ljust(12) + b'0'.ljust(6) + b'0'.ljust(6) + b'100644'.ljust(8) + b'4'.ljust(10) + b'`\n'
+                deb.write_bytes(b'!<arch>\n' + header + b'evil')
+                with self.assertRaisesRegex(ValueError, 'missing data.tar'):
+                    adapter.unpack(deb, root / 'out-deb')
+
     @unittest.skipUnless(os.name == 'posix', 'shell launcher lifecycle')
     def test_real_cli_release_retry_install_link_self_update_and_rollback(self):
         self.assertTrue(BINARY.is_file(), 'build haps before running release integration tests')

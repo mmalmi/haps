@@ -9,12 +9,13 @@ pub struct InstallRequest<'a> {
 }
 
 impl Installation {
-    pub(super) fn validate_receipts(receipts: &BTreeMap<String, Receipt>) -> Result<()> {
+    pub(super) fn validate_receipts(receipts: &BTreeMap<String, Receipt>) -> Result<Vec<Release>> {
         let releases = receipts
             .values()
             .map(|r| Release::verify(r.current.clone()))
             .collect::<Result<Vec<_>>>()?;
-        crate::dependencies::validate_installed(&releases)
+        crate::dependencies::validate_installed_verified(&releases)?;
+        Ok(releases)
     }
 
     /// Stage the complete verified plan, then change launchers and receipts as
@@ -69,16 +70,12 @@ impl Installation {
             );
             releases.push((release, unchanged));
         }
-        Self::validate_receipts(&after)?;
+        let available = Self::validate_receipts(&after)?;
         for ((release, unchanged), request) in releases.iter().zip(requests) {
             if !unchanged {
                 self.stage_payload(request.repository, release).await?;
             }
         }
-        let available = after
-            .values()
-            .map(|r| Release::verify(r.current.clone()))
-            .collect::<Result<Vec<_>>>()?;
         for (release, _) in &releases {
             self.prepare_environment(release, &available)?;
         }
@@ -131,7 +128,7 @@ impl Installation {
                 retained.push(Release::verify(previous.clone())?);
             }
         }
-        crate::dependencies::resolve(&root, &retained)
+        crate::dependencies::resolve_verified(&root, &retained)
     }
 
     pub(super) fn rollback_dependencies(
@@ -176,11 +173,7 @@ impl Installation {
             );
             ids.push(identity);
         }
-        Self::validate_receipts(&after)?;
-        let available = after
-            .values()
-            .map(|r| Release::verify(r.current.clone()))
-            .collect::<Result<Vec<_>>>()?;
+        let available = Self::validate_receipts(&after)?;
         for release in &releases {
             self.prepare_environment(release, &available)?;
         }

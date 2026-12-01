@@ -120,11 +120,12 @@ pub fn plan_build(
     );
     let (progress, _reporter) = Progress::stderr(true)?;
     progress.stage(format!("Reading project build instructions with {agent}"));
-    let input = tempfile::NamedTempFile::new()?;
-    crate::model::atomic_write(
-        input.path(),
+    let mut input = tempfile::NamedTempFile::new()?;
+    std::io::Write::write_all(
+        input.as_file_mut(),
         &serde_json::to_vec(&serde_json::json!({"package": package, "build": null}))?,
     )?;
+    input.as_file().sync_all()?;
     let output = runner()
         .arg("plan")
         .arg(source.root())
@@ -264,12 +265,13 @@ fn review_with_progress(
             "Reviewing with {agent}; source is sent to its configured service. A passing review permits a separate build step."
         );
         progress.stage(format!("Reviewing source with {agent}"));
-        let input = tempfile::NamedTempFile::new()?;
+        let mut input = tempfile::NamedTempFile::new()?;
         let mut packet = serde_json::to_value(&checkout.recipe)?;
         if let Some(repair) = repair {
             packet["repair_review"] = serde_json::to_value(repair)?;
         }
-        crate::model::atomic_write(input.path(), &serde_json::to_vec(&packet)?)?;
+        std::io::Write::write_all(input.as_file_mut(), &serde_json::to_vec(&packet)?)?;
+        input.as_file().sync_all()?;
         let output = runner()
             .arg("review")
             .arg(&root)
@@ -449,6 +451,7 @@ fn source_fingerprint(
     use sha2::{Digest, Sha256};
     use std::io::Read;
     let mut files = std::collections::BTreeMap::new();
+    let mut total_bytes = 0u64;
     let mut pending = vec![root.to_owned()];
     while let Some(directory) = pending.pop() {
         for entry in std::fs::read_dir(directory)? {
@@ -465,14 +468,29 @@ fn source_fingerprint(
                 format!("symlink:{:?}", std::fs::read_link(&path)?)
             } else {
                 ensure!(metadata.is_file(), "unsupported file in prepared source");
+                total_bytes = total_bytes
+                    .checked_add(metadata.len())
+                    .context("prepared source size overflow")?;
+                ensure!(
+                    total_bytes <= crate::model::MAX_PACKAGE_BYTES,
+                    "prepared source exceeds size limit"
+                );
                 let mut file = std::fs::File::open(&path)?;
                 let mut hash = Sha256::new();
                 let mut buffer = [0_u8; 65536];
+                let mut read_bytes = 0u64;
                 loop {
                     let count = file.read(&mut buffer)?;
                     if count == 0 {
                         break;
                     }
+                    read_bytes = read_bytes
+                        .checked_add(count as u64)
+                        .context("prepared source size overflow")?;
+                    ensure!(
+                        read_bytes <= metadata.len(),
+                        "prepared source changed while hashing"
+                    );
                     hash.update(&buffer[..count]);
                 }
                 #[cfg(unix)]
@@ -588,6 +606,7 @@ impl Evidence {
             {
                 ensure!(
                     !value.trim().is_empty()
+                        && !value.starts_with('-')
                         && value.len() <= 200
                         && !value.chars().any(char::is_control),
                     "invalid audit agent or model"

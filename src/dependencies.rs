@@ -51,11 +51,25 @@ pub fn resolve(root: &Release, available: &[Release]) -> Result<Vec<Release>> {
         let release = Release::verify(release.event.clone())?;
         releases.insert(release.event.id.to_hex(), release);
     }
+    resolve_map(root, &releases)
+}
+
+/// Resolve a closure whose releases were already verified by `Release::verify`.
+pub(crate) fn resolve_verified(root: &Release, available: &[Release]) -> Result<Vec<Release>> {
+    let releases: BTreeMap<_, _> = available
+        .iter()
+        .chain(std::iter::once(root))
+        .map(|release| (release.event.id.to_hex(), release.clone()))
+        .collect();
+    resolve_map(root, &releases)
+}
+
+fn resolve_map(root: &Release, releases: &BTreeMap<String, Release>) -> Result<Vec<Release>> {
     let root = releases
         .get(&root.event.id.to_hex())
         .context("missing root release")?;
     let mut plan = Planner {
-        releases: &releases,
+        releases,
         target: &root.data.package.target,
         selected: BTreeMap::new(),
         visiting: BTreeSet::new(),
@@ -122,7 +136,19 @@ impl Planner<'_> {
 
 /// Validate the entire proposed installed set before updating any registrations.
 pub fn validate_installed(releases: &[Release]) -> Result<()> {
+    let verified = releases
+        .iter()
+        .map(|release| Release::verify(release.event.clone()))
+        .collect::<Result<Vec<_>>>()?;
+    validate_installed_verified(&verified)
+}
+
+pub(crate) fn validate_installed_verified(releases: &[Release]) -> Result<()> {
     let installed: BTreeMap<_, _> = releases.iter().map(|r| (r.identity(), r)).collect();
+    let by_id: BTreeMap<_, _> = releases
+        .iter()
+        .map(|r| (r.event.id.to_hex(), r.clone()))
+        .collect();
     for parent in releases {
         for dependency in &parent.data.package.dependencies {
             let identity = dependency.identity()?;
@@ -139,7 +165,7 @@ pub fn validate_installed(releases: &[Release]) -> Result<()> {
             );
         }
         if !parent.data.package.dependencies.is_empty() {
-            resolve(parent, releases)?;
+            resolve_map(parent, &by_id)?;
         }
     }
     Ok(())

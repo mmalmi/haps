@@ -2,7 +2,7 @@
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) mod windows;
 // Desktop launchers generated only from verified, declarative package metadata.
-use crate::model::{Release, atomic_write};
+use crate::model::{Release, atomic_write, read_regular_text};
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest, Sha256};
 use std::{fs, path::Path};
@@ -157,11 +157,7 @@ pub fn transaction(
     if old.is_none() && new.is_none() {
         return commit();
     }
-    let existing = match fs::read_to_string(path) {
-        Ok(text) => Some(text),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return Err(e.into()),
-    };
+    let existing = read_regular_text(path)?;
     ensure!(
         existing.is_none() || existing.as_deref() == old || existing.as_deref() == new,
         "desktop entry was modified outside Haps; preserve or move it before retrying: {}",

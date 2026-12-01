@@ -1,11 +1,13 @@
 //! A reviewed local build has its own signer and payload, never the publisher's signature.
-use crate::{AuditReviewArgs, Candidate, Config, audit_agent, publishing_keys, record_audit};
+use crate::{
+    AuditReviewArgs, Candidate, Config, audit_agent, is_interactive, publishing_keys, record_audit,
+};
 use anyhow::{Context, Result, ensure};
 use haps::{
     audit::Evidence, build::Checkout, progress::Progress, repository::Repository, trust::Trust,
 };
 use sha2::{Digest, Sha256};
-use std::{io::IsTerminal, path::Path, sync::Arc};
+use std::{path::Path, sync::Arc};
 
 pub(super) struct InstallMode {
     pub prefer_published: bool,
@@ -42,12 +44,8 @@ pub(super) async fn from_release(
     let source = haps::build::SourceCheckout::fetch(source, &home.join("audits/work"))?;
     let mut options = options.clone();
     let recipe = if let Some(path) = recipe_file {
-        ensure!(
-            std::fs::metadata(path)?.len() <= haps::model::MAX_METADATA as u64,
-            "build manifest is too large"
-        );
         haps::build::manifest::Manifest::select(
-            &std::fs::read_to_string(path)?,
+            &haps::model::read_text(path)?,
             haps::model::target(),
             Some(&upstream.release.data.package.name),
         )?
@@ -62,8 +60,7 @@ pub(super) async fn from_release(
             "the reviewed build recipe is not in this source; supply the exact --recipe-file with --from-source or use --audit for a fresh review"
         );
         progress.clear();
-        let interactive =
-            !non_interactive && std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
+        let interactive = is_interactive(non_interactive);
         let agent = audit_agent(
             options
                 .audit_agent
@@ -170,8 +167,7 @@ async fn build_reviewed(
 ) -> Result<Candidate> {
     let execution = options.build_execution.execution();
     execution.preflight()?;
-    let interactive =
-        !non_interactive && std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
+    let interactive = is_interactive(non_interactive);
     let keys = publishing_keys(home, config)?;
     *trust = crate::load_trust(home, config)?;
     if let (Some(upstream), Some((event_id, _))) = (upstream, trusted.as_ref()) {
@@ -463,16 +459,8 @@ pub(super) async fn execute_build(
         &home.join("builds"),
     )?;
     let recipe = if let Some(path) = recipe_file {
-        ensure!(
-            fs::metadata(&path)?.len() <= MAX_METADATA as u64,
-            "build manifest is too large"
-        );
-        haps::build::manifest::Manifest::select(
-            &fs::read_to_string(path)?,
-            target(),
-            package.as_deref(),
-        )?
-        .recipe()?
+        haps::build::manifest::Manifest::select(&read_text(&path)?, target(), package.as_deref())?
+            .recipe()?
     } else {
         source
             .recipe_for(recipe.as_deref(), package.as_deref())?

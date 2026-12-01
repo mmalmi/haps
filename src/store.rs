@@ -6,17 +6,30 @@ use hashtree_fs::FsBlobStore;
 use sha2::{Digest, Sha256};
 use std::{
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, OnceLock},
     time::Duration,
 };
 
 const MAX_BLOCK: usize = 4 * 1024 * 1024;
 
+pub(crate) fn http_client() -> Result<&'static reqwest::Client> {
+    static CLIENT: OnceLock<std::result::Result<reqwest::Client, String>> = OnceLock::new();
+    match CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(30))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|error| error.to_string())
+    }) {
+        Ok(client) => Ok(client),
+        Err(error) => anyhow::bail!("HTTP client unavailable: {error}"),
+    }
+}
+
 pub struct VerifiedStore {
     inner: FsBlobStore,
     directory: PathBuf,
     remote: Option<reqwest::Url>,
-    client: reqwest::Client,
     transport: Option<Arc<crate::transport::CatalogTransport>>,
 }
 
@@ -27,10 +40,6 @@ impl VerifiedStore {
             directory: path.to_path_buf(),
             remote,
             transport: None,
-            client: reqwest::Client::builder()
-                .timeout(Duration::from_secs(30))
-                .redirect(reqwest::redirect::Policy::none())
-                .build()?,
         }))
     }
     pub fn hashtree(
@@ -87,8 +96,9 @@ impl Store for VerifiedStore {
     }
     async fn get(&self, hash: &Hash) -> Result<Option<Vec<u8>>, StoreError> {
         let hex = hex::encode(hash);
+        let rel = PathBuf::from(&hex[..2]).join(&hex[2..4]).join(&hex[4..]);
         for path in [
-            self.directory.join(block_path(hash)),
+            self.directory.join(&rel),
             self.directory.join(&hex[..2]).join(&hex[2..]),
         ] {
             match std::fs::symlink_metadata(&path) {
@@ -104,10 +114,7 @@ impl Store for VerifiedStore {
             check(hash, &bytes)?;
             return Ok(Some(bytes));
         }
-        let relative = format!(
-            "blobs/{}",
-            block_path(hash).to_string_lossy().replace('\\', "/")
-        );
+        let relative = format!("blobs/{}/{}/{}", &hex[..2], &hex[2..4], &hex[4..]);
         let bytes = if let Some(transport) = &self.transport {
             transport
                 .read(&relative, MAX_BLOCK)
@@ -117,7 +124,8 @@ impl Store for VerifiedStore {
             let url = remote
                 .join(&relative)
                 .map_err(|e| StoreError::Other(e.to_string()))?;
-            download(&self.client, url, MAX_BLOCK)
+            let client = http_client().map_err(|e| StoreError::Other(e.to_string()))?;
+            download(client, url, MAX_BLOCK)
                 .await
                 .map_err(|e| StoreError::Other(e.to_string()))?
         } else {

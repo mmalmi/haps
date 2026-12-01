@@ -43,6 +43,19 @@ class AgentDetection(unittest.TestCase):
                 real.unlink()
                 self.assertEqual(adapter.agents(), ['codex', 'manual'])
 
+    def test_rejects_flag_like_model_name(self):
+        spec = importlib.util.spec_from_file_location('audit_adapter', ROOT / 'src/integrations/audit.py')
+        adapter = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(adapter)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / 'codex').write_text('#!/bin/sh\nexit 0\n')
+            (root / 'codex').chmod(0o755)
+            fake_snapshot = type('Snap', (), {'packet': lambda self: {'recipe': {}, 'inventory': [], 'files': [], 'coverage': {}}})()
+            with patch.dict(os.environ, PATH=str(root)):
+                with self.assertRaisesRegex(ValueError, 'invalid audit model'):
+                    adapter.review_once(root, {}, 'codex', model='--evil', snapshot=fake_snapshot)
+
 
 class Audits(unittest.TestCase):
     def setUp(self):

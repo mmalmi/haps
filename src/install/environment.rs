@@ -28,7 +28,7 @@ impl Installation {
         if release.data.package.dependencies.is_empty() {
             return Ok(());
         }
-        let plan = crate::dependencies::resolve(release, available)?;
+        let plan = crate::dependencies::resolve_verified(release, available)?;
         let mut commands = BTreeMap::new();
         for dependency in plan.iter().filter(|r| r.event.id != release.event.id) {
             for (name, relative) in &dependency.data.package.commands {

@@ -131,6 +131,17 @@ impl PackageHead {
         name: &str,
     ) -> Result<Release> {
         let release = Release::verify(event)?;
+        self.matches_verified_release(pointer, &release, author, name)?;
+        Ok(release)
+    }
+
+    pub fn matches_verified_release(
+        &self,
+        pointer: &ReleasePointer,
+        release: &Release,
+        author: &str,
+        name: &str,
+    ) -> Result<()> {
         ensure!(
             release.event.id.to_hex() == pointer.id
                 && release.author() == author
@@ -139,7 +150,7 @@ impl PackageHead {
                 && release.data.package.target == pointer.target,
             "package head and signed release disagree"
         );
-        Ok(release)
+        Ok(())
     }
 }
 

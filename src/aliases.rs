@@ -1,20 +1,16 @@
 //! Adapter to the shared hashtree public aliases file. The format and path
 //! belong to hashtree-config and are also consumed by git-remote-htree.
-use crate::model::{MAX_METADATA, atomic_write, lock, safe_name};
+use crate::model::{atomic_write, lock, read_text, safe_name};
 use anyhow::{Result, ensure};
 use nostr::{PublicKey, nips::nip19::ToBech32};
-use std::{collections::BTreeMap, fs};
+use std::collections::BTreeMap;
 
 fn content() -> Result<String> {
     let path = hashtree_config::get_aliases_path();
     if !path.exists() {
         return Ok(String::new());
     }
-    ensure!(
-        fs::metadata(&path)?.len() <= MAX_METADATA as u64,
-        "shared aliases file is too large"
-    );
-    Ok(fs::read_to_string(path)?)
+    read_text(&path)
 }
 
 pub fn read() -> Result<BTreeMap<String, String>> {

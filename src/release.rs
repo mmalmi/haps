@@ -5,7 +5,6 @@ use clap::Args;
 use nostr::Keys;
 use serde::Deserialize;
 use std::{
-    fs,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -53,7 +52,7 @@ pub struct PreparedRelease {
 }
 
 pub async fn prepare(args: &ReleaseArgs, home: &Path) -> Result<Option<PreparedRelease>> {
-    let config: Config = serde_json::from_slice(&fs::read(&args.config)?)?;
+    let config: Config = read_json(&args.config)?;
     safe_name(&config.catalog)?;
     let keys = load_keys(
         &args

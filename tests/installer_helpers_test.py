@@ -78,3 +78,18 @@ class HelperPathTests(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout.strip(), f'separate-{name}')
+
+    def test_traversal_helper_symlinks_are_not_treated_as_managed(self):
+        fixture = self.fixture
+        fixture.archive(bundled=True)
+        for bad_target in (
+            '.haps/../../outside/libexec/htree',
+            '.haps/a/b/libexec/htree',
+        ):
+            with self.subTest(bad_target=bad_target):
+                for name in ['haps', 'htree', 'git-remote-htree']:
+                    (fixture.bin / name).unlink(missing_ok=True)
+                (fixture.bin / 'htree').symlink_to(bad_target)
+                result = fixture.run_installer('--force')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(os.readlink(fixture.bin / 'htree'), bad_target)

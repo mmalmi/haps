@@ -232,30 +232,24 @@ pub async fn add_package(home: &Path, name: &str, package: &str) -> Result<usize
 /// Confirm upload before using the immutable root in signed discovery events.
 pub fn upload(home: &Path, path: &Path, legacy_name: Option<&str>) -> Result<String> {
     let helper = crate::helpers::find("htree").context("Publishing needs htree. Install the Haps bundle or run `cargo install hashtree-cli --locked`.")?;
-    if legacy_name.is_none() {
+    let Some(name) = legacy_name else {
         return crate::publication::upload_directory(home, &helper, path);
-    }
-    let mut command = std::process::Command::new(&helper);
-    command.arg("add").arg(path);
-    if let Some(name) = legacy_name {
-        ensure!(
-            !name.is_empty() && !name.starts_with('-'),
-            "invalid catalog name"
-        );
-        command.args(["--publish", name]);
-    } else {
-        // Unnamed `htree add` treats an automatic push failure as a warning.
-        // Store locally first, then use the explicit push command's exit status.
-        command.arg("--local");
-    }
-    let output = command.output()?;
+    };
+    ensure!(
+        !name.is_empty() && !name.starts_with('-'),
+        "invalid catalog name"
+    );
+    let output = std::process::Command::new(&helper)
+        .arg("add")
+        .arg(path)
+        .args(["--publish", name])
+        .output()?;
     eprint!("{}", String::from_utf8_lossy(&output.stderr));
     ensure!(
         output.status.success(),
         "Hashtree catalog publication failed"
     );
-    let location = uploaded_root(&output.stdout)?;
-    Ok(location)
+    uploaded_root(&output.stdout)
 }
 
 pub(crate) fn uploaded_root(output: &[u8]) -> Result<String> {

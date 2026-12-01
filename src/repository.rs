@@ -13,7 +13,6 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::Arc,
-    time::Duration,
 };
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -174,13 +173,9 @@ impl Repository {
             Location::Hashtree(transport) => {
                 serde_json::from_slice(&transport.read(name, MAX_METADATA).await?)?
             }
-            Location::Http(url) => {
-                let client = reqwest::Client::builder()
-                    .timeout(Duration::from_secs(30))
-                    .redirect(reqwest::redirect::Policy::none())
-                    .build()?;
-                serde_json::from_slice(&download(&client, url.join(name)?, MAX_METADATA).await?)?
-            }
+            Location::Http(url) => serde_json::from_slice(
+                &download(crate::store::http_client()?, url.join(name)?, MAX_METADATA).await?,
+            )?,
         })
     }
     async fn verify_catalog(&self, event: Event, author: &str) -> Result<Snapshot> {
@@ -569,16 +564,15 @@ impl Repository {
         let mut sequence = 1;
         let mut existing = None;
         if path.join("catalog.json").exists() {
-            let previous = self.catalog(&keys.public_key().to_hex()).await?;
-            for release in self.releases(&previous).await? {
-                if release.author() == keys.public_key().to_hex()
-                    && release.data.package.name == spec.name
-                    && release.data.package.version == spec.version
-                    && release.data.package.target == spec.target
-                {
-                    ensure!(reuse, "release already exists; publish a new version");
-                    existing = Some(release);
-                }
+            let publisher = keys.public_key().to_hex();
+            let previous = self.catalog(&publisher).await?;
+            let identity = format!("{publisher}/{}", spec.name);
+            if let Some(found) = self
+                .exact_release(&previous, &identity, &spec.version, &spec.target)
+                .await?
+            {
+                ensure!(reuse, "release already exists; publish a new version");
+                existing = Some(found);
             }
             sequence = previous
                 .head

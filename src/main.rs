@@ -15,7 +15,7 @@ use haps::{
     install::{Installation, ensure_public_key, load_keys},
     model::*,
     repository::{Repository, Snapshot},
-    trust::{Trust, attest, attest_at, attestation_time_ms, parse_attestation, warn, warn_at},
+    trust::{Trust, attest_at, warn_at},
 };
 use nostr::{Event, EventBuilder, EventId, Keys, Kind, Tag, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -647,6 +647,115 @@ struct Source {
     event_id: String,
 }
 
+impl Source {
+    fn new(location: String, author: String) -> Self {
+        Self {
+            location,
+            author,
+            sequence: 0,
+            event_id: String::new(),
+        }
+    }
+}
+
+fn normalize_package(package: &str) -> Result<String> {
+    if let Some((key, name)) = package.split_once('/') {
+        return Ok(format!("{}/{}", ensure_public_key(key)?, name));
+    }
+    Ok(package.to_owned())
+}
+
+fn parse_publisher(package: &str) -> Result<Option<nostr::PublicKey>> {
+    package
+        .split_once('/')
+        .map(|(key, _)| nostr::PublicKey::parse(key))
+        .transpose()
+        .map_err(Into::into)
+}
+
+fn sync_social_indexes<'a>(
+    config: &mut Config,
+    trust: &Trust,
+    indexes: impl IntoIterator<Item = &'a haps::event_catalog::IndexAnnouncement>,
+) -> Result<()> {
+    config.indexes.retain(|name, source| {
+        !name.starts_with("social-") || trust.eligible_index_author(&source.author)
+    });
+    for announcement in indexes {
+        let author = announcement.event.pubkey.to_hex();
+        if !trust.eligible_index_author(&author) {
+            continue;
+        }
+        let name = format!(
+            "social-{author}-{}",
+            hex::encode(tag_value(&announcement.event, "d")?)
+        );
+        config
+            .indexes
+            .insert(name, Source::new(announcement.location.clone(), author));
+    }
+    Ok(())
+}
+
+fn record_legacy_source(config: &mut Config, announcement: &Announcement) {
+    let author = announcement.author();
+    if config
+        .sources
+        .values()
+        .any(|s| s.author == author && s.location == announcement.location)
+    {
+        return;
+    }
+    let name = format!("discovered-{author}-{}", announcement.name);
+    config
+        .sources
+        .entry(name)
+        .or_insert_with(|| Source::new(announcement.location.clone(), author))
+        .location = announcement.location.clone();
+}
+
+async fn add_index(
+    home: &Path,
+    config: &mut Config,
+    name: String,
+    location: String,
+    author: String,
+    require_new: bool,
+) -> Result<()> {
+    safe_name(&name)?;
+    ensure!(
+        !require_new || !config.indexes.contains_key(&name),
+        "index already exists"
+    );
+    let author = resolve_key(config, &author)?;
+    Discovery::open(home)?
+        .import_index(&location, &author)
+        .await?;
+    config.indexes.insert(name, Source::new(location, author));
+    save_config(home, config)
+}
+
+fn ingest_feedback_events(home: &Path, trust: &mut Trust, events: Vec<Event>) -> Result<()> {
+    let mut comments = load_comments(home)?;
+    let mut trust_events = Vec::new();
+    let mut comments_changed = false;
+    for event in events {
+        if event.kind == Kind::Comment {
+            comments.ingest(event)?;
+            comments_changed = true;
+        } else {
+            trust_events.push(event);
+        }
+    }
+    if !trust_events.is_empty() && trust.ingest_many(trust_events)? {
+        save_trust(home, trust)?;
+    }
+    if comments_changed {
+        save_comments(home, &comments)?;
+    }
+    Ok(())
+}
+
 #[derive(Clone)]
 struct Candidate {
     repository: Arc<Repository>,
@@ -670,15 +779,13 @@ fn load_trust(home: &Path, config: &Config) -> Result<Trust> {
             .clone()
             .unwrap_or_else(|| "unconfigured".into()),
     );
+    trust.set_starting_point(config.starting_point.clone())?;
     let file = home.join("social.json");
     if file.exists() {
         let events: Vec<Event> = read_json(&file)?;
         ensure!(events.len() <= 10_000, "social event limit exceeded");
-        for event in events {
-            trust.ingest(event)?;
-        }
+        trust.ingest_many(events)?;
     }
-    trust.set_starting_point(config.starting_point.clone())?;
     Ok(trust)
 }
 
@@ -687,6 +794,34 @@ fn save_trust(home: &Path, trust: &Trust) -> Result<()> {
         &home.join("social.json"),
         &serde_json::to_vec_pretty(&trust.events())?,
     )
+}
+
+/// Relays replace addressable events by whole seconds, not fact snapshots' ms field.
+/// Advance past any prior claim by the same signer for this release.
+fn next_claim_time_ms(
+    trust: &Trust,
+    signer: &nostr::PublicKey,
+    release_id: &EventId,
+) -> Result<u64> {
+    let now = u64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_millis(),
+    )?;
+    if let Some(previous) = trust.latest_claim_time_ms(&signer.to_hex(), &release_id.to_hex())
+        && previous / 1000 >= now / 1000
+    {
+        return (previous / 1000)
+            .checked_add(1)
+            .and_then(|seconds| seconds.checked_mul(1000))
+            .context("attestation timestamp overflow");
+    }
+    Ok(now)
+}
+
+fn is_interactive(non_interactive: bool) -> bool {
+    use std::io::IsTerminal;
+    !non_interactive && std::io::stdin().is_terminal() && std::io::stderr().is_terminal()
 }
 
 fn audit_agent(selected: Option<&str>, interactive: bool) -> Result<String> {
@@ -734,22 +869,7 @@ async fn record_audit(
     publication: (Option<bool>, bool),
 ) -> Result<()> {
     let (evidence, note) = report;
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)?
-        .as_millis();
-    let mut at = u64::try_from(now)?;
-    for event in trust.events().iter().filter(|event| {
-        event.pubkey == keys.public_key()
-            && parse_attestation(event)
-                .is_ok_and(|claim| claim.release == release.event.id.to_hex())
-    }) {
-        at = at.max(
-            (attestation_time_ms(event)? / 1000)
-                .checked_add(1)
-                .and_then(|t| t.checked_mul(1000))
-                .context("audit timestamp overflow")?,
-        );
-    }
+    let at = next_claim_time_ms(trust, &keys.public_key(), &release.event.id)?;
     let event = haps::trust::attest_audit_at(keys, release.event.id, note, evidence, at)?;
     trust.ingest(event.clone())?;
     save_trust(home, trust)?;
@@ -804,7 +924,6 @@ async fn ensure_audited(
     candidate: &Candidate,
     options: AuditOptions<'_>,
 ) -> Result<()> {
-    use std::io::IsTerminal;
     let release = &candidate.release;
     trust.authorize_with_policy(release, options.allow_untrusted, 0, options.allow_warnings)?;
     if options.allow_unaudited {
@@ -830,9 +949,7 @@ async fn ensure_audited(
         return trust.authorize_install(release, options.allow_untrusted, options.minimum, options.allow_warnings)
             .context("Audit and install requires pinned source. A completed manual audit can be recorded with its provenance");
     }
-    let interactive = !options.non_interactive
-        && std::io::stdin().is_terminal()
-        && std::io::stderr().is_terminal();
+    let interactive = is_interactive(options.non_interactive);
     if !requested
         && (!interactive
             || !dialoguer::Confirm::new()
@@ -936,35 +1053,19 @@ fn select_discussion(
     package: &str,
     release: Option<&str>,
 ) -> Result<Candidate> {
+    let normalized = normalize_package(package)?;
+    let matches = |c: &Candidate| {
+        c.release.identity() == normalized || c.release.data.package.name == normalized
+    };
     if let Some(id) = release {
         let id = EventId::from_hex(id)?;
-        let filtered: Vec<_> = candidates
+        return candidates
             .into_iter()
-            .filter(|c| c.release.event.id == id)
-            .collect();
-        let normalized = if let Some((key, name)) = package.split_once('/') {
-            format!("{}/{}", ensure_public_key(key)?, name)
-        } else {
-            package.into()
-        };
-        let candidate = filtered
-            .into_iter()
-            .find(|c| {
-                c.release.identity() == normalized || c.release.data.package.name == normalized
-            })
-            .context("release does not belong to this package or is unavailable")?;
-        return Ok(candidate);
+            .find(|c| c.release.event.id == id && matches(c))
+            .context("release does not belong to this package or is unavailable");
     }
     // Package discussion is shared across operating systems and versions.
-    let normalized = if let Some((key, name)) = package.split_once('/') {
-        format!("{}/{}", ensure_public_key(key)?, name)
-    } else {
-        package.into()
-    };
-    let mut filtered: Vec<_> = candidates
-        .into_iter()
-        .filter(|c| c.release.identity() == normalized || c.release.data.package.name == normalized)
-        .collect();
+    let mut filtered: Vec<_> = candidates.into_iter().filter(matches).collect();
     let authors: BTreeSet<_> = filtered.iter().map(|c| c.release.author()).collect();
     ensure!(
         authors.len() == 1,
@@ -989,22 +1090,27 @@ fn own_keys(home: &Path, config: &Config) -> Result<Keys> {
     Ok(keys)
 }
 
+fn create_identity_key(home: &Path, config: &mut Config) -> Result<Keys> {
+    use std::io::Write;
+    let keys = Keys::generate();
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(home.join("identity.key"))?;
+    file.write_all(keys.secret_key().to_secret_hex().as_bytes())?;
+    file.sync_all()?;
+    config.identity = Some(keys.public_key().to_hex());
+    save_config(home, config)?;
+    Ok(keys)
+}
+
 fn publishing_keys(home: &Path, config: &mut Config) -> Result<Keys> {
     if config.identity.is_none() && !home.join("identity.key").exists() {
-        use std::io::Write;
-        let keys = Keys::generate();
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut file = options.open(home.join("identity.key"))?;
-        file.write_all(keys.secret_key().to_secret_hex().as_bytes())?;
-        file.sync_all()?;
-        config.identity = Some(keys.public_key().to_hex());
-        save_config(home, config)?;
+        create_identity_key(home, config)?;
     }
     own_keys(home, config)
 }
@@ -1350,11 +1456,7 @@ fn select(
         && std::io::stdout().is_terminal()
         && std::io::stderr().is_terminal()
         && !std::env::var("TERM").is_ok_and(|term| term == "dumb");
-    let package = if let Some((key, name)) = package.split_once('/') {
-        format!("{}/{}", ensure_public_key(key)?, name)
-    } else {
-        package.to_string()
-    };
+    let package = normalize_package(package)?;
     candidates.retain(|c| {
         (c.release.identity() == package || c.release.data.package.name == package)
             && c.release.data.package.target == target_filter
@@ -1579,50 +1681,62 @@ fn attestation_summary(
     summary
 }
 
+fn claim_json(
+    event: &Event,
+    aliases: &BTreeMap<String, String>,
+    evidence: Option<&haps::audit::Evidence>,
+) -> serde_json::Value {
+    let signer = event.pubkey.to_hex();
+    let label = publisher_label(aliases, &signer);
+    match evidence {
+        Some(evidence) => serde_json::json!({
+            "signer": signer, "label": label, "evidence": evidence, "event": event
+        }),
+        None => serde_json::json!({
+            "signer": signer, "label": label, "event": event
+        }),
+    }
+}
+
 fn release_json(
     release: &Release,
     trust: &Trust,
     aliases: &BTreeMap<String, String>,
 ) -> serde_json::Value {
-    let attestations: Vec<_> = trust
-        .attestations(release)
+    let author = release.author();
+    let raw_attestations = trust.attestations(release);
+    let attesters: Vec<_> = raw_attestations
         .iter()
-        .map(|event| {
-            serde_json::json!({"signer": event.pubkey.to_hex(),
-            "label": publisher_label(aliases, &event.pubkey.to_hex()), "event": event})
-        })
+        .map(|event| event.pubkey.to_hex())
+        .collect();
+    let attestations: Vec<_> = raw_attestations
+        .iter()
+        .map(|event| claim_json(event, aliases, None))
         .collect();
     let warnings: Vec<_> = trust
         .warnings(release)
         .iter()
-        .map(|event| {
-            serde_json::json!({"signer": event.pubkey.to_hex(),
-            "label": publisher_label(aliases, &event.pubkey.to_hex()), "event": event})
-        })
+        .map(|event| claim_json(event, aliases, None))
         .collect();
     let audits: Vec<_> = trust
-        .audits(release)
+        .audit_records(release)
         .iter()
-        .map(|event| {
-            serde_json::json!({"signer": event.pubkey.to_hex(),
-            "label": publisher_label(aliases, &event.pubkey.to_hex()),
-            "evidence": haps::trust::parse_audit(event).expect("validated audit"), "event": event})
-        })
+        .map(|(event, evidence)| claim_json(event, aliases, Some(evidence)))
         .collect();
-    let source_reviews: Vec<_> = trust.source_reviews(release).iter().map(|event| {
-        serde_json::json!({"signer": event.pubkey.to_hex(),
-            "label": publisher_label(aliases, &event.pubkey.to_hex()),
-            "evidence": haps::trust::parse_source_review(event).expect("validated source review"), "event": event})
-    }).collect();
+    let source_reviews: Vec<_> = trust
+        .source_review_records(release)
+        .iter()
+        .map(|(event, evidence)| claim_json(event, aliases, Some(evidence)))
+        .collect();
     serde_json::json!({
         "identity": release.identity(),
         "label": release_label(release, aliases),
-        "package": release.data.package, "publisher": release.author(),
+        "package": release.data.package, "publisher": author,
         "release_id": release.event.id.to_hex(), "manifest": release.data.manifest,
-        "follow_distance": trust.distance(&release.author()), "muted": trust.muted(&release.author()),
-        "overmuted": trust.overmuted(&release.author()), "socially_trusted": trust.socially_trusted(release),
-        "followed_by": trust.followed_by_friends(&release.author()).iter().map(|key| serde_json::json!({"pubkey": key, "label": publisher_label(aliases, key)})).collect::<Vec<_>>(),
-        "attesters": trust.attesters(release), "attestations": attestations,
+        "follow_distance": trust.distance(&author), "muted": trust.muted(&author),
+        "overmuted": trust.overmuted(&author), "socially_trusted": trust.socially_trusted(release),
+        "followed_by": trust.followed_by_friends(&author).iter().map(|key| serde_json::json!({"pubkey": key, "label": publisher_label(aliases, key)})).collect::<Vec<_>>(),
+        "attesters": attesters, "attestations": attestations,
         "warnings": warnings, "audits": audits, "source_reviews": source_reviews, "minimum_audits": 1,
     })
 }
@@ -1687,38 +1801,71 @@ fn print_install_start(release: &Release, trust: &Trust, aliases: &BTreeMap<Stri
     );
     eprintln!("  Signature verified");
     eprintln!("  {}", attestation_summary(release, trust, aliases));
-    for event in trust
-        .attestations(release)
-        .into_iter()
-        .chain(trust.warnings(release))
-    {
-        if let Ok(claim) = parse_attestation(event) {
+    for (event, claim, evidence) in trust.attestation_records(release).into_iter().chain(
+        trust
+            .warning_records(release)
+            .into_iter()
+            .map(|(event, claim)| (event, claim, None)),
+    ) {
+        eprintln!(
+            "    {}: {}",
+            terminal_text(&publisher_label(aliases, &event.pubkey.to_hex())),
+            terminal_text(&claim.note)
+        );
+        if let Some(evidence) = evidence {
             eprintln!(
-                "    {}: {}",
-                terminal_text(&publisher_label(aliases, &event.pubkey.to_hex())),
-                terminal_text(&claim.note)
+                "      Binary match: {}. {}",
+                if evidence.binary_match {
+                    "verified by auditor"
+                } else {
+                    "unverified"
+                },
+                terminal_text(&evidence.provenance)
             );
-            if let Ok(evidence) = haps::trust::parse_audit(event) {
+            if let Some(reviewer) = &evidence.reviewer {
                 eprintln!(
-                    "      Binary match: {}. {}",
-                    if evidence.binary_match {
-                        "verified by auditor"
-                    } else {
-                        "unverified"
-                    },
-                    terminal_text(&evidence.provenance)
+                    "      {} · requested model: {} · reported model: {}",
+                    terminal_text(&reviewer.agent),
+                    terminal_text(reviewer.requested_model.as_deref().unwrap_or("default")),
+                    terminal_text(reviewer.reported_model.as_deref().unwrap_or("not reported"))
                 );
-                if let Some(reviewer) = evidence.reviewer {
-                    eprintln!(
-                        "      {} · requested model: {} · reported model: {}",
-                        terminal_text(&reviewer.agent),
-                        terminal_text(reviewer.requested_model.as_deref().unwrap_or("default")),
-                        terminal_text(reviewer.reported_model.as_deref().unwrap_or("not reported"))
-                    );
-                }
             }
         }
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn install_authorized_candidate(
+    home: &Path,
+    config: &mut Config,
+    trust: &mut Trust,
+    installation: &Installation,
+    candidate: &Candidate,
+    options: AuditOptions<'_>,
+    allow_foreign_untrusted: bool,
+    pinned_candidates: &[Candidate],
+    json: bool,
+) -> Result<()> {
+    if !trust.socially_trusted(&candidate.release) {
+        eprintln!(
+            "Warning: {} is not authored or vouched for by your social graph (or its author/vouchers are overmuted); proceeding with your explicit choice.",
+            release_label(&candidate.release, &config.aliases)
+        );
+    }
+    if !json {
+        print_install_start(&candidate.release, trust, &config.aliases);
+    }
+    cli_dependencies::install(
+        home,
+        config,
+        trust,
+        installation,
+        candidate,
+        options,
+        allow_foreign_untrusted,
+        pinned_candidates,
+    )
+    .await
 }
 
 fn print_installed(
@@ -1911,16 +2058,12 @@ async fn execute(mut cli: Cli) -> Result<u8> {
         | Command::Update { package, .. }
         | Command::Comment { package, .. }
         | Command::Comments { package, .. } => {
-            let publisher = package
-                .split_once('/')
-                .map(|(key, _)| nostr::PublicKey::parse(key))
-                .transpose()?;
             progress.stage("Looking up packages and social trust");
             refresh_discovery(
                 &home,
                 &mut config,
                 &mut trust,
-                publisher,
+                parse_publisher(package)?,
                 Some(package.rsplit('/').next().unwrap()),
                 None,
             )
@@ -1950,22 +2093,19 @@ async fn execute(mut cli: Cli) -> Result<u8> {
             let directory = haps::event_catalog::directory(&home, &catalog)?;
             if let Some(payload) = payload {
                 let spec =
-                    haps::build::manifest::Manifest::parse(&fs::read_to_string(&package)?)?.package;
+                    haps::build::manifest::Manifest::parse(&read_text(Path::new(&package))?)?
+                        .package;
                 let keys = publishing_keys(&home, &mut config)?;
                 let repo = Repository::local(directory.join("packages"))?;
                 let release = repo.publish(&keys, spec, &payload).await?;
                 Discovery::open(&directory)?.ingest([release.event]).await?;
             } else {
                 let package = resolve_package(&config, &package)?;
-                let publisher = package
-                    .split_once('/')
-                    .map(|(key, _)| nostr::PublicKey::parse(key))
-                    .transpose()?;
                 refresh_discovery(
                     &home,
                     &mut config,
                     &mut trust,
-                    publisher,
+                    parse_publisher(&package)?,
                     Some(package.rsplit('/').next().unwrap()),
                     None,
                 )
@@ -2006,20 +2146,7 @@ async fn execute(mut cli: Cli) -> Result<u8> {
                     !path.exists(),
                     "identity already exists; use `haps identity show`"
                 );
-                let keys = Keys::generate();
-                use std::io::Write;
-                let mut options = fs::OpenOptions::new();
-                options.write(true).create_new(true);
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::OpenOptionsExt;
-                    options.mode(0o600);
-                }
-                let mut file = options.open(path)?;
-                file.write_all(keys.secret_key().to_secret_hex().as_bytes())?;
-                file.sync_all()?;
-                config.identity = Some(keys.public_key().to_hex());
-                save_config(&home, &config)?;
+                let keys = create_identity_key(&home, &mut config)?;
                 println!("{}", keys.public_key().to_hex());
             }
             IdentityAction::Use { public_key } => {
@@ -2040,7 +2167,7 @@ async fn execute(mut cli: Cli) -> Result<u8> {
             key_file,
         } => {
             let spec = haps::build::manifest::Manifest::select(
-                &fs::read_to_string(manifest)?,
+                &read_text(&manifest)?,
                 selected_target.as_deref().unwrap_or(target()),
                 package.as_deref(),
             )?
@@ -2055,12 +2182,8 @@ async fn execute(mut cli: Cli) -> Result<u8> {
             package,
             target: selected_target,
         } => {
-            ensure!(
-                fs::metadata(&path)?.len() <= MAX_METADATA as u64,
-                "manifest is too large"
-            );
             let manifest = haps::build::manifest::Manifest::select(
-                &fs::read_to_string(path)?,
+                &read_text(&path)?,
                 selected_target.as_deref().unwrap_or(target()),
                 package.as_deref(),
             )?;
@@ -2124,18 +2247,16 @@ async fn execute(mut cli: Cli) -> Result<u8> {
                         .collect();
                     discovery.queue(&required)?;
                     discovery.ingest(events).await?;
-                    let bus = haps::discovery::relay_bus(&home).await?;
-                    ensure!(
-                        discovery.flush_events(&bus, &required).await? == 0,
-                        "release announcements remain queued; run haps sync before considering publication complete"
-                    );
-                    println!("Release announcements acknowledged by a relay");
-                    let historical = discovery.pending()?;
-                    if historical > 0 {
-                        eprintln!(
-                            "{historical} unrelated announcements remain queued; retry with haps sync"
-                        );
-                    }
+                    flush_announcements(
+                        &home,
+                        &discovery,
+                        &required,
+                        "Release announcements acknowledged by a relay",
+                        |_| {
+                            "release announcements remain queued; run haps sync before considering publication complete".into()
+                        },
+                    )
+                    .await?;
                 } else {
                     println!("Prepared catalog {name}; publish with haps catalog publish {name}");
                 }
@@ -2174,23 +2295,7 @@ async fn execute(mut cli: Cli) -> Result<u8> {
                 name,
                 location,
                 author,
-            } => {
-                safe_name(&name)?;
-                let author = resolve_key(&config, &author)?;
-                Discovery::open(&home)?
-                    .import_index(&location, &author)
-                    .await?;
-                config.indexes.insert(
-                    name,
-                    Source {
-                        location,
-                        author,
-                        sequence: 0,
-                        event_id: String::new(),
-                    },
-                );
-                save_config(&home, &config)?;
-            }
+            } => add_index(&home, &mut config, name, location, author, false).await?,
             IndexAction::Remove { name } => {
                 ensure!(config.indexes.remove(&name).is_some(), "index not found");
                 save_config(&home, &config)?;
@@ -2358,48 +2463,26 @@ async fn execute(mut cli: Cli) -> Result<u8> {
             if let Some(installer) = &bootstrap {
                 installer.validate_release(&candidate.release)?;
             }
-            ensure_audited(
-                &home,
-                &mut config,
-                &mut trust,
-                &candidate,
-                AuditOptions {
-                    requested: audit,
-                    review: &audit_review,
-                    non_interactive,
-                    allow_untrusted: allow_untrusted || package.contains('/'),
-                    allow_warnings,
-                    allow_unaudited,
-                    minimum: minimum_attestations,
-                },
-            )
-            .await?;
-            if !trust.socially_trusted(&candidate.release) {
-                eprintln!(
-                    "Warning: {} is not authored or vouched for by your social graph (or its author/vouchers are overmuted); proceeding with your explicit choice.",
-                    release_label(&candidate.release, &config.aliases)
-                );
-            }
-            if !json {
-                print_install_start(&candidate.release, &trust, &config.aliases);
-            }
-            cli_dependencies::install(
+            let options = AuditOptions {
+                requested: audit,
+                review: &audit_review,
+                non_interactive,
+                allow_untrusted: allow_untrusted || package.contains('/'),
+                allow_warnings,
+                allow_unaudited,
+                minimum: minimum_attestations,
+            };
+            ensure_audited(&home, &mut config, &mut trust, &candidate, options).await?;
+            install_authorized_candidate(
                 &home,
                 &mut config,
                 &mut trust,
                 &installation,
                 &candidate,
-                AuditOptions {
-                    requested: audit,
-                    review: &audit_review,
-                    non_interactive,
-                    allow_untrusted: allow_untrusted || package.contains('/'),
-                    allow_warnings,
-                    allow_unaudited,
-                    minimum: minimum_attestations,
-                },
+                options,
                 allow_untrusted,
                 &[],
+                json,
             )
             .await?;
             if let Some(installer) = &bootstrap {
@@ -2535,13 +2618,17 @@ async fn execute(mut cli: Cli) -> Result<u8> {
             }) {
                 tags.push(Tag::public_key(public_key));
             }
-            let timestamp = Timestamp::from(
-                Timestamp::now().as_secs().max(
-                    old.as_ref()
-                        .map(|e| e.created_at.as_secs() + 1)
-                        .unwrap_or(0),
-                ),
-            );
+            let previous_next = old
+                .as_ref()
+                .map(|e| {
+                    e.created_at
+                        .as_secs()
+                        .checked_add(1)
+                        .context("follow timestamp overflow")
+                })
+                .transpose()?
+                .unwrap_or(0);
+            let timestamp = Timestamp::from(Timestamp::now().as_secs().max(previous_next));
             let event = EventBuilder::new(
                 Kind::ContactList,
                 old.as_ref().map(|e| e.content.as_str()).unwrap_or(""),
@@ -2565,16 +2652,7 @@ async fn execute(mut cli: Cli) -> Result<u8> {
             };
             ensure!(events.len() <= 10_000, "too many events");
             let count = events.len();
-            let mut comments = load_comments(&home)?;
-            for event in events {
-                if event.kind == Kind::Comment {
-                    comments.ingest(event)?;
-                } else {
-                    trust.ingest(event)?;
-                }
-            }
-            save_trust(&home, &trust)?;
-            save_comments(&home, &comments)?;
+            ingest_feedback_events(&home, &mut trust, events)?;
             println!("Imported {count} signed events");
         }
         Command::Attest(args) | Command::Warn(args) => {
@@ -2649,55 +2727,14 @@ async fn execute(mut cli: Cli) -> Result<u8> {
                 }
                 candidate.release.event.id
             };
-            let mut event = if is_warning {
-                warn(&keys, release_id, !revoke, note)?
+            let at = next_claim_time_ms(&trust, &keys.public_key(), &release_id)?;
+            let event = if let Some(evidence) = audit_evidence {
+                haps::trust::attest_audit_at(&keys, release_id, note, &evidence, at)?
+            } else if is_warning {
+                warn_at(&keys, release_id, !revoke, note, at)?
             } else {
-                attest(&keys, release_id, !revoke, note)?
+                attest_at(&keys, release_id, !revoke, note, at)?
             };
-
-            let previous = trust
-                .events()
-                .into_iter()
-                .filter(|e| {
-                    e.pubkey == keys.public_key()
-                        && parse_attestation(e).is_ok_and(|a| a.release == release_id.to_hex())
-                })
-                .map(|e| attestation_time_ms(&e))
-                .collect::<Result<Vec<_>>>()?
-                .into_iter()
-                .max();
-            if let Some(previous) = previous
-                && previous / 1000 >= event.created_at.as_secs()
-            {
-                // Relays replace addressable events by whole seconds, not our
-                // fact snapshot's millisecond field. Rapid edits must advance
-                // that timestamp too, or a warning/revocation can be discarded.
-                let claim = parse_attestation(&event)?;
-                let build = if is_warning { warn_at } else { attest_at };
-                event = build(
-                    &keys,
-                    release_id,
-                    if is_warning {
-                        claim.warning
-                    } else {
-                        claim.approved
-                    },
-                    claim.note,
-                    (previous / 1000)
-                        .checked_add(1)
-                        .and_then(|seconds| seconds.checked_mul(1000))
-                        .context("attestation timestamp overflow")?,
-                )?;
-            }
-            if let Some(evidence) = audit_evidence {
-                event = haps::trust::attest_audit_at(
-                    &keys,
-                    release_id,
-                    parse_attestation(&event)?.note,
-                    &evidence,
-                    attestation_time_ms(&event)?,
-                )?;
-            }
             trust.ingest(event.clone())?;
             save_trust(&home, &trust)?;
             let out =
@@ -2839,6 +2876,31 @@ async fn publish_feedback(home: &Path, config: &Config, event: &Event) -> Result
     Ok(())
 }
 
+async fn optional_relay_bus(
+    home: &Path,
+    config: &Config,
+    purpose: &str,
+) -> Option<Arc<nostr_pubsub_relay::RelayEventBus>> {
+    if !networking_enabled(config) {
+        return None;
+    }
+    match haps::discovery::relay_bus(home).await {
+        Ok(bus) => Some(Arc::new(bus)),
+        Err(error) => {
+            eprintln!("Relay {purpose} unavailable; using indexes: {error:#}");
+            None
+        }
+    }
+}
+
+fn configured_indexes(config: &Config) -> Vec<(String, String)> {
+    config
+        .indexes
+        .values()
+        .map(|source| (source.location.clone(), source.author.clone()))
+        .collect()
+}
+
 async fn refresh_feedback(
     home: &Path,
     config: &Config,
@@ -2849,22 +2911,8 @@ async fn refresh_feedback(
         return Ok(());
     }
     let result = async {
-        let relay = if networking_enabled(config) {
-            match haps::discovery::relay_bus(home).await {
-                Ok(bus) => Some(Arc::new(bus)),
-                Err(error) => {
-                    eprintln!("Relay feedback unavailable; using indexes: {error:#}");
-                    None
-                }
-            }
-        } else {
-            None
-        };
-        let indexes: Vec<_> = config
-            .indexes
-            .values()
-            .map(|source| (source.location.clone(), source.author.clone()))
-            .collect();
+        let relay = optional_relay_bus(home, config, "feedback").await;
+        let indexes = configured_indexes(config);
         let lookup = Discovery::open(home)?
             .event_lookup(relay, &indexes, std::time::Duration::from_secs(3))
             .await?;
@@ -2887,31 +2935,38 @@ async fn refresh_feedback(
             return Ok(());
         }
     };
-    let mut comments = load_comments(home)?;
-    for event in events {
-        if event.kind == Kind::Comment {
-            comments.ingest(event)?;
-        } else {
-            trust.ingest(event)?;
-        }
-    }
-    save_trust(home, trust)?;
-    save_comments(home, &comments)
+    ingest_feedback_events(home, trust, events)
 }
 
-async fn flush_discovery(home: &Path, discovery: &Discovery, events: &[Event]) -> Result<()> {
+async fn flush_announcements(
+    home: &Path,
+    discovery: &Discovery,
+    events: &[Event],
+    acknowledged: &str,
+    pending_message: impl FnOnce(usize) -> String,
+) -> Result<()> {
     let bus = haps::discovery::relay_bus(home).await?;
     let pending = discovery.flush_events(&bus, events).await?;
-    ensure!(
-        pending == 0,
-        "{pending} publication announcements remain queued; retry with haps sync"
-    );
-    println!("Announcements acknowledged by a relay");
+    ensure!(pending == 0, "{}", pending_message(pending));
+    println!("{acknowledged}");
     let historical = discovery.pending()?;
     if historical > 0 {
         eprintln!("{historical} unrelated announcements remain queued; retry with haps sync");
     }
     Ok(())
+}
+
+async fn flush_discovery(home: &Path, discovery: &Discovery, events: &[Event]) -> Result<()> {
+    flush_announcements(
+        home,
+        discovery,
+        events,
+        "Announcements acknowledged by a relay",
+        |pending| {
+            format!("{pending} publication announcements remain queued; retry with haps sync")
+        },
+    )
+    .await
 }
 
 async fn discover_social_indexes(
@@ -2922,11 +2977,7 @@ async fn discover_social_indexes(
     relay: Option<&Arc<nostr_pubsub_relay::RelayEventBus>>,
 ) -> Result<()> {
     use haps::event_catalog::{INDEX_KIND, IndexAnnouncement};
-    let indexes: Vec<_> = config
-        .indexes
-        .values()
-        .map(|source| (source.location.clone(), source.author.clone()))
-        .collect();
+    let indexes = configured_indexes(config);
     let lookup = discovery
         .event_lookup(relay.cloned(), &indexes, std::time::Duration::from_secs(2))
         .await?;
@@ -2948,12 +2999,11 @@ async fn discover_social_indexes(
                     .limit(512),
             ])
             .await?;
-        for event in events {
-            if let Err(error) = trust.ingest(event) {
-                eprintln!("Invalid social event: {error:#}");
-            }
+        if trust.ingest_valid(events, |_, error| {
+            eprintln!("Invalid social event: {error:#}")
+        })? {
+            save_trust(home, trust)?;
         }
-        save_trust(home, trust)?;
     }
     let authors = trust.discovery_authors(2);
     if !authors.is_empty() {
@@ -2971,37 +3021,13 @@ async fn discover_social_indexes(
             .await?;
         discovery.ingest(events).await?;
     }
-    config.indexes.retain(|name, source| {
-        !name.starts_with("social-")
-            || (!trust.overmuted(&source.author)
-                && trust.distance(&source.author).is_some_and(|d| d <= 2))
-    });
-    for event in discovery
+    let discovered: Vec<_> = discovery
         .events(vec![nostr::Filter::new().kinds([INDEX_KIND, APP_KIND])])
         .await?
-    {
-        let Ok(announcement) = IndexAnnouncement::verify(event) else {
-            continue;
-        };
-        let author = announcement.event.pubkey.to_hex();
-        if trust.overmuted(&author) || !trust.distance(&author).is_some_and(|d| d <= 2) {
-            continue;
-        }
-        let name = format!(
-            "social-{author}-{}",
-            hex::encode(tag_value(&announcement.event, "d")?)
-        );
-        config.indexes.insert(
-            name,
-            Source {
-                location: announcement.location,
-                author,
-                sequence: 0,
-                event_id: String::new(),
-            },
-        );
-    }
-    Ok(())
+        .into_iter()
+        .filter_map(|event| IndexAnnouncement::verify(event).ok())
+        .collect();
+    sync_social_indexes(config, trust, &discovered)
 }
 
 async fn refresh_discovery(
@@ -3013,23 +3039,9 @@ async fn refresh_discovery(
     query: Option<&str>,
 ) -> Result<()> {
     let discovery = Discovery::open(home)?;
-    let relay = if networking_enabled(config) {
-        match haps::discovery::relay_bus(home).await {
-            Ok(bus) => Some(Arc::new(bus)),
-            Err(error) => {
-                eprintln!("Relay discovery unavailable; using indexes: {error:#}");
-                None
-            }
-        }
-    } else {
-        None
-    };
+    let relay = optional_relay_bus(home, config, "discovery").await;
     discover_social_indexes(home, config, trust, &discovery, relay.as_ref()).await?;
-    let indexes: Vec<_> = config
-        .indexes
-        .values()
-        .map(|source| (source.location.clone(), source.author.clone()))
-        .collect();
+    let indexes = configured_indexes(config);
     discovery
         .lookup_sources(
             relay,
@@ -3054,23 +3066,7 @@ async fn refresh_discovery(
                 continue;
             }
         }
-        let author = announcement.author();
-        if config
-            .sources
-            .values()
-            .any(|s| s.author == author && s.location == announcement.location)
-        {
-            continue;
-        }
-        let name = format!("discovered-{}-{}", author, announcement.name);
-        let source = config.sources.entry(name).or_insert_with(|| Source {
-            location: announcement.location.clone(),
-            author,
-            sequence: 0,
-            event_id: String::new(),
-        });
-        // Keep catalog sequence pinning when a publisher changes hosting.
-        source.location = announcement.location;
+        record_legacy_source(config, &announcement);
     }
     save_config(home, config)
 }

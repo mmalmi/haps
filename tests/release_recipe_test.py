@@ -85,6 +85,35 @@ class ReleaseRecipeTest(unittest.TestCase):
                             version.assert_not_called()
                             probe.assert_not_called()
 
+    def test_corrupt_or_oversized_download_does_not_poison_cache(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            cache = root / 'cache'
+            lock = {'tag': 'v0.2.150', 'assets': {'target': {
+                'name': 'helpers.tar.gz',
+                'sha256': 'a' * 64,
+                'git_remote_htree_sha256': 'b' * 64,
+            }}}
+            (root / 'hashtree-bundle.json').write_text(json.dumps(lock))
+            (root / 'hashtree-LICENSE').write_text('license')
+
+            class FakeResponse(io.BytesIO):
+                def __enter__(self): return self
+                def __exit__(self, *args): self.close()
+
+            with patch.object(bundle, 'ROOT', root), \
+                 patch.object(bundle.urllib.request, 'urlopen', return_value=FakeResponse(b'corrupt data')):
+                with self.assertRaisesRegex(ValueError, 'checksum mismatch'):
+                    bundle.stage_helpers('target', root / 'dest', cache)
+            self.assertEqual(list((cache / 'v0.2.150').iterdir()), [])
+
+            with patch.object(bundle, 'ROOT', root), \
+                 patch.object(bundle, 'MAX_ARCHIVE_BYTES', 8), \
+                 patch.object(bundle.urllib.request, 'urlopen', return_value=FakeResponse(b'0123456789')):
+                with self.assertRaisesRegex(ValueError, 'size limit'):
+                    bundle.stage_helpers('target', root / 'dest2', cache)
+            self.assertEqual(list((cache / 'v0.2.150').iterdir()), [])
+
 
 if __name__ == '__main__':
     unittest.main()

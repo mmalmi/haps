@@ -57,6 +57,7 @@ pub struct SourceInfo {
 
 impl SourceInfo {
     pub fn validate(&self) -> Result<()> {
+        ensure!(self.git.len() <= 2048, "source URL is too long");
         ensure!(
             self.git.starts_with("https://")
                 || self.git.starts_with("htree://")
@@ -64,6 +65,12 @@ impl SourceInfo {
             "source must use an https://, htree://, or file:// Git URL"
         );
         let url = reqwest::Url::parse(&self.git)?;
+        ensure!(
+            url.scheme() == "file"
+                || (!self.git[url.scheme().len() + 3..].starts_with('/')
+                    && url.host_str().is_some_and(|h| !h.is_empty())),
+            "source URL is missing a host"
+        );
         ensure!(
             url.username().is_empty()
                 && url.password().is_none()
@@ -288,6 +295,7 @@ impl Manifest {
             "invalid file count"
         );
         let mut paths = BTreeSet::new();
+        let mut by_path = BTreeMap::new();
         let mut total = 0u64;
         for file in &self.files {
             safe_path(&file.path)?;
@@ -297,6 +305,7 @@ impl Manifest {
                 "duplicate or case-colliding path: {}",
                 file.path
             );
+            by_path.insert(file.path.as_str(), file.executable);
             total = total
                 .checked_add(file.size)
                 .context("package size overflow")?;
@@ -313,24 +322,22 @@ impl Manifest {
             }
         }
         for path in spec.commands.values() {
-            let file = self
-                .files
-                .iter()
-                .find(|f| &f.path == path)
+            let executable = by_path
+                .get(path.as_str())
+                .copied()
                 .context("command is missing from package")?;
-            ensure!(file.executable, "command is not executable: {path}");
+            ensure!(executable, "command is not executable: {path}");
         }
         if let Some(desktop) = &spec.desktop {
             ensure!(
-                self.files.iter().any(|f| f.path == desktop.icon),
+                by_path.contains_key(desktop.icon.as_str()),
                 "desktop icon is missing from package"
             );
         }
         if let Some(app) = &spec.app {
+            let plist = format!("{app}/Contents/Info.plist");
             ensure!(
-                self.files
-                    .iter()
-                    .any(|f| f.path == format!("{app}/Contents/Info.plist")),
+                by_path.contains_key(plist.as_str()),
                 "application bundle Info.plist is missing"
             );
         }
@@ -367,7 +374,12 @@ pub fn safe_path(path: &str) -> Result<PathBuf> {
                 .any(|c| c.is_control() || "\\:<>\"|?*".contains(c)),
             "unsafe path: {path}"
         );
-        let base = part.split('.').next().unwrap().to_ascii_uppercase();
+        let base = part
+            .split('.')
+            .next()
+            .unwrap()
+            .trim_end_matches(' ')
+            .to_ascii_uppercase();
         if ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"].contains(&base.as_str())
             || (base.len() == 4
                 && (base.starts_with("COM") || base.starts_with("LPT"))
@@ -390,14 +402,39 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-pub fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
+pub fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>> {
     use std::io::Read;
     let mut data = Vec::new();
     std::fs::File::open(path)?
-        .take(MAX_METADATA as u64 + 1)
+        .take(limit as u64 + 1)
         .read_to_end(&mut data)?;
-    ensure!(data.len() <= MAX_METADATA, "metadata exceeds limit");
-    Ok(serde_json::from_slice(&data)?)
+    ensure!(data.len() <= limit, "metadata exceeds limit");
+    Ok(data)
+}
+
+pub fn read_text(path: &Path) -> Result<String> {
+    Ok(String::from_utf8(read_bounded(path, MAX_METADATA)?)?)
+}
+
+/// Read an existing regular file without following symlinks, bounded by MAX_METADATA.
+/// Returns `Ok(None)` if the path does not exist, and fails on symlinks or special files.
+pub fn read_regular_text(path: &Path) -> Result<Option<String>> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => {
+            ensure!(
+                meta.is_file(),
+                "path is not an owned regular file: {}",
+                path.display()
+            );
+            Ok(Some(read_text(path)?))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+pub fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
+    Ok(serde_json::from_slice(&read_bounded(path, MAX_METADATA)?)?)
 }
 
 pub fn lock(path: &Path) -> Result<std::fs::File> {

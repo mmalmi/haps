@@ -77,24 +77,7 @@ pub(super) async fn run(
             name,
             location,
             author,
-        } => {
-            safe_name(&name)?;
-            ensure!(!config.indexes.contains_key(&name), "index already exists");
-            let author = resolve_key(config, &author)?;
-            Discovery::open(home)?
-                .import_index(&location, &author)
-                .await?;
-            config.indexes.insert(
-                name,
-                Source {
-                    location,
-                    author,
-                    sequence: 0,
-                    event_id: String::new(),
-                },
-            );
-            save_config(home, config)?;
-        }
+        } => add_index(home, config, name, location, author, true).await?,
         CatalogAction::Publish { name, key_file } => {
             let path = directory(home, &name)?;
             ensure!(path.exists(), "catalog does not exist; add a package first");

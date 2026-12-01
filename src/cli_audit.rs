@@ -38,21 +38,7 @@ pub(super) async fn offer_warning(
         return Ok(());
     }
     let keys = publishing_keys(home, config)?;
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)?
-        .as_millis();
-    let mut at = u64::try_from(now)?;
-    for event in trust.events().iter().filter(|event| {
-        event.pubkey == keys.public_key()
-            && parse_attestation(event)
-                .is_ok_and(|claim| claim.release == release.event.id.to_hex())
-    }) {
-        at = at.max(
-            attestation_time_ms(event)?
-                .checked_add(1000)
-                .context("warning timestamp overflow")?,
-        );
-    }
+    let at = next_claim_time_ms(trust, &keys.public_key(), &release.event.id)?;
     let event = haps::trust::warn_at(&keys, release.event.id, true, note, at)?;
     trust.ingest(event.clone())?;
     save_trust(home, trust)?;
@@ -86,6 +72,7 @@ pub(super) async fn run(
             if let Some(model) = model {
                 ensure!(
                     !model.trim().is_empty()
+                        && !model.starts_with('-')
                         && model.len() <= 200
                         && !model.chars().any(char::is_control),
                     "invalid audit model"
@@ -148,10 +135,7 @@ pub(super) async fn run(
             publish,
             build_execution,
         } => {
-            use std::io::IsTerminal;
-            let interactive = !non_interactive
-                && std::io::stdin().is_terminal()
-                && std::io::stderr().is_terminal();
+            let interactive = is_interactive(non_interactive);
             let reviewer = haps::audit::Reviewer {
                 agent: reviewer,
                 requested_model: model,
