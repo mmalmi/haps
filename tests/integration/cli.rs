@@ -538,7 +538,7 @@ fn fresh_install_has_a_visible_replaceable_maintainer_starting_point() {
             .starts_with("htree://nhash")
     );
     let root: nostr::Event =
-        serde_json::from_str(include_str!("../packages/catalog-root.json")).unwrap();
+        serde_json::from_str(include_str!("../../packages/catalog-root.json")).unwrap();
     root.verify().unwrap();
     assert_eq!(config["indexes"]["haps"]["author"], root.pubkey.to_hex());
     assert_eq!(config["indexes"]["haps"]["event_id"], root.id.to_hex());

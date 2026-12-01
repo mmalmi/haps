@@ -197,7 +197,7 @@ def prepare_rust_helpers(prefix, target):
                    check=True, stdout=subprocess.PIPE, env=environment)
 
 
-def install_rust(lock, work, target=None, bash=None):
+def install_rust(lock, work, target=None, bash=None, release_only=False):
     target = target or host_target()
     if target != host_target():
         raise ValueError('Use the native runner for the selected target')
@@ -209,19 +209,26 @@ def install_rust(lock, work, target=None, bash=None):
     prefix = (rustup_home() / 'toolchains' / ('haps-pinned-' + rust['version'] + '-' + target)).resolve()
     if prefix.exists():
         raise ValueError('Pinned toolchain destination already exists; use a fresh CI runner')
-    components = ['rustc', 'cargo', 'rust-std-' + target, 'rustfmt-preview', 'clippy-preview']
+    components = ['rustc', 'cargo', 'rust-std-' + target]
+    if not release_only:
+        components.extend(['rustfmt-preview', 'clippy-preview'])
+    root_name = 'rust-' + rust['version'] + '-' + target
     check_capacity(work, 'inputs', [prefix])
     archive = download(rust['archives'][target], work / ('rust-' + target + '.tar.xz'), maximum_bytes=GIB)
-    full, installed = rust_expansion(archive, 'rust-' + rust['version'] + '-' + target, components)
+    full, installed = rust_expansion(archive, root_name, components)
     overhead = 32 * 1024 ** 2  # installer manifests, helper lookup, logs
     peak = archive.stat().st_size + full + installed + overhead
     if peak > PHASE_GROWTH['inputs']:
         raise ValueError('Measured Rust archive/extraction/prefix overlap exceeds the 4 GiB plan')
     check_capacity(work, 'inputs', [prefix], planned_bytes=full + installed + overhead)
     with tempfile.TemporaryDirectory(dir=work, prefix='rust-installer-') as temporary:
-        subprocess.run(['tar', '-xJf', str(archive), '-C', temporary], check=True)
+        # Skip extracting unused HTML/JSON docs (~20k files) while retaining full
+        # archive verification and conservative capacity checks above.
+        subprocess.run(['tar', '--exclude', root_name + '/rust-docs',
+                        '--exclude', root_name + '/rust-docs-json',
+                        '-xJf', str(archive), '-C', temporary], check=True)
         check_capacity(work, 'inputs', [prefix], planned_bytes=installed + overhead)
-        installer = Path(temporary) / ('rust-' + rust['version'] + '-' + target) / 'install.sh'
+        installer = Path(temporary) / root_name / 'install.sh'
         subprocess.run([bash or 'bash', installer.as_posix(), '--prefix=' + prefix.as_posix(),
                         '--components=' + ','.join(components), '--disable-ldconfig'], check=True)
     check_capacity(work, 'boundary', [prefix])
@@ -257,6 +264,7 @@ if __name__ == '__main__':
     parser.add_argument('--bash', help='Installer shell; required for Git Bash on Windows')
     parser.add_argument('--phase', choices=PHASE_GROWTH, default='build')
     parser.add_argument('--path', type=Path, action='append', default=[], help='Additional output filesystem')
+    parser.add_argument('--release-only', action='store_true', help='Skip rustfmt/clippy components')
     args = parser.parse_args()
     if args.action == 'check-capacity':
         check_capacity(args.work, args.phase, args.path)
@@ -265,6 +273,6 @@ if __name__ == '__main__':
     args.work.mkdir(parents=True, exist_ok=True)
     lock = json.loads(LOCK.read_text())
     if args.action == 'rust':
-        install_rust(lock, args.work, args.target, args.bash)
+        install_rust(lock, args.work, args.target, args.bash, release_only=args.release_only)
     else:
         install_ubuntu_test_tools(lock, args.work)

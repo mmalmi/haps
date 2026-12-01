@@ -5,7 +5,6 @@ Requires htree release publish with --expected-root support. A failed network
 lookup must never turn an existing release directory into a new empty tree.
 """
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -14,7 +13,7 @@ import shutil
 import subprocess
 import tempfile
 
-from release import TARGETS
+from release import TARGETS, digest
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--tag', required=True)
@@ -45,8 +44,8 @@ with tempfile.TemporaryDirectory(prefix='haps-release-') as temp:
         raise SystemExit('Release is missing a platform or contains unexpected archives')
     checksums = ''
     for asset in manifest['assets']:
-        data = (assets / asset['name']).read_bytes()
-        if len(data) != asset['size'] or hashlib.sha256(data).hexdigest() != asset['sha256']:
+        archive = assets / asset['name']
+        if archive.stat().st_size != asset['size'] or digest(archive) != asset['sha256']:
             raise SystemExit(f'Invalid release asset: {asset["name"]}')
         checksums += f'{asset["sha256"]}  {asset["name"]}\n'
     if (assets / 'SHA256SUMS').read_text() != checksums:

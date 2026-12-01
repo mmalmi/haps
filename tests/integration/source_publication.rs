@@ -1,4 +1,3 @@
-#![cfg(unix)]
 use haps::{
     model::{PackageSpec, SourceInfo, target},
     repository::Repository,

@@ -1,6 +1,5 @@
 //! Three independent CLI homes exchange signed feedback through a real websocket.
-#[path = "support/network.rs"]
-mod network;
+use crate::support::network;
 use haps::{
     discovery::{Announcement, Discovery},
     model::Release,

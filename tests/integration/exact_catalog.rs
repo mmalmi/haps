@@ -19,8 +19,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[path = "support/audit.rs"]
-mod audit;
+use crate::support::audit;
 
 struct Fixture {
     temp: tempfile::TempDir,

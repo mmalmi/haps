@@ -1,4 +1,3 @@
-#![cfg(unix)]
 use haps::{
     discovery::Discovery,
     model::{PackageSpec, SourceInfo, target},

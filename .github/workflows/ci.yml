@@ -102,14 +102,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           "$HAPS_CI_PYTHON" scripts/build-inputs.py check-capacity --phase build --work "$RUNNER_TEMP/build-inputs"
-          python3 - <<'PY'
-          import pathlib, sys, unittest
-          sys.path.insert(0, 'tests')
-          modules = [path.stem for path in sorted(pathlib.Path('tests').glob('*_test.py'))
-                     if path.name != 'omarchy_test.py']
-          suite = unittest.defaultTestLoader.loadTestsFromNames(modules)
-          sys.exit(not unittest.TextTestRunner().run(suite).wasSuccessful())
-          PY
+          python3 scripts/run-python-tests.py --exclude omarchy_test.py
       - name: Verify the publishable crate
         if: runner.os == 'Linux'
         env:
@@ -153,7 +146,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           "$HAPS_CI_PYTHON" scripts/build-inputs.py check-capacity --phase build --work "$RUNNER_TEMP/build-inputs"
-          HAPS_TEST_DESKTOP=1 cargo test --locked desktop_launcher_tracks_install_update_rollback_and_removal
+          HAPS_TEST_DESKTOP=1 cargo test --locked --test integration desktop_launcher_tracks_install_update_rollback_and_removal
       - name: Install real published example apps
         if: runner.os == 'Linux' || runner.os == 'macOS'
         timeout-minutes: 25

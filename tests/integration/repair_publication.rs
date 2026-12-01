@@ -1,4 +1,3 @@
-#![cfg(unix)]
 use haps::{
     audit::{BuildIdentity, Evidence},
     build::{Builder, Recipe, Steps},
@@ -8,8 +7,7 @@ use haps::{
 use nostr::{Event, Keys};
 use std::{collections::BTreeMap, fs, os::unix::fs::PermissionsExt, process::Command};
 
-#[path = "support/network.rs"]
-mod network;
+use crate::support::network;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn repair_publication_checks_review_scopes_upload_and_waits_for_acknowledgements()

@@ -114,6 +114,25 @@ class ReleaseRecipeTest(unittest.TestCase):
                     bundle.stage_helpers('target', root / 'dest2', cache)
             self.assertEqual(list((cache / 'v0.2.150').iterdir()), [])
 
+    def test_release_bump_updates_all_manifests_and_rejects_existing_tag(self):
+        import release
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'Cargo.toml').write_text('[package]\nname = "haps"\nversion = "0.1.28"\n')
+            (root / 'haps.toml').write_text('[package]\nname = "haps"\nversion = "0.1.28"\n')
+            (root / 'Cargo.lock').write_text('[[package]]\nname = "haps"\nversion = "0.1.28"\n')
+            subprocess.run(['git', '-C', str(root), 'init', '-q'], check=True)
+            release.bump('0.1.99', root=root)
+            for name in ('Cargo.toml', 'haps.toml', 'Cargo.lock', 'haps-build.toml'):
+                self.assertIn('version = "0.1.99"', (root / name).read_text())
+            subprocess.run(['git', '-C', str(root), 'config', 'user.name', 'Test'], check=True)
+            subprocess.run(['git', '-C', str(root), 'config', 'user.email', 'test@example.invalid'], check=True)
+            subprocess.run(['git', '-C', str(root), 'add', '.'], check=True)
+            subprocess.run(['git', '-C', str(root), 'commit', '-qm', 'init'], check=True)
+            subprocess.run(['git', '-C', str(root), 'tag', 'v0.2.0'], check=True)
+            with self.assertRaisesRegex(ValueError, 'already exists'):
+                release.bump('0.2.0', root=root)
+
 
 if __name__ == '__main__':
     unittest.main()

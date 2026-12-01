@@ -1,5 +1,4 @@
-#[path = "support/audit.rs"]
-mod audit;
+use crate::support::audit;
 use haps::{
     discovery::Announcement,
     install::Installation,
@@ -9,10 +8,8 @@ use haps::{
 use nostr::{Keys, nips::nip19::ToBech32};
 use std::{collections::BTreeMap, fs, process::Command, sync::Arc};
 
-#[path = "support/network.rs"]
-mod network;
-#[path = "support/tree.rs"]
-mod tree;
+use crate::support::network;
+use crate::support::tree;
 
 fn package() -> PackageSpec {
     PackageSpec {

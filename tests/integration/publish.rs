@@ -5,8 +5,7 @@ use haps::{
 use nostr::nips::nip19::ToBech32;
 use std::{collections::BTreeMap, fs, process::Command};
 
-#[path = "support/network.rs"]
-mod network;
+use crate::support::network;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn publish_checks_catalog_before_using_existing_or_bundled_htree() -> anyhow::Result<()> {

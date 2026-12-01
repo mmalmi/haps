@@ -43,18 +43,6 @@ jobs:
           assert 'v' + package['version'] == os.environ['TAG']
           assert recipe['name'] == package['name'] and recipe['version'] == package['version']
           PY
-      - name: Check pinned companions are publicly available
-        run: python3 scripts/bundle.py
-      - name: Require cold-readable Hashtree source before releasing binaries
-        env:
-          SOURCE_SHA: ${{ steps.commit.outputs.sha }}
-        run: |
-          # The 4 GiB input plan includes the helper archive/cache, selected
-          # extracted helpers, and the cold Git/Hashtree history and data cache.
-          python3 scripts/build-inputs.py check-capacity --phase inputs --work "$RUNNER_TEMP/source-tools" --path "$RUNNER_TEMP/source-tools-cache"
-          python3 scripts/bundle.py --target x86_64-unknown-linux-gnu --destination "$RUNNER_TEMP/source-tools" --cache "$RUNNER_TEMP/source-tools-cache"
-          python3 scripts/build-inputs.py check-capacity --phase inputs --work "$RUNNER_TEMP/source-tools" --path "$RUNNER_TEMP/source-tools-cache"
-          python3 scripts/verify-public-source.py --commit "$SOURCE_SHA" --helpers "$RUNNER_TEMP/source-tools/libexec"
       - name: Require successful CI for this exact source
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b
         env:
@@ -80,6 +68,18 @@ jobs:
               }
             }
             core.setFailed('Wait for successful Check CI on the tagged source commit, then run this workflow again.');
+      - name: Check pinned companions are publicly available
+        run: python3 scripts/bundle.py
+      - name: Require cold-readable Hashtree source before releasing binaries
+        env:
+          SOURCE_SHA: ${{ steps.commit.outputs.sha }}
+        run: |
+          # The 4 GiB input plan includes the helper archive/cache, selected
+          # extracted helpers, and the cold Git/Hashtree history and data cache.
+          python3 scripts/build-inputs.py check-capacity --phase inputs --work "$RUNNER_TEMP/source-tools" --path "$RUNNER_TEMP/source-tools-cache"
+          python3 scripts/bundle.py --target x86_64-unknown-linux-gnu --destination "$RUNNER_TEMP/source-tools" --cache "$RUNNER_TEMP/source-tools-cache"
+          python3 scripts/build-inputs.py check-capacity --phase inputs --work "$RUNNER_TEMP/source-tools" --path "$RUNNER_TEMP/source-tools-cache"
+          python3 scripts/verify-public-source.py --commit "$SOURCE_SHA" --helpers "$RUNNER_TEMP/source-tools/libexec"
       - name: Record source job filesystem boundary
         if: always()
         run: python3 scripts/build-inputs.py check-capacity --phase boundary --work "$RUNNER_TEMP/source-tools" --path "$RUNNER_TEMP/source-tools-cache"
@@ -146,7 +146,7 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
         shell: bash
-        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/build-inputs.py rust --target "$TARGET" --work "$RUNNER_TEMP/build-inputs" --bash "$BASH"
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/build-inputs.py rust --target "$TARGET" --release-only --work "$RUNNER_TEMP/build-inputs" --bash "$BASH"
       - name: Build tagged release binary
         env:
           TARGET: ${{ matrix.target }}

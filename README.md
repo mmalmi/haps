@@ -1338,7 +1338,7 @@ explicit build permissions. Different tools or system libraries can produce a
 different local payload; only Haps's complete payload comparison establishes a
 published-binary match.
 
-After committing a version bump, pushing `master`, and waiting for CI:
+After bumping the version (`python3 scripts/release.py bump --version X.Y.Z`), committing, pushing `master`, and waiting for CI:
 
 ```sh
 python3 scripts/bundle.py --target "$(haps target)" --destination work/release-helpers
@@ -1366,7 +1366,7 @@ steps after their checks. Never replace the files behind an existing release tag
 Installer checks can be run without downloading or executing public binaries:
 
 ```sh
-python3 -m unittest discover -s tests -p '*_test.py'
+python3 scripts/run-python-tests.py --exclude omarchy_test.py
 # Optional full terminal audit/rebuild/install with an installed, signed-in agent:
 HAPS_LIVE_AUDIT=1 python3 -m unittest discover -s tests -p audit_live_test.py
 actionlint .github/workflows/release.yml .github/workflows/ci.yml

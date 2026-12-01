@@ -1,5 +1,4 @@
-#[path = "support/audit.rs"]
-mod audit;
+use crate::support::audit;
 use std::{fs, path::Path, process::Command};
 use tempfile::tempdir;
 

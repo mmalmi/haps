@@ -4,8 +4,7 @@ use haps::{
 };
 use std::{collections::BTreeMap, fs, process::Command};
 
-#[path = "support/network.rs"]
-mod network;
+use crate::support::network;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn no_op_and_failed_upload_retry_keep_server_scoped_successful_checkpoints()

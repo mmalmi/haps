@@ -1,5 +1,4 @@
-#[path = "support/audit.rs"]
-mod audit;
+use crate::support::audit;
 use haps::{
     install::Installation,
     model::{PackageSpec, target},

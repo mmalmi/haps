@@ -1,4 +1,3 @@
-#![cfg(unix)]
 use haps::{
     bootstrap::Installer,
     install::Installation,

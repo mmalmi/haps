@@ -117,6 +117,30 @@ class BuildInputs(unittest.TestCase):
         for checksum in lock['arch']['databases'].values():
             self.assertRegex(checksum, r'^[0-9a-f]{64}$')
 
+    def test_release_only_install_omits_lint_components_and_skips_docs_extraction(self):
+        lock = {'rust': {'version': '1.99.1', 'archives': {'fixture': {
+            'url': 'https://example.invalid/rust.tar.xz', 'sha256': 'a' * 64,
+        }}}}
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            archive = root / 'rust-fixture.tar.xz'
+            archive.write_bytes(b'archive')
+            commands = []
+            def fake_run(cmd, **kwargs):
+                commands.append(cmd)
+            with patch.object(module, 'host_target', return_value='fixture'), \
+                    patch.object(module, 'rustup_home', return_value=root / 'rustup'), \
+                    patch.object(module, 'download', return_value=archive), \
+                    patch.object(module, 'rust_expansion', return_value=(1024, 512)) as expand, \
+                    patch.object(module.subprocess, 'run', side_effect=fake_run), \
+                    patch.object(module.subprocess, 'check_output', side_effect=['rustc 1.99.1 (x)', 'cargo 1.99.1 (x)']), \
+                    patch.object(module, 'prepare_rust_helpers'):
+                module.install_rust(lock, root, bash='bash', release_only=True)
+            self.assertEqual(expand.call_args.args[2], ['rustc', 'cargo', 'rust-std-fixture'])
+            self.assertEqual(commands[0][:5], ['tar', '--exclude', 'rust-1.99.1-fixture/rust-docs',
+                                               '--exclude', 'rust-1.99.1-fixture/rust-docs-json'])
+            self.assertIn('--components=rustc,cargo,rust-std-fixture', commands[1])
+
 
 if __name__ == '__main__':
     unittest.main()

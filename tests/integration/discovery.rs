@@ -1,5 +1,4 @@
-#[path = "support/audit.rs"]
-mod audit;
+use crate::support::audit;
 use haps::{
     discovery::{Announcement, Discovery},
     model::{PackageSpec, target},
@@ -129,8 +128,7 @@ async fn rejects_untrusted_paths_and_signatures() -> anyhow::Result<()> {
     Ok(())
 }
 
-#[path = "support/network.rs"]
-mod network;
+use crate::support::network;
 use network::{RelayState, catalog_file, relay};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

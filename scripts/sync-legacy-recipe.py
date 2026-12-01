@@ -3,10 +3,11 @@
 import argparse
 from pathlib import Path
 
-root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--check', action='store_true', help='fail instead of updating the generated copy')
+parser.add_argument('--root', type=Path, default=Path(__file__).resolve().parents[1], help='repository root')
 args = parser.parse_args()
+root = args.root
 canonical = (root / 'haps.toml').read_bytes()
 generated = (b'# Generated compatibility copy for Haps <=0.1.17.\n'
              b'# Edit haps.toml, then run python3 scripts/sync-legacy-recipe.py.\n' + canonical)

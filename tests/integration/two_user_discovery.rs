@@ -6,10 +6,8 @@ use std::{
     sync::{Arc, atomic::AtomicBool},
 };
 
-#[path = "support/network.rs"]
-mod network;
-#[path = "support/tree.rs"]
-mod tree;
+use crate::support::network;
+use crate::support::tree;
 
 struct User {
     home: PathBuf,

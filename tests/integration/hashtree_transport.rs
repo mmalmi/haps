@@ -1,5 +1,4 @@
-#[path = "support/audit.rs"]
-mod audit;
+use crate::support::audit;
 use axum::{
     Router,
     extract::{Path, State, WebSocketUpgrade, ws::Message},
@@ -24,8 +23,7 @@ use std::{
     time::Duration,
 };
 
-#[path = "support/tree.rs"]
-mod tree;
+use crate::support::tree;
 use tree::add_directory;
 
 #[derive(Clone)]

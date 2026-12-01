@@ -179,6 +179,7 @@ class PublicSourceGate(unittest.TestCase):
         workflow = (ROOT / '.github/workflows/release.yml').read_text()
         source_job, build_job = workflow.split('  build:', 1)
         self.assertIn('scripts/verify-public-source.py', source_job)
+        self.assertLess(source_job.index('Require successful CI'), source_job.index('scripts/verify-public-source.py'))
         self.assertIn('needs: source', build_job)
         self.assertIn('needs: [source, build]', build_job)
 
