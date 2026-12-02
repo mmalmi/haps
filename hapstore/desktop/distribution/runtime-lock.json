@@ -1,0 +1,60 @@
+{
+  "release": "20261013",
+  "python": "3.13.16",
+  "source_commit": "9e40cba825ca0997a01cab9f60a0b15ffb976af2",
+  "assets": {
+    "aarch64-apple-darwin": {
+      "runtime": {
+        "name": "cpython-3.13.16+20261013-aarch64-apple-darwin-install_only_stripped.tar.gz",
+        "size": 25268458,
+        "sha256": "16a5332fb0dcb77f163fc8f8cbccd95be1644cc53e68e5d2a79f50afd6680a0e"
+      },
+      "licenses": {
+        "name": "cpython-3.13.16+20261013-aarch64-apple-darwin-pgo+lto-full.tar.zst",
+        "size": 61182073,
+        "sha256": "3497822d8bf4884bc79258f62668f985654d03d40ec74da4ca9ae7a5667c4362"
+      }
+    },
+    "aarch64-unknown-linux-gnu": {
+      "runtime": {
+        "name": "cpython-3.13.16+20261013-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz",
+        "size": 29331623,
+        "sha256": "69a30ed26198178732c37b8de0b6b5191479fbacfe526954da776befe38f18e7"
+      },
+      "licenses": {
+        "name": "cpython-3.13.16+20261013-aarch64-unknown-linux-gnu-pgo+lto-full.tar.zst",
+        "size": 98323640,
+        "sha256": "e9dce338e30a508f1549081d314953417858f474c42e54919131ef3986398f79"
+      }
+    },
+    "x86_64-unknown-linux-gnu": {
+      "runtime": {
+        "name": "cpython-3.13.16+20261013-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz",
+        "size": 35099487,
+        "sha256": "d0080766b6b74aeb81e1949ef0d9a20e6c17f7b160fb295a69b936ccb17660be"
+      },
+      "licenses": {
+        "name": "cpython-3.13.16+20261013-x86_64-unknown-linux-gnu-pgo+lto-full.tar.zst",
+        "size": 112136812,
+        "sha256": "3a9d2ae84d483d4c66f26269c8e36c44fa28583394ef11bdd3e72a541766e0e8"
+      }
+    },
+    "x86_64-pc-windows-msvc": {
+      "runtime": {
+        "name": "cpython-3.13.16+20261013-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
+        "size": 21987516,
+        "sha256": "7aba3985d4cee1c7cacb963ca6aa08a5d3e695d7f9609d9fabc56f22ddcf5a06"
+      },
+      "licenses": {
+        "name": "cpython-3.13.16+20261013-x86_64-pc-windows-msvc-pgo-full.tar.zst",
+        "size": 45835843,
+        "sha256": "784db2d7087fbecf1e0b807f908f2846de039e107e4195736039c8a217884b46"
+      }
+    }
+  },
+  "zlib_ng_notice": {
+    "source": "https://raw.githubusercontent.com/python/cpython-source-deps/a502e047655c31db29601def76ad6539acacf43d/LICENSE.md",
+    "version": "2.2.4",
+    "sha256": "6c9f0d975b41afaa34d22f55bb8986ce69e5cb7ad327cb2b28820cd425edf5ee"
+  }
+}

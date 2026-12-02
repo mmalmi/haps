@@ -24,7 +24,6 @@ interface PlatformBuild {
 }
 const targets: Record<string, PlatformBuild> = {
   'aarch64-apple-darwin': { platform: 'macOS', arch: 'aarch64' },
-  'x86_64-apple-darwin': { platform: 'macOS', arch: 'x86_64' },
   'aarch64-unknown-linux-gnu': { platform: 'Linux', arch: 'aarch64' },
   'x86_64-unknown-linux-gnu': { platform: 'Linux', arch: 'x86_64' },
   'x86_64-pc-windows-msvc': { platform: 'Windows', arch: 'x86_64' },

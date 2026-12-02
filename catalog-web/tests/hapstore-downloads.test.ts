@@ -126,7 +126,6 @@ describe('official Hapstore downloads', () => {
   it.each([
     [android, 'Hapstore.apk', 'application/vnd.android.package-archive'],
     [mac, 'Hapstore.dmg', 'application/x-apple-diskimage'],
-    ['x86_64-apple-darwin', 'Hapstore.dmg', 'application/x-apple-diskimage'],
     [linux, 'Hapstore.tar.gz', 'application/gzip'],
     ['x86_64-unknown-linux-gnu', 'Hapstore.tar.gz', 'application/gzip'],
     [windows, 'Hapstore.zip', 'application/zip'],
@@ -174,6 +173,7 @@ describe('official Hapstore downloads', () => {
     { target: windows, version: '0.1.29' },
     { target: windows, version: '0.1.31-beta.1' },
     { target: 'x86_64-linux-android' },
+    { target: 'x86_64-apple-darwin' },
   ])('excludes older desktop, prerelease and undeclared coordinates %o', async fixture => {
     await makePackage([fixture])
     expect(await resolveHapstoreDownloads()).toEqual([])

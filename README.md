@@ -44,16 +44,20 @@ HTTP source. CI runs that suite on all three operating systems.
 
 ## Hapstore
 
-Run `haps gui` on macOS, Linux, or Windows with this version of Haps and Python 3
-with Tk 8.6 or newer. Set `HAPS_PYTHON` to select an interpreter.
+Get Hapstore from [haps.iris.to](https://haps.iris.to). The download button
+checks the official publisher's signed release for your platform and verifies
+the app before saving it. The standalone desktop download includes Python/Tk.
+If you already use the CLI, run `haps gui` with Python 3 and Tk 8.6 or newer.
+Set `HAPS_PYTHON` to select an interpreter for the CLI.
 Browse shows signed releases for the native target in your configured discovery
 scope. Select a release to review its publisher, audits, and warnings before
 installing. Installed shows Haps receipts and offers update checks and confirmed
 removal. The GUI runs the same CLI against the same home, including
 `--home` or `HAPS_HOME`. Audits, exact dependency pins, and publisher continuity
 apply to GUI actions. Removal retains the same recovery cache as the CLI.
-The desktop interface ships inside Haps and updates with it. For a Haps-managed
-installation, use `haps update haps`.
+The interface inside a Haps-managed CLI updates with `haps update haps`.
+To update a standalone download, get the current edition from the website
+and replace the app. Your installed packages stay in the shared Haps profile.
 
 On Android, Hapstore browses signed Zapstore listings for the device ABI. The
 release identifies the APK by event ID, content hash, package ID, version code,

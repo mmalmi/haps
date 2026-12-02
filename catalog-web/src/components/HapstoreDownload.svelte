@@ -27,7 +27,7 @@
     Android: 'Open Hapstore.apk and follow the Android installation prompts.',
   }
   function edition(item: HapstoreDownload) {
-    if (item.platform === 'macOS') return item.arch === 'aarch64' ? 'Apple silicon' : 'Intel'
+    if (item.platform === 'macOS') return 'Apple silicon'
     if (item.platform === 'Android') return 'Android 12 or later · Arm64'
     return item.arch === 'aarch64' ? 'Arm64' : 'Intel or AMD · 64-bit'
   }

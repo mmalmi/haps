@@ -14,6 +14,10 @@ requires a valid OS-recognized lineage.
 
 ## Desktop
 
+The [desktop download packagers](desktop/distribution/README.md) assemble
+standalone Hapstore editions with their own runtime and the released native
+Haps binary. The catalog website verifies those downloads using Haps.
+
 Haps 0.1.30 CLI archives include a portable Hapstore launcher.
 Extract the entire archive into one folder, then open `Hapstore.command` on macOS,
 `Hapstore.desktop` on Linux, or `Hapstore.cmd` on Windows. Move the entire

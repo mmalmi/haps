@@ -341,9 +341,12 @@ haps import-release stage --config haps-release.json --tag v1.2.3 --publish
 signing or uploading; a draft can be checked but cannot be published. Preparation uses tar/zip/Debian payloads without executing
 install scripts. Symlinks and special files fail explicitly, matching Haps'
 current package format. The adapter retains regular-file bytes and executable
-permissions, including signed macOS bundles. Native installers, Android and iOS
-remain on their existing distribution channels; map their desktop/CLI archives
-only when those can be installed as ordinary files.
+permissions, including signed macOS bundles. Map desktop and CLI packages to
+files that Haps can install directly. For a first download that the OS opens,
+the Hapstore website can deliver an opaque installer as one verified file.
+Hapstore uses that route for its signed Android APK, notarized Mac disk image
+and standalone Linux and Windows archives. Its [distribution guide](hapstore/desktop/distribution/README.md)
+describes the native acceptance and publication steps.
 
 From 0.1.22, `--publish-source` pushes the exact owned Hashtree source revision
 and checks its complete Git history from an empty cache. It does not publish

@@ -31,7 +31,7 @@ original installer bytes and shows progress as it verifies the file.
 
 | Platform | First supported release | Open the download |
 | --- | --- | --- |
-| macOS, Apple silicon or Intel | 0.1.30 | Open `Hapstore.dmg` and drag Hapstore to Applications. |
+| macOS, Apple silicon | 0.1.30 | Open `Hapstore.dmg` and drag Hapstore to Applications. |
 | Windows, Intel or AMD 64-bit | 0.1.30 | Extract all files from `Hapstore.zip` and open `Hapstore.exe`. |
 | GNU/Linux, Arm64 or x86-64 | 0.1.30 | Extract all files from `Hapstore.tar.gz` and open `Hapstore`. |
 | Android 12 or later, Arm64 | 0.1.0 | Open `Hapstore.apk` and confirm installation with Android. |
