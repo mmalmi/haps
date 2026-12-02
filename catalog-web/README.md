@@ -1,0 +1,49 @@
+# Haps apps
+
+The public web catalog for Haps packages at <https://haps.iris.to>. Anyone can
+browse and search without signing in. Every package and release has a link that
+names its publisher, so two publishers can use the same package name.
+
+A release page shows its platforms, the signed audits and warnings for that exact
+release with their authors, and an install command that selects the publisher,
+version and release event:
+
+```sh
+haps install npub1…/iris-chat --version 2026.12.103 --release 4c3a…6de6
+```
+
+Visitors can connect a Nostr identity (a NIP-07 extension or a public key) to see
+how audit and warning authors relate to them, such as "You follow this auditor."
+Nothing is signed or published. Without a connection, the page speaks for Haps'
+default starting point.
+
+## Data and trust
+
+All reads go through one `nostr-pubsub` runtime, which queries the relays and the
+Hashtree Nostr event indexes together (`src/lib/net/nostr.ts`). Release events
+are read from each package's Hashtree payload first. Relays, indexes and CDNs are
+untrusted transport: `src/lib/haps/` ports Haps' own verifiers for package heads,
+releases, attestations and audit evidence, and nothing is shown unless it passes.
+
+`tests/vectors/haps-conformance.json` holds real and test-key-signed events with
+their expected verdicts. `pnpm test` checks them here, and the Rust test
+`tests/integration/catalog_web_vectors.rs` checks the same file with Haps itself.
+Regenerate the vectors with `UPDATE_VECTORS=1 pnpm test`, then run both.
+
+## Develop
+
+```sh
+pnpm install --frozen-lockfile
+pnpm dev        # http://localhost:5178
+pnpm test
+pnpm build      # svelte-check, then vite build into dist/
+```
+
+## Deploy
+
+`pnpm run deploy` tests, builds and deploys `dist/` to Cloudflare Workers static
+assets as `haps-catalog` on the `haps.iris.to` custom domain. Unknown paths serve
+the app, which routes shared links in the browser. `public/_headers` sets the
+content security policy. The build serves the release-owned `website/public/install.sh`
+at `/install.sh` and the installation guide at `/install/`. Deploy the catalog
+first and verify the installer bytes before deploying the legacy redirect in `website/`.

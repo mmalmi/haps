@@ -1,0 +1,52 @@
+{
+  "name": "haps-catalog-web",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "description": "Public web catalog for Haps packages at haps.iris.to",
+  "type": "module",
+  "packageManager": "pnpm@10.23.0",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "pnpm run check && vite build",
+    "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
+    "test": "vitest run",
+    "preview": "vite preview",
+    "deploy": "pnpm run test && pnpm run build && wrangler deploy --config wrangler.jsonc"
+  },
+  "dependencies": {
+    "@hashtree/core": "https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.55/hashtree-core-0.4.3.tgz",
+    "@hashtree/nostr": "https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.55/hashtree-nostr-0.2.8.tgz",
+    "@hashtree/nostr-pubsub": "https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.57/hashtree-nostr-pubsub-0.1.13.tgz",
+    "@iris/identity": "https://github.com/mmalmi/iris-kit/releases/download/runtime-v0.2.9/iris-identity-0.4.0.tgz",
+    "@iris/svelte-ui": "https://github.com/mmalmi/iris-kit/releases/download/runtime-v0.2.18/iris-svelte-ui-0.1.7.tgz",
+    "nostr-pubsub": "https://github.com/mmalmi/nostr-pubsub/releases/download/nostr-pubsub-ts-v0.5.42/nostr-pubsub-0.5.42.tgz",
+    "nostr-social-graph": "https://github.com/mmalmi/nostr-social-graph/releases/download/v4.2.7/nostr-social-graph-4.2.7.tgz",
+    "nostr-tools": "2.25.2"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "7.2.0",
+    "svelte": "5.57.2",
+    "svelte-check": "4.6.0",
+    "typescript": "5.9.3",
+    "vite": "8.1.6",
+    "vitest": "4.1.12",
+    "wrangler": "4.154.0"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild",
+      "workerd"
+    ],
+    "overrides": {
+      "@hashtree/core": "https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.55/hashtree-core-0.4.3.tgz",
+      "@hashtree/nostr": "https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.55/hashtree-nostr-0.2.8.tgz",
+      "nostr-tools": "2.25.2",
+      "nostr-social-graph": "https://github.com/mmalmi/nostr-social-graph/releases/download/v4.2.7/nostr-social-graph-4.2.7.tgz",
+      "nostr-pubsub": "$nostr-pubsub"
+    }
+  }
+}

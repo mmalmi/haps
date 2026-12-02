@@ -1280,9 +1280,12 @@ signature or launcher.
 This bypass creates no audit and does not change the default installation policy.
 Ordinary `cargo test` remains independent of public services.
 
-The static website lives in `website/public` and deploys with the adjacent Wrangler
-configuration. Publish that directory separately as `haps-site` on hashtree; the
-`haps` source tree and `haps-packages` catalog are separate publications.
+The catalog and installation instructions at <https://haps.iris.to> live in
+`catalog-web/`. Its build includes the release installer from
+`website/public/install.sh` at `/install.sh`. See [the catalog README](catalog-web/README.md)
+for build and deployment instructions. The legacy domain redirects to the catalog
+and still serves existing installer requests directly.
+
 Package input manifests and upstream archive checksums live in `packages/`.
 
 ### Binary releases
