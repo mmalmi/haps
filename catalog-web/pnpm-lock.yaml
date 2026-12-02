@@ -22,8 +22,8 @@ importers:
         specifier: https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.55/hashtree-nostr-0.2.8.tgz
         version: https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.55/hashtree-nostr-0.2.8.tgz(typescript@5.9.3)
       '@hashtree/nostr-pubsub':
-        specifier: https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.57/hashtree-nostr-pubsub-0.1.13.tgz
-        version: https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.57/hashtree-nostr-pubsub-0.1.13.tgz(nostr-tools@2.25.2(typescript@5.9.3))(typescript@5.9.3)
+        specifier: https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.58/hashtree-nostr-pubsub-0.1.14.tgz
+        version: https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.58/hashtree-nostr-pubsub-0.1.14.tgz(nostr-tools@2.25.2(typescript@5.9.3))(typescript@5.9.3)
       '@iris/identity':
         specifier: https://github.com/mmalmi/iris-kit/releases/download/runtime-v0.2.9/iris-identity-0.4.0.tgz
         version: https://github.com/mmalmi/iris-kit/releases/download/runtime-v0.2.9/iris-identity-0.4.0.tgz(nostr-social-graph@https://github.com/mmalmi/nostr-social-graph/releases/download/v4.2.7/nostr-social-graph-4.2.7.tgz(typescript@5.9.3))(typescript@5.9.3)
@@ -299,9 +299,9 @@ packages:
     resolution: {integrity: sha512-7EnDx8f7SjK/KNvqLNVXKbvJHSomlfWx90mIWg0RZeXJp8c3OP28WtQQobZX7imkOaPB72O8lPta2Dy9RIrhsw==, tarball: https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.55/hashtree-index-0.1.16.tgz}
     version: 0.1.16
 
-  '@hashtree/nostr-pubsub@https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.57/hashtree-nostr-pubsub-0.1.13.tgz':
-    resolution: {integrity: sha512-B4DnFDLJOZf7mH/TtzfPSa5fTVuKUh1cIf3yLoOyETMc5YVmcoE98mj+jrlaFwaLa7F8s1Wl6VmsIRx7lZMvGg==, tarball: https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.57/hashtree-nostr-pubsub-0.1.13.tgz}
-    version: 0.1.13
+  '@hashtree/nostr-pubsub@https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.58/hashtree-nostr-pubsub-0.1.14.tgz':
+    resolution: {integrity: sha512-5hzIhIZRIF608DW3pVciWF95nvO/IjjItSbY9JSwIuikGRjLWBwTWfmFAHz7mA4UlEPWd18/GWnVFPzfexUe5Q==, tarball: https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.58/hashtree-nostr-pubsub-0.1.14.tgz}
+    version: 0.1.14
     peerDependencies:
       nostr-tools: 2.25.2
 
@@ -1327,7 +1327,7 @@ snapshots:
     dependencies:
       '@hashtree/core': https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.55/hashtree-core-0.4.3.tgz
 
-  '@hashtree/nostr-pubsub@https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.57/hashtree-nostr-pubsub-0.1.13.tgz(nostr-tools@2.25.2(typescript@5.9.3))(typescript@5.9.3)':
+  '@hashtree/nostr-pubsub@https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.58/hashtree-nostr-pubsub-0.1.14.tgz(nostr-tools@2.25.2(typescript@5.9.3))(typescript@5.9.3)':
     dependencies:
       '@hashtree/core': https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.55/hashtree-core-0.4.3.tgz
       '@hashtree/nostr': https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.55/hashtree-nostr-0.2.8.tgz(typescript@5.9.3)
