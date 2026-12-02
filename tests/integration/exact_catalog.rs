@@ -1114,3 +1114,170 @@ async fn latest_mixed_sources_cannot_hide_known_newest_fetch_failure() -> anyhow
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn bare_info_reads_only_the_latest_native_release_for_each_publisher() -> anyhow::Result<()> {
+    let first = Fixture::new("iris").await?;
+    let second = Fixture::new("iris").await?;
+    let old = payload_release(&first, "1.1.0").await?;
+    let latest = payload_release(&first, "1.2.0").await?;
+    let other = payload_release(&second, "9.0.0").await?;
+    let server = Server::new(first.repo.path().unwrap().into(), false);
+    let home = first.temp.path().join("bare");
+    configure(&first, &home, &first.keys, None)?;
+    direct_head(
+        &first,
+        &home,
+        &server.url,
+        &[old.clone(), latest.clone()],
+        1,
+    )
+    .await?;
+    let (ok, output) = command(&first, &home, &["info", "iris", "--json"])?;
+    assert!(ok && output.contains(&latest.event.id.to_hex()), "{output}");
+    // All historical, prerelease and other-platform pointers precede this one.
+    // The old whole-head scan failed as soon as the first missing record was read.
+    let requests = server.requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 1, "{requests:?}");
+
+    // Pinning an older release without a version must still reach the audit gate.
+    let (ok, output) = command(
+        &first,
+        &home,
+        &[
+            "install",
+            &old.identity(),
+            "--release",
+            &old.event.id.to_hex(),
+            "--json",
+        ],
+    )?;
+    assert!(!ok && output.contains("requires 1 audit"), "{output}");
+
+    let other_server = Server::new(second.repo.path().unwrap().into(), false);
+    direct_head(
+        &second,
+        &home,
+        &other_server.url,
+        std::slice::from_ref(&other),
+        1,
+    )
+    .await?;
+    let (ok, output) = command(&first, &home, &["info", "iris", "--json"])?;
+    assert!(ok && output.contains(&latest.event.id.to_hex()), "{output}");
+    let follows = nostr::EventBuilder::new(nostr::Kind::ContactList, "")
+        .tag(nostr::Tag::public_key(second.keys.public_key()))
+        .sign_with_keys(&first.keys)?;
+    fs::write(home.join("social.json"), serde_json::to_vec(&[follows])?)?;
+    let (ok, output) = command(&first, &home, &["info", "iris", "--json"])?;
+    assert!(
+        !ok && output.contains("ambiguous_package")
+            && output.contains(&latest.event.id.to_hex())
+            && output.contains(&other.event.id.to_hex()),
+        "{output}"
+    );
+
+    // An older version of the first publisher, offered by another catalog,
+    // must not become selectable when its newest direct record goes missing.
+    let empty_cache_home = first.temp.path().join("missing-newest");
+    let old_repo = Repository::local(first.temp.path().join("mirror"))?;
+    let cid = old_repo.put_json(&old.event).await?;
+    let root = old_repo
+        .put_json(&Catalog {
+            releases: vec![cid],
+            search: None,
+            packages: BTreeMap::new(),
+        })
+        .await?;
+    fs::write(
+        old_repo.path().unwrap().join("catalog.json"),
+        serde_json::to_vec(&sign(
+            &first.keys,
+            "haps/catalog/v1",
+            &CatalogRoot {
+                schema: "haps.catalog.v1".into(),
+                sequence: 1,
+                root,
+            },
+        )?)?,
+    )?;
+    configure(
+        &first,
+        &empty_cache_home,
+        &first.keys,
+        old_repo.path().unwrap().to_str(),
+    )?;
+    direct_head(
+        &first,
+        &empty_cache_home,
+        &server.url,
+        std::slice::from_ref(&latest),
+        2,
+    )
+    .await?;
+    direct_head(
+        &second,
+        &empty_cache_home,
+        &other_server.url,
+        std::slice::from_ref(&other),
+        2,
+    )
+    .await?;
+    fs::copy(
+        home.join("social.json"),
+        empty_cache_home.join("social.json"),
+    )?;
+    let cid = first.repo.put_json(&latest.event).await?;
+    fs::remove_file(
+        first
+            .repo
+            .path()
+            .unwrap()
+            .join("blobs")
+            .join(block_path(&Cid::parse(&cid)?.hash)),
+    )?;
+    let (ok, output) = command(&first, &empty_cache_home, &["info", "iris", "--json"])?;
+    assert!(
+        ok && output.contains(&other.event.id.to_hex()) && !output.contains(&old.event.id.to_hex()),
+        "{output}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn bare_catalog_reads_latest_per_author_even_without_package_cards() -> anyhow::Result<()> {
+    let a = Fixture::new("iris").await?;
+    let b = Fixture::new("iris").await?;
+    let one = payload_release(&a, "4.0.0").await?;
+    let two = payload_release(&b, "2.0.0").await?;
+    let missing = unavailable_cid(404);
+    let mut entries = vec![(
+        format!("iris:{}@1.0.0#{}", one.identity(), target()),
+        missing.clone(),
+    )];
+    let mut catalog = Catalog {
+        releases: vec![missing],
+        ..Default::default()
+    };
+    for release in [&one, &two] {
+        let cid = a.repo.put_json(&release.event).await?;
+        entries.push((format!("iris:{}", release.coordinate()), cid.clone()));
+        catalog.releases.push(cid);
+    }
+    catalog.search = BTree::new(a.repo.store.clone(), BTreeOptions::default())
+        .build(entries)
+        .await?
+        .map(|root| root.to_string());
+    a.write_catalog(&catalog).await?;
+    let snapshot = a.repo.catalog(&one.author()).await?;
+    // The original bare-name lookup read the entire snapshot.
+    assert!(a.repo.releases(&snapshot).await.is_err());
+    let latest = a
+        .repo
+        .latest_releases(&snapshot, "iris", target(), |_, _| {})
+        .await?;
+    assert_eq!(latest.len(), 2);
+    assert!(latest.iter().any(|r| r.event.id == one.event.id));
+    assert!(latest.iter().any(|r| r.event.id == two.event.id));
+    Ok(())
+}

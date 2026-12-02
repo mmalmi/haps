@@ -1153,26 +1153,32 @@ struct PackageSelection<'a> {
     identity: &'a str,
     version: Option<&'a semver::Version>,
     target: &'a str,
+    release_id: Option<EventId>,
 }
 
 #[derive(Default)]
-struct ObservedLatest(std::sync::Mutex<Option<semver::Version>>);
+struct ObservedLatest(std::sync::Mutex<BTreeMap<String, semver::Version>>);
 
 impl ObservedLatest {
-    fn record(&self, version: &semver::Version) {
+    fn record(&self, identity: &str, version: &semver::Version) {
         let mut observed = self.0.lock().expect("observed version lock");
-        if observed.as_ref().is_none_or(|old| version > old) {
-            *observed = Some(version.clone());
+        if observed.get(identity).is_none_or(|old| version > old) {
+            observed.insert(identity.to_owned(), version.clone());
         }
     }
 
-    fn require_available(&self, candidates: &[Candidate]) -> Result<()> {
-        if let Some(version) = self.0.lock().expect("observed version lock").as_ref() {
-            ensure!(
-                candidates
-                    .iter()
-                    .any(|candidate| &candidate.release.data.package.version >= version),
-                "newest observed release {version} is unavailable or incomplete; refusing an older release"
+    fn require_available(&self, candidates: &mut Vec<Candidate>) -> Result<()> {
+        let observed = self.0.lock().expect("observed version lock");
+        candidates.retain(|candidate| {
+            observed
+                .get(&candidate.release.identity())
+                .is_none_or(|version| candidate.release.data.package.version >= *version)
+        });
+        if candidates.is_empty()
+            && let Some((identity, version)) = observed.first_key_value()
+        {
+            anyhow::bail!(
+                "newest observed release {version} for {identity} is unavailable or incomplete; refusing an older release"
             );
         }
         Ok(())
@@ -1185,13 +1191,15 @@ async fn candidates_for_version(
     package: &str,
     version: Option<&semver::Version>,
     target: &str,
+    release_id: Option<EventId>,
 ) -> Result<Vec<Candidate>> {
-    let selection = (package.contains('/') || version.is_some()).then_some(PackageSelection {
+    let selection = PackageSelection {
         identity: package,
         version,
         target,
-    });
-    candidates_matching(home, config, None, Some(package), selection).await
+        release_id,
+    };
+    candidates_matching(home, config, None, Some(package), Some(selection)).await
 }
 
 async fn direct_candidates(
@@ -1201,7 +1209,7 @@ async fn direct_candidates(
     deadline: tokio::time::Instant,
     selection: Option<PackageSelection<'_>>,
     observed: &ObservedLatest,
-) -> Result<Vec<Candidate>> {
+) -> Result<(Vec<Candidate>, bool)> {
     let discovery = Discovery::open(home)?;
     let announcements = discovery.announcements(None).await?;
     let cached: BTreeMap<_, _> = discovery
@@ -1230,30 +1238,29 @@ async fn direct_candidates(
                 continue;
             }
         }
-        reads.push((identity, author, announcement));
+        let selected_version = selection.and_then(|selected| {
+            if selected.release_id.is_some() || selected.version.is_some() {
+                return selected.version.cloned();
+            }
+            let latest = head
+                .releases
+                .iter()
+                .filter(|pointer| {
+                    pointer.target == selected.target && pointer.version.pre.is_empty()
+                })
+                .map(|pointer| &pointer.version)
+                .max()?;
+            observed.record(&identity, latest);
+            Some(latest.clone())
+        });
+        reads.push((identity, author, announcement, selected_version));
     }
     use futures::StreamExt;
     let mut responses = futures::stream::iter(reads)
-        .map(|(identity, author, announcement)| {
+        .map(|(identity, author, announcement, selected_version)| {
             let cached = &cached;
             async move {
                 let head = announcement.head.expect("direct announcement");
-                let selected_version = selection.and_then(|selection| {
-                    selection.version.or_else(|| {
-                        head.releases
-                            .iter()
-                            .filter(|pointer| {
-                                pointer.target == selection.target && pointer.version.pre.is_empty()
-                            })
-                            .map(|pointer| &pointer.version)
-                            .max()
-                    })
-                });
-                if selection.is_some_and(|selection| selection.version.is_none())
-                    && let Some(version) = selected_version
-                {
-                    observed.record(version);
-                }
                 let result = query_metadata_until(deadline, async {
                     let repo = Arc::new(Repository::open(&head.payload, &home.join("cache"))?);
                     let mut releases = Vec::new();
@@ -1278,8 +1285,13 @@ async fn direct_candidates(
                     }
                     for pointer in &head.releases {
                         if selection.is_some_and(|selection| {
-                            selected_version != Some(&pointer.version)
-                                || pointer.target != selection.target
+                            pointer.target != selection.target
+                                || if let Some(id) = selection.release_id {
+                                    pointer.id != id.to_hex()
+                                        || selection.version.is_some_and(|v| v != &pointer.version)
+                                } else {
+                                    selected_version.as_ref() != Some(&pointer.version)
+                                }
                         }) {
                             continue;
                         }
@@ -1303,17 +1315,22 @@ async fn direct_candidates(
         })
         .buffer_unordered(8);
     let mut found = Vec::new();
+    let mut available = false;
     while let Ok(Some((identity, result))) =
         tokio::time::timeout_at(deadline, responses.next()).await
     {
         match result {
-            Ok(releases) => found.extend(releases),
+            Ok(releases) => {
+                // A verified, readable head also proves a requested ID/target was absent.
+                available = true;
+                found.extend(releases);
+            }
             Err(error) => eprintln!(
                 "Package {identity} unavailable or invalid; results may be incomplete: {error:#}"
             ),
         }
     }
-    Ok(found)
+    Ok((found, available))
 }
 
 async fn candidates(
@@ -1336,11 +1353,18 @@ async fn candidates_matching(
     // on a cold connection. Allow those round trips to finish without extending
     // browsing's short response budget. Both return as soon as reads complete;
     // one absolute deadline still bounds direct heads and queued catalogs.
-    let budget = if selection.is_some() { 10 } else { 3 };
+    let budget = if selection
+        .is_some_and(|selected| selected.identity.contains('/') || selected.version.is_some())
+    {
+        10
+    } else {
+        3
+    };
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(budget);
     let observed = ObservedLatest::default();
-    let mut found = direct_candidates(home, query, package, deadline, selection, &observed).await?;
-    let mut available = usize::from(!found.is_empty());
+    let (mut found, direct_available) =
+        direct_candidates(home, query, package, deadline, selection, &observed).await?;
+    let mut available = usize::from(direct_available);
     let mut seen: BTreeMap<_, _> = found
         .iter()
         .map(|c| (c.release.coordinate(), c.release.event.id))
@@ -1351,8 +1375,9 @@ async fn candidates_matching(
         .sources
         .iter()
         .filter(|(_, source)| {
-            selection.is_some_and(|selection| selection.version.is_none())
-                || !(package.is_some() && direct_authors.contains(&source.author))
+            selection.is_some_and(|selection| {
+                selection.version.is_none() && selection.release_id.is_none()
+            }) || !(package.is_some() && direct_authors.contains(&source.author))
         })
         .map(|(name, source)| (name.clone(), source.location.clone(), source.author.clone()))
         .collect();
@@ -1364,7 +1389,7 @@ async fn candidates_matching(
                     let repo = Arc::new(Repository::open(&location, &home.join("cache"))?);
                     let snapshot = repo.catalog(&author).await?;
                     let releases = if let Some(selection) = selection {
-                        let release = if let Some(version) = selection.version {
+                        if let Some(version) = selection.version {
                             let identity = if selection.identity.contains('/') {
                                 selection.identity.to_owned()
                             } else {
@@ -1372,16 +1397,23 @@ async fn candidates_matching(
                             };
                             repo.exact_release(&snapshot, &identity, version, selection.target)
                                 .await?
+                                .into_iter()
+                                .collect()
+                        } else if let Some(id) = selection.release_id {
+                            repo.releases(&snapshot)
+                                .await?
+                                .into_iter()
+                                .filter(|release| release.event.id == id)
+                                .collect()
                         } else {
-                            repo.latest_release(
+                            repo.latest_releases(
                                 &snapshot,
                                 selection.identity,
                                 selection.target,
-                                |version| observed.record(version),
+                                |identity, version| observed.record(identity, version),
                             )
                             .await?
-                        };
-                        release.into_iter().collect()
+                        }
                     } else if let Some(query) = query {
                         repo.search(&snapshot, query).await?
                     } else {
@@ -1426,7 +1458,7 @@ async fn candidates_matching(
             });
         }
     }
-    observed.require_available(&found)?;
+    observed.require_available(&mut found)?;
     save_config(home, config)?;
     ensure!(
         available > 0,
@@ -2384,9 +2416,15 @@ async fn execute(mut cli: Cli) -> Result<u8> {
         Command::Info {
             package, version, ..
         } => {
-            let choices =
-                candidates_for_version(&home, &mut config, &package, version.as_ref(), target())
-                    .await?;
+            let choices = candidates_for_version(
+                &home,
+                &mut config,
+                &package,
+                version.as_ref(),
+                target(),
+                None,
+            )
+            .await?;
             let releases: Vec<_> = choices.iter().map(|c| c.release.clone()).collect();
             refresh_feedback(&home, &config, &mut trust, &releases).await?;
             let candidate = select(
@@ -2442,7 +2480,7 @@ async fn execute(mut cli: Cli) -> Result<u8> {
             };
             progress.stage("Reading package catalogs");
             let choices =
-                candidates_for_version(&home, &mut config, &identity, None, target()).await?;
+                candidates_for_version(&home, &mut config, &identity, None, target(), None).await?;
             let releases: Vec<_> = choices.iter().map(|c| c.release.clone()).collect();
             progress.stage("Checking release attestations and warnings");
             refresh_feedback(&home, &config, &mut trust, &releases).await?;
@@ -2695,6 +2733,7 @@ async fn execute(mut cli: Cli) -> Result<u8> {
                         &package,
                         Some(&version),
                         requested_target.as_deref().unwrap_or(target()),
+                        None,
                     )
                     .await?,
                     &package,
