@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { SvelteSet } from 'svelte/reactivity'
   import CopyButton from '@iris/svelte-ui/CopyButton.svelte'
   import ClaimCard from '../components/ClaimCard.svelte'
   import Comments from '../components/Comments.svelte'
@@ -19,6 +20,7 @@
 
   let selectedZapReleaseId = $state('')
   let showFullNotes = $state(false)
+  const failedImages = new SvelteSet<string>()
 
   $effect(() => {
     void catalog.loadPackage(publisher, name)
@@ -68,6 +70,7 @@
   })
 
   const displayTitle = $derived(zapApp?.name ?? name)
+  const visibleImages = $derived((zapApp?.images ?? []).filter((src) => !failedImages.has(src)))
   const summaryText = $derived(announcement?.head.description || (zapApp ? plainSummary(zapApp.summary, 360) : ''))
   const primaryAsset = $derived(zapAssets[0])
   const allLoaded = $derived(hapsLoaded && zapStatus !== 'loading')
@@ -141,10 +144,10 @@
     </div>
   </header>
 
-  {#if zapApp?.images.length}
+  {#if visibleImages.length}
     <section class="shots" aria-label="Screenshots">
-      {#each zapApp.images as src (src)}
-        <img {src} alt={`${displayTitle} screenshot`} loading="lazy" decoding="async" referrerpolicy="no-referrer" />
+      {#each visibleImages as src (src)}
+        <img {src} alt={`${displayTitle} screenshot`} loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror={() => failedImages.add(src)} />
       {/each}
     </section>
   {/if}
