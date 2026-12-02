@@ -49,7 +49,7 @@
     const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
     void social.version
     return items
-      .filter((item) => item.source === 'zapstore' || terms.every((t) => `${item.name} ${item.description}`.toLowerCase().includes(t)))
+      .filter((item) => item.source === 'zapstore' || terms.every((t) => `${item.name} ${item.displayName ?? ''} ${item.description}`.toLowerCase().includes(t)))
       .filter((item) => !os || item.targets.some((t) => osFamily(t) === os))
       .map((item) => ({ item, near: inNetwork(social.relationship(item.author)) ? 0 : 1 }))
       .sort((x, y) => x.near - y.near || y.item.updatedAt - x.item.updatedAt || x.item.key.localeCompare(y.item.key))

@@ -4,29 +4,34 @@ import { packagePath } from './haps/install'
 import type { Announcement } from './haps/model'
 import { plainSummary } from './names.svelte'
 import type { ZapApp } from './zapstore'
+import { nativeListingMetadata } from './listing-metadata'
 
 export interface Listing {
   key: string
   source: 'haps' | 'zapstore'
   href: string
   name: string
+  displayName?: string
   description: string
   version?: string
   targets: string[]
   author: string
-  /** A Zapstore listing names its icon; Haps icons come from the signed release. */
+  /** Signed listing artwork takes precedence over a native release icon. */
   icon?: string
   updatedAt: number
 }
 
 export function hapsListing(a: Announcement): Listing {
   const latest = latestGroup(a)
+  const metadata = nativeListingMetadata(a.event.tags)
   return {
     key: 'haps:' + packageKey(a.author, a.name),
     source: 'haps',
     href: packagePath(a.author, a.name),
     name: a.name,
-    description: plainSummary(a.head.description),
+    displayName: metadata.name,
+    description: plainSummary(metadata.summary ?? a.head.description),
+    icon: metadata.icon,
     version: latest.version.raw,
     targets: latest.pointers.map((p) => p.target),
     author: a.author,

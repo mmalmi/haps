@@ -50,6 +50,7 @@
   import { packagePath, releasePath } from '../lib/haps/install'
   import { platformName } from '../lib/haps/platforms'
   import { isStable } from '../lib/haps/semver'
+  import { nativeListingMetadata } from '../lib/listing-metadata'
   import { imgproxy } from '../lib/imgproxy.svelte'
   import { displayName, formatBytes, formatDate, npub, plainSummary, shortId } from '../lib/names.svelte'
   import { INDEXER, preferredApkUrl, type ZapAsset } from '../lib/zapstore'
@@ -76,6 +77,7 @@
   })
 
   const announcement = $derived(catalog.packages.get(packageKey(publisher, name)))
+  const nativeListing = $derived(announcement && nativeListingMetadata(announcement.event.tags))
   const hapsLoaded = $derived(catalog.packageStatus.get(packageKey(publisher, name)) === 'ready')
   const groups = $derived(announcement ? versionGroups(announcement) : [])
   const visibleGroups = $derived(showAllVersions ? groups : groups.slice(0, INITIAL_VERSIONS))
@@ -84,6 +86,7 @@
 
   const zKey = $derived(zapAppKey(publisher, name))
   const zapApp = $derived(zapstore.byKey.get(zKey))
+  const listingImages = $derived(nativeListing?.images.length ? nativeListing.images : zapApp?.images ?? [])
   const zapStatus = $derived(zapstore.appStatus.get(zKey) ?? (zapApp ? 'ready' : 'loading'))
   const zapReleases = $derived(zapstore.releases.get(zKey) ?? [])
   const zapReleaseStatus = $derived(zapstore.releaseStatus.get(zKey) ?? 'loading')
@@ -156,7 +159,7 @@
   }
 
   $effect(() => {
-    const urls = zapApp?.images ?? []
+    const urls = listingImages
     const proxyKey = imgproxy.cacheKey
     if (!urls.length) {
       shots = []
@@ -214,13 +217,14 @@
     }
   }
 
-  const displayTitle = $derived(zapApp?.name ?? name)
+  const displayTitle = $derived(nativeListing?.name && nativeListing.name !== name ? nativeListing.name : zapApp?.name ?? name)
   const zapSummaryIsTruncatedDesc = $derived(
     Boolean(zapApp?.description && zapApp.summary && zapApp.description.startsWith(zapApp.summary.slice(0, 120))),
   )
   const summaryText = $derived(
-    announcement?.head.description || (zapApp && !zapSummaryIsTruncatedDesc ? plainSummary(zapApp.summary, 360) : ''),
+    nativeListing?.summary || announcement?.head.description || (zapApp && !zapSummaryIsTruncatedDesc ? plainSummary(zapApp.summary, 360) : ''),
   )
+  const longDescription = $derived(nativeListing?.description ?? (zapSummaryIsTruncatedDesc || zapApp?.description !== zapApp?.summary ? zapApp?.description : undefined))
   const primaryAsset = $derived(zapAssets.find((a) => a.event.id === selectedZapAssetId) ?? defaultAsset(zapAssets))
   const downloadUrl = $derived(preferredApkUrl(primaryAsset))
   const downloadName = $derived(
@@ -293,7 +297,7 @@
   </section>
 {:else}
   <header class="title">
-    <PackageTile author={publisher} {name} src={zapApp?.icon} size={64} />
+    <PackageTile author={publisher} {name} src={nativeListing?.icon ?? zapApp?.icon} size={64} />
     <div class="title-body">
       <h1>{displayTitle}</h1>
       {#if summaryText}<p class="description">{summaryText}</p>{/if}
@@ -305,9 +309,9 @@
     </div>
   </header>
 
-  {#if shotsState === 'loading' && zapApp?.images.length}
+  {#if shotsState === 'loading' && listingImages.length}
     <section class="shots" aria-label="Loading screenshots">
-      {#each zapApp.images.slice(0, 4) as placeholder (placeholder)}
+      {#each listingImages.slice(0, 4) as placeholder (placeholder)}
         <div class="shot-skeleton" aria-hidden="true"></div>
       {/each}
     </section>
@@ -333,9 +337,9 @@
     </section>
   {/if}
 
-  {#if zapApp?.description && (zapSummaryIsTruncatedDesc || zapApp.description !== zapApp.summary)}
+  {#if longDescription && longDescription !== summaryText}
     <section class="block about-text">
-      <p class="long-desc">{zapApp.description}</p>
+      <p class="long-desc">{longDescription}</p>
     </section>
   {/if}
 
