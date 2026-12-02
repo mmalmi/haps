@@ -4,9 +4,9 @@
 
 const OS_NAMES: [test: (t: string) => boolean, os: string][] = [
   [(t) => t.endsWith('-apple-darwin'), 'macOS'],
+  [(t) => t.startsWith('android-') || /-linux-androideabi$|-linux-android$/.test(t), 'Android'],
   [(t) => t.includes('-linux-'), 'Linux'],
   [(t) => t.endsWith('-windows-msvc') || t.endsWith('-windows-gnu'), 'Windows'],
-  [(t) => t.startsWith('android-'), 'Android'],
 ]
 
 export type OsFamily = 'macOS' | 'Linux' | 'Windows' | 'Android' | 'Other'
@@ -20,8 +20,12 @@ export function osFamily(target: string): OsFamily {
 
 export function architecture(target: string) {
   const os = osFamily(target)
-  if (os === 'Android') return ANDROID_ABI[target.slice(8)] ?? target.slice(8)
+  if (target.startsWith('android-')) return ANDROID_ABI[target.slice(8)] ?? target.slice(8)
   const arch = target.split('-')[0]
+  if (os === 'Android') {
+    if (/^armv[5-8]|^arm$|^thumbv7/.test(arch)) return 'ARM'
+    if (/^i[3-6]86$/.test(arch)) return 'x86'
+  }
   if (arch === 'aarch64') return os === 'macOS' ? 'Apple silicon' : 'ARM64'
   if (arch === 'x86_64') return os === 'macOS' ? 'Intel' : 'x86-64'
   return arch
@@ -47,8 +51,9 @@ export interface VisitorPlatform {
 /** Guess from the user agent; architecture is often unknown on desktop browsers. */
 export function guessVisitorPlatform(userAgent: string, uaPlatform = ''): VisitorPlatform {
   const text = `${uaPlatform} ${userAgent}`
-  if (/iPhone|iPad|iPod|Android/i.test(text)) return { os: 'Other' }
+  if (/iPhone|iPad|iPod|CrOS/i.test(text)) return { os: 'Other' }
   const arch = /aarch64|arm64|armv8/i.test(text) ? 'aarch64' : /x86_64|x64|Win64|amd64/i.test(text) ? 'x86_64' : undefined
+  if (/Android/i.test(text)) return { os: 'Android', arch }
   if (/Mac/i.test(text)) return { os: 'macOS', arch: arch === 'x86_64' ? 'x86_64' : 'aarch64' }
   if (/Windows/i.test(text)) return { os: 'Windows', arch: arch ?? 'x86_64' }
   if (/Linux|X11|CrOS/i.test(text)) return { os: 'Linux', arch: arch ?? 'x86_64' }

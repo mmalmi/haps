@@ -1,9 +1,10 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte'
   import Icon from '../components/Icon.svelte'
+  import HapstoreDownload from '../components/HapstoreDownload.svelte'
   import PackageCard from '../components/PackageCard.svelte'
   import { catalog } from '../lib/catalog.svelte'
-  import { HAPS_PUBLISH_URL, INSTALL_PATH } from '../lib/config'
+  import { HAPS_PUBLISH_URL } from '../lib/config'
   import { osFamily, type OsFamily } from '../lib/haps/platforms'
   import { ListPresentation } from '../lib/list-presentation.svelte'
   import { hapsListing, zapstoreListing } from '../lib/listing'
@@ -99,6 +100,7 @@
   let focusSearchOnKeyup = false
 
   function onKeydown(event: KeyboardEvent) {
+    if (document.querySelector('dialog[open]')) return
     const target = event.target as HTMLElement | null
     const typing = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
     if (event.key === 'k' && (event.metaKey || event.ctrlKey)) {
@@ -128,14 +130,19 @@
 
 {#if !filtering}
   <section class="intro">
-    <h1>Apps without <em>gatekeepers.</em></h1>
-    <p class="lead">
-      Get desktop and Android apps straight from their makers—no app store lock-in, with safety checks from people you trust.
-    </p>
-    <div class="intro-actions">
-      <a class="primary" href={INSTALL_PATH}><Icon name="download" size={15} />Install Haps</a>
-      <a class="secondary" href="/faq"><Icon name="help" size={15} />How it works &amp; FAQ</a>
-      <a class="text-link" href={HAPS_PUBLISH_URL} target="_blank" rel="noopener noreferrer">Publish <Icon name="external" size={12} /></a>
+    <div>
+      <h1>Apps without <em>gatekeepers.</em></h1>
+      <p class="lead">
+        Get desktop and Android apps straight from their makers—no app store lock-in, with safety checks from people you trust.
+      </p>
+      <HapstoreDownload />
+      <div class="intro-actions">
+        <a class="text-link" href="/faq">How it works</a>
+        <a class="text-link" href={HAPS_PUBLISH_URL} target="_blank" rel="noopener noreferrer">Publish <Icon name="external" size={12} /></a>
+      </div>
+    </div>
+    <div class="preview">
+      <img src="/hapstore-desktop.png" width="1050" height="678" alt="Hapstore’s Browse screen with Iris Chat selected." />
     </div>
   </section>
 {:else}
@@ -188,8 +195,17 @@
 
 <style>
   .intro {
-    padding: 20px 0 10px;
-    max-width: 720px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, .9fr);
+    gap: clamp(24px, 5vw, 64px);
+    align-items: center;
+    padding: 26px 0 25px;
+  }
+  .preview { overflow: hidden; border-radius: 16px; border: 1px solid var(--line); background: #302333; padding: 20px 0 0 20px; }
+  .preview img { display: block; width: 100%; height: auto; border-radius: 7px 0 0 0; }
+  @media (max-width: 760px) {
+    .intro { display: block; padding: 18px 0 6px; }
+    .preview { display: none; }
   }
   .intro h1 {
     margin: 0 0 10px;
@@ -219,7 +235,7 @@
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    padding: 8px 6px;
+    padding: 8px 0;
     font-size: 13px;
     color: var(--text-muted);
   }

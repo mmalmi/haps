@@ -3,6 +3,7 @@
 // payload repository, and every assembled file is verified against its exact
 // byte length from the signed `haps.files.v1` manifest.
 import { object, parseCid, safePath, string } from './haps/validate'
+import { buildStoredZip } from './zip'
 import { payloadRepository, toCid } from './net/hashtree'
 
 const MAX_MANIFEST = 8 * 1024 * 1024
@@ -184,8 +185,8 @@ export async function downloadSingleFile(payload: string, file: ManifestFile, si
 
 /**
  * Download and verify all files in a Haps release. Single-file releases save directly
- * under their own filename; multi-file releases pack into a POSIX `.tar` preserving
- * executable bits and paths.
+ * under their own filename. Bundles default to POSIX tar to preserve executable
+ * modes. Windows also supports an Explorer-compatible ZIP.
  */
 export async function downloadReleaseFiles(
   payload: string,
@@ -193,6 +194,8 @@ export async function downloadReleaseFiles(
   options: {
     rootDir: string
     archiveName: string
+    archiveFormat?: 'tar' | 'zip'
+    singleFileType?: string
     mtimeSec?: number
     signal?: AbortSignal
     onProgress?: (progress: DownloadProgress) => void
@@ -207,22 +210,31 @@ export async function downloadReleaseFiles(
     options.onProgress?.({ doneFiles: 0, totalFiles: 1, doneBytes: 0, totalBytes })
     const data = await readVerifiedFile(payload, files[0], options.signal)
     options.onProgress?.({ doneFiles: 1, totalFiles: 1, doneBytes: data.byteLength, totalBytes })
-    triggerBrowserDownload(new Blob([data as BlobPart], { type: 'application/octet-stream' }), fileBasename(files[0].path))
+    options.signal?.throwIfAborted()
+    triggerBrowserDownload(new Blob([data as BlobPart], { type: options.singleFileType ?? 'application/octet-stream' }), fileBasename(files[0].path))
     return
   }
 
   const results = new Array<{ path: string; data: Uint8Array; executable: boolean }>(files.length)
+  let failed = false
   let nextIndex = 0
   let doneFiles = 0
   let doneBytes = 0
   options.onProgress?.({ doneFiles: 0, totalFiles: files.length, doneBytes: 0, totalBytes })
 
   const worker = async () => {
-    while (true) {
+    while (!failed) {
       const idx = nextIndex++
       if (idx >= files.length) return
       const file = files[idx]
-      const data = await readVerifiedFile(payload, file, options.signal)
+      let data: Uint8Array
+      try {
+        data = await readVerifiedFile(payload, file, options.signal)
+      } catch (error) {
+        failed = true
+        throw error
+      }
+      if (failed) return
       results[idx] = { path: `${options.rootDir}/${file.path}`, data, executable: file.executable }
       doneFiles++
       doneBytes += data.byteLength
@@ -232,6 +244,8 @@ export async function downloadReleaseFiles(
 
   await Promise.all(Array.from({ length: Math.min(DOWNLOAD_CONCURRENCY, files.length) }, worker))
   if (options.signal?.aborted) throw new DOMException('Download cancelled', 'AbortError')
-  const archive = buildTar(results, options.mtimeSec)
+  const archive = options.archiveFormat === 'zip'
+    ? buildStoredZip(results, options.mtimeSec ?? Math.floor(Date.now() / 1000))
+    : buildTar(results, options.mtimeSec)
   triggerBrowserDownload(archive, options.archiveName)
 }

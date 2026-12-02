@@ -67,15 +67,34 @@ async function fetchBlock(hex: string, servers: string[]): Promise<Uint8Array | 
     // fall back to extensionless only if a mirror returns 404 for `.bin`.
     for (const suffix of ['.bin', '']) {
       try {
-        const response = await fetch(`${server}/${hex}${suffix}`, { credentials: 'omit', referrerPolicy: 'no-referrer' })
+        const response = await fetch(`${server}/${hex}${suffix}`, {
+          credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(10_000),
+        })
         if (!response.ok) {
           if (suffix === '.bin' && response.status === 404) continue
           break
         }
         const length = Number(response.headers.get('content-length') ?? 0)
-        if (length > MAX_BLOCK) break
-        const data = new Uint8Array(await response.arrayBuffer())
-        if (data.byteLength <= MAX_BLOCK && toHex(await sha256(data)) === hex) {
+        if (length > MAX_BLOCK || !response.body) {
+          await response.body?.cancel()
+          break
+        }
+        const reader = response.body.getReader()
+        const chunks: Uint8Array<ArrayBuffer>[] = []
+        let received = 0
+        while (true) {
+          const part = await reader.read()
+          if (part.done) break
+          received += part.value.byteLength
+          if (received > MAX_BLOCK) {
+            await reader.cancel()
+            break
+          }
+          chunks.push(part.value)
+        }
+        if (received > MAX_BLOCK) break
+        const data = chunks.length === 1 ? chunks[0] : new Uint8Array(await new Blob(chunks).arrayBuffer())
+        if (toHex(await sha256(data)) === hex) {
           writeCachedBlock(hex, data)
           return data
         }
@@ -105,8 +124,10 @@ export function cdnStore(servers = BLOB_SERVERS): Store {
     const hex = toHex(hash)
     const key = `cdn:${hex}`
     const promise = blocks.get(key) ?? remember(key, fetchBlock(hex, servers))
-    // Do not keep failures: a later read may succeed once a mirror has the block.
-    promise.then((value) => value ?? blocks.delete(key))
+    // Share in-flight reads. Release large executable chunks once their readers have them.
+    promise.then((value) => {
+      if ((!value || value.byteLength > MAX_CACHE_BLOCK) && blocks.get(key) === promise) blocks.delete(key)
+    })
     return promise
   })
 }
