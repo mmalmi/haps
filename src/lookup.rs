@@ -46,6 +46,50 @@ pub async fn observe(
     Ok(events.into_values().collect())
 }
 
+/// After all relays but one have answered, the last relay gets this much more
+/// time. One silent relay must not hold every lookup until its deadline.
+pub const RELAY_SETTLE_GRACE: Duration = Duration::from_secs(1);
+
+type Batches = futures::stream::BoxStream<'static, Result<Vec<Event>>>;
+
+/// Merge independent sources. Once all but one have finished, the last one
+/// gets `grace` more time, never past `deadline`. Settling only bounds waiting:
+/// it is not a proof of absence and every delivered event is still verified.
+pub fn settle(sources: Vec<Batches>, grace: Duration, deadline: tokio::time::Instant) -> Batches {
+    enum Item {
+        Batch(Result<Vec<Event>>),
+        Done,
+    }
+    let total = sources.len();
+    let merged = futures::stream::select_all(sources.into_iter().map(|source| {
+        source
+            .map(Item::Batch)
+            .chain(futures::stream::once(async { Item::Done }))
+            .boxed()
+    }));
+    futures::stream::unfold(
+        (merged, 0usize, None::<tokio::time::Instant>),
+        move |(mut merged, mut finished, mut cutoff)| async move {
+            loop {
+                let next = match cutoff {
+                    Some(cutoff) => tokio::time::timeout_at(cutoff, merged.next()).await.ok()?,
+                    None => merged.next().await,
+                };
+                match next? {
+                    Item::Batch(batch) => return Some((batch, (merged, finished, cutoff))),
+                    Item::Done => {
+                        finished += 1;
+                        if total > 1 && finished + 1 == total {
+                            cutoff = Some(deadline.min(tokio::time::Instant::now() + grace));
+                        }
+                    }
+                }
+            }
+        },
+    )
+    .boxed()
+}
+
 /// Independent sources are additive. Consumers can render each verified batch
 /// immediately; a source finishing (including EOSE) never proves global absence.
 #[derive(Default)]
@@ -98,23 +142,27 @@ impl Lookup {
             );
         }
         if let Some((bus, window)) = &self.relay {
-            for filter in filters {
-                let bus = bus.clone();
-                let window = *window;
-                streams.push(
-                    futures::stream::once(async move {
-                        // Each relay joins independently within one deadline.
-                        // Taking only already-connected relays loses updates from
-                        // later connections; the pool's stream setup joins all
-                        // relays before delivering any of their events.
-                        let deadline = tokio::time::Instant::now() + window;
-                        let streams: Vec<_> = bus
-                            .client()
-                            .relays()
-                            .await
-                            .into_iter()
-                            .map(|(url, relay)| {
-                                let filter = filter.clone();
+            let bus = bus.clone();
+            let window = *window;
+            let limit = 2048 * filters.len().max(1);
+            streams.push(
+                futures::stream::once(async move {
+                    // Each relay joins independently within one deadline.
+                    // Taking only already-connected relays loses updates from
+                    // later connections; the pool's stream setup joins all
+                    // relays before delivering any of their events.
+                    let deadline = tokio::time::Instant::now() + window;
+                    let sources: Vec<_> = bus
+                        .client()
+                        .relays()
+                        .await
+                        .into_iter()
+                        .map(|(url, relay)| {
+                            futures::stream::select_all(filters.iter().map(|filter| {
+                                let (url, relay, filter) =
+                                    (url.clone(), relay.clone(), filter.clone());
+                                // One relay's events for one filter, ending at
+                                // EOSE, error or the deadline.
                                 futures::stream::once(async move {
                                     let response = tokio::time::timeout_at(deadline, async {
                                         // Subscribe before testing state so a
@@ -178,29 +226,30 @@ impl Lookup {
                                 })
                                 .flatten()
                                 .boxed()
-                            })
-                            .collect();
-                        let mut seen = BTreeSet::new();
-                        futures::stream::select_all(streams)
-                            .filter_map(move |batch| {
-                                futures::future::ready(match batch {
-                                    Ok(events) => {
-                                        let events: Vec<_> = events
-                                            .into_iter()
-                                            .filter(|event| seen.insert(event.id))
-                                            .collect();
-                                        (!events.is_empty()).then_some(Ok(events))
-                                    }
-                                    Err(error) => Some(Err(error)),
-                                })
-                            })
-                            .take(2048)
+                            }))
                             .boxed()
-                    })
-                    .flatten()
-                    .boxed(),
-                );
-            }
+                        })
+                        .collect();
+                    let mut seen = BTreeSet::new();
+                    settle(sources, RELAY_SETTLE_GRACE, deadline)
+                        .filter_map(move |batch| {
+                            futures::future::ready(match batch {
+                                Ok(events) => {
+                                    let events: Vec<_> = events
+                                        .into_iter()
+                                        .filter(|event| seen.insert(event.id))
+                                        .collect();
+                                    (!events.is_empty()).then_some(Ok(events))
+                                }
+                                Err(error) => Some(Err(error)),
+                            })
+                        })
+                        .take(limit)
+                        .boxed()
+                })
+                .flatten()
+                .boxed(),
+            );
         }
         futures::stream::select_all(streams).boxed()
     }

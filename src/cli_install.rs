@@ -42,10 +42,12 @@ pub(super) async fn install(
     };
     if let Some(expected) = release_id {
         choices.retain(|candidate| candidate.release.event.id == expected);
-        ensure!(
-            !choices.is_empty(),
-            "the selected release changed; refresh the package list before installing"
-        );
+        if choices.is_empty() {
+            anyhow::bail!(
+                "{}",
+                missing_release(home, config, &package, version.as_ref(), &expected).await
+            );
+        }
     }
     let package = if immutable.is_some() {
         let selected = select_package
@@ -223,4 +225,47 @@ pub(super) async fn install(
     progress.clear();
     print_installed(&candidate.release, trust, &config.aliases, json)?;
     Ok(())
+}
+
+/// Explain a `--release` that matches no candidate. A release the package head
+/// lists for another platform or version is named; the head is only a hint
+/// here, since nothing is installed from it.
+async fn missing_release(
+    home: &Path,
+    config: &Config,
+    package: &str,
+    version: Option<&semver::Version>,
+    expected: &EventId,
+) -> String {
+    let id = expected.to_hex();
+    let pointer = async {
+        let package = resolve_package(config, package)?;
+        let announcements = Discovery::open(home)?.announcements(None).await?;
+        Ok::<_, anyhow::Error>(
+            announcements
+                .into_iter()
+                .filter(|a| package == a.name || package == format!("{}/{}", a.author(), a.name))
+                .filter_map(|a| a.head)
+                .flat_map(|head| head.releases)
+                .find(|pointer| pointer.id == id),
+        )
+    }
+    .await
+    .ok()
+    .flatten();
+    match pointer {
+        Some(pointer) if pointer.target != target() => format!(
+            "release {id} is {} for {}, but this platform is {}; use the {} release ID or omit --release",
+            pointer.version,
+            pointer.target,
+            target(),
+            target()
+        ),
+        Some(pointer) if version.is_some_and(|version| *version != pointer.version) => format!(
+            "release {id} is version {}, not {}; use the matching --version or omit --release",
+            pointer.version,
+            version.expect("checked version")
+        ),
+        _ => "the selected release changed; refresh the package list before installing".into(),
+    }
 }
