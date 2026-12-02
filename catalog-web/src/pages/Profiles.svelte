@@ -95,7 +95,7 @@
             </span>
             {#if active}<span class="current"><Icon name="check" size={18} /></span>{/if}
           </button>
-          <CopyButton text={npub(account.pubkey)} class="ghost small" label="Copy ID" copiedLabel="Copied" ariaLabel={`Copy Nostr ID for ${displayName(account.pubkey)}`} />
+          <CopyButton text={npub(account.pubkey)} class="ghost small" labelClass="copy-id-label" label="Copy ID" copiedLabel="Copied" ariaLabel={`Copy Nostr ID for ${displayName(account.pubkey)}`} />
           {#if confirming === account.pubkey}
             <button class="danger small" onclick={() => { accounts.remove(account.pubkey); confirming = null }}>Remove</button>
             <button class="ghost small" onclick={() => (confirming = null)}>Cancel</button>

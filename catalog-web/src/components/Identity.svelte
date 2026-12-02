@@ -177,6 +177,7 @@
       <CopyButton
         text={key}
         class="id-action"
+        labelClass="copy-id-label"
         label="Copy ID"
         copiedLabel="Copied"
         title="Copy Nostr public key (npub)"
@@ -234,6 +235,7 @@
       <CopyButton
         text={key}
         class="id-action"
+        labelClass="copy-id-label"
         label="Copy ID"
         copiedLabel="Copied"
         title="Copy Nostr public key (npub)"

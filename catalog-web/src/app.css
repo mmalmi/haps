@@ -44,6 +44,16 @@ input {
 button {
   cursor: pointer;
 }
+/* Keep the action at its resting width while the clipboard confirmation is visible. */
+.copy-id-label {
+  text-align: center;
+}
+.copy-id-label::after {
+  content: 'Copy ID';
+  display: block;
+  block-size: 0;
+  visibility: hidden;
+}
 button:disabled {
   cursor: default;
   opacity: 0.55;
