@@ -1,0 +1,13 @@
+{
+  "catalog": "hapstore",
+  "publisher": "npub1xdhnr9mrv47kkrn95k6cwecearydeh8e895990n3acntwvmgk2dsdeeycm",
+  "source": "htree://npub1xdhnr9mrv47kkrn95k6cwecearydeh8e895990n3acntwvmgk2dsdeeycm/haps",
+  "packages": [
+    {
+      "name": "hapstore",
+      "target": "aarch64-linux-android",
+      "asset": "Hapstore-{tag}-android.tar",
+      "description": "Find, install, and update apps on Android."
+    }
+  ]
+}

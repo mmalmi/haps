@@ -67,6 +67,25 @@ relay is the public Zapstore catalog. The system install and removal prompts app
 to the current Android profile. Managed updates require the same listing publisher,
 an increasing Android version code and compatible APK signing identity.
 
+### Publish the Android download
+
+Build and sign the release through the existing Android release process. Test
+those exact bytes through the system installer. With Python 3.11+ and the SDK
+above, stage the accepted APK for the official Haps catalog:
+
+```sh
+python3 hapstore/android/stage-release.py "$SIGNED_APK" "$STAGE" \
+  --tag "$TAG" --commit "$SOURCE_COMMIT" --apk-sha256 "$TESTED_SHA256" \
+  --certificate-sha256 "$EXPECTED_APK_CERT"
+haps import-release "$STAGE" --config hapstore/android/haps-release.json --tag "$TAG" --check
+haps import-release "$STAGE" --config hapstore/android/haps-release.json --tag "$TAG" --publish-source
+haps import-release "$STAGE" --config hapstore/android/haps-release.json --tag "$TAG" --publish
+```
+
+Use the established publisher profile. The website looks up the signed
+`hapstore` head for Android and verifies the single `Hapstore.apk` before
+saving it. Android then checks the APK signature and asks the user to install.
+
 ### Local Android lifecycle check
 
 Use a fresh, task-owned API 36 ARM64 AVD named `HapstoreApi36`. The test driver
