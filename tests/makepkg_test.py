@@ -29,7 +29,7 @@ sha256sums=('{digest}')
 build() {{ cc hello.c -o hello; }}
 package() {{ install -Dm755 "$srcdir/hello" "$pkgdir/usr/bin/hello"; }}
 ''')
-        (f.source / 'haps.toml').write_text('''# https://haps.hashtree.cc
+        (f.source / 'haps.toml').write_text('''# https://haps.iris.to
 [package]
 name = "hello"
 version = "1.0.0"

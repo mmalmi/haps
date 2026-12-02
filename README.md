@@ -47,7 +47,7 @@ HTTP source. CI runs that suite on all three operating systems.
 Install a prebuilt CLI on macOS (Intel/Apple silicon) or Linux (x86-64/ARM64):
 
 ```sh
-curl -fsSL https://haps.hashtree.cc/install.sh | sh
+curl -fsSL https://haps.iris.to/install.sh | sh
 ```
 
 The installer downloads the published archive from Hashtree, checks SHA-256 and
@@ -80,7 +80,7 @@ Cargo build automatically.
 To inspect first or pin a version:
 
 ```sh
-curl -fsSL https://haps.hashtree.cc/install.sh -o install-haps.sh
+curl -fsSL https://haps.iris.to/install.sh -o install-haps.sh
 less install-haps.sh
 sh install-haps.sh --version v0.1.14 --bin-dir "$HOME/.local/bin"
 ```
@@ -109,7 +109,7 @@ updates every five seconds during waits. Downloads show verified bytes, percenta
 and completed files before registration. Progress goes to stderr; `--json` keeps
 its existing machine-readable output without progress messages.
 
-Website: [haps.hashtree.cc](https://haps.hashtree.cc).
+Website: [haps.iris.to](https://haps.iris.to).
 [Source and documentation](https://git.iris.to/#/npub1xdhnr9mrv47kkrn95k6cwecearydeh8e895990n3acntwvmgk2dsdeeycm/haps)
 live on Hashtree, with an additional [GitHub mirror](https://github.com/mmalmi/haps).
 
@@ -223,7 +223,7 @@ Use the same installation route you started with:
 - **Source checkout:** update the source and repeat `cargo install --path . --locked`.
 
 ```sh
-curl -fsSL https://haps.hashtree.cc/install.sh | sh
+curl -fsSL https://haps.iris.to/install.sh | sh
 haps --version
 ```
 
@@ -456,7 +456,7 @@ each override replaces that package/build field, including whole command/artifac
 maps. Additional packages in the same repository use `[packages.NAME.package]`,
 `[packages.NAME.build]`, and corresponding nested `targets` sections. Use
 `haps build ... --package NAME`, `haps manifest ... --package NAME`, or `haps pack ... --package NAME --target TRIPLE`
-to select one. Add `# https://haps.hashtree.cc` as a helpful header comment.
+to select one. Add `# https://haps.iris.to` as a helpful header comment.
 
 Haps itself temporarily includes a generated `haps-build.toml` so clients through
 0.1.17 retain their recipe-based self-update path. `haps.toml` is its only editable source;

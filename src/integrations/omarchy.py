@@ -347,7 +347,7 @@ def pause():
 def terminal_menu(executable=None, home=None):
     executable = executable or find_haps()
     if not executable:
-        raise ValueError('Install Haps before opening its package menu: https://haps.hashtree.cc')
+        raise ValueError('Install Haps before opening its package menu: https://haps.iris.to')
     if not shutil.which('fzf'):
         raise ValueError('The Haps menu needs fzf. Install it with: omarchy pkg add fzf')
     return subprocess.call(['bash', '-c', menu_script(executable, home), 'haps-menu', 'menu'])
