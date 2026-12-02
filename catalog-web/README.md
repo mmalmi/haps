@@ -30,6 +30,22 @@ their expected verdicts. `pnpm test` checks them here, and the Rust test
 `tests/integration/catalog_web_vectors.rs` checks the same file with Haps itself.
 Regenerate the vectors with `UPDATE_VECTORS=1 pnpm test`, then run both.
 
+## Zapstore compatibility
+
+The Android catalog reads existing [Zapstore software events](https://zapstore.dev/help/protocols)
+from its public relay. Searches on All or Android query the catalog by search term.
+Haps verifies the Nostr signature of each app (32267), release (30063) and APK
+record (3063). Listings retain their signer and app ID. A release must match the
+app and come from its signer or the Zapstore indexer. Only asset IDs referenced
+by that release can supply a file hash. The APK and its signing certificate are
+checked at installation by the Android installer.
+
+The social graph describes the signed listing or statement author. Haps fact
+snapshots targeting the exact signed asset event ID can provide warnings, reviews
+and reported build matches. A hash or an APK certificate by itself establishes
+no build match. Android installation opens Zapstore. Native Haps packages retain
+their existing payload, release, audit and installation formats.
+
 ## Develop
 
 ```sh

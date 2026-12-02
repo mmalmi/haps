@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ZapstoreList from '../components/ZapstoreList.svelte'
   import Icon from '../components/Icon.svelte'
   import PackageCard from '../components/PackageCard.svelte'
   import { catalog, latestGroup } from '../lib/catalog.svelte'
@@ -10,8 +11,8 @@
   void catalog.loadIndex()
 
   let query = $state(router.url.searchParams.get('q') ?? '')
-  const os = $derived((router.url.searchParams.get('os') ?? '') as OsFamily | '')
-  const FILTERS: OsFamily[] = ['macOS', 'Linux', 'Windows']
+  const os = $derived((router.url.searchParams.get('os') ?? '') as OsFamily | 'Android' | '')
+  const FILTERS = ['macOS', 'Linux', 'Windows', 'Android'] as const
 
   $effect(() => {
     const value = query.trim()
@@ -50,8 +51,7 @@
 <section class="hero">
   <h1>Native apps with<br /> <em>visible</em> trust.</h1>
   <p class="intro">
-    Every package here is signed by its publisher's key. Open a release to see its platforms, who audited it, and how
-    they are connected to you.
+    Browse signed desktop and Android releases. See who listed an app, which files a release includes, and what auditors in your network have reported.
   </p>
   <label class="search">
     <Icon name="search" size={18} />
@@ -66,12 +66,13 @@
   </div>
 </section>
 
+{#if os !== 'Android'}
 <section aria-live="polite">
   <p class="summary muted">
     {#if catalog.indexStatus !== 'ready' && all.length === 0}
       Reading signed package heads…
     {:else}
-      {results.length} of {all.length} packages · {publishers.size} publishers
+      {results.length} of {all.length} Haps packages · {publishers.size} publishers
       {#if catalog.indexStatus !== 'ready'}· still loading{/if}
     {/if}
   </p>
@@ -79,7 +80,7 @@
     <PackageCard {announcement} sameName={(byName.get(announcement.name) ?? 1) - 1} />
   {:else}
     {#if catalog.indexStatus === 'ready'}
-      <p class="empty">No packages match. Try another search or platform.</p>
+      <p class="empty">No Haps packages match. Try another search or platform.</p>
     {/if}
   {/each}
   <p class="note muted">
@@ -87,6 +88,8 @@
     listed first. Check the publisher and audits before installing.
   </p>
 </section>
+{/if}
+{#if !os || os === 'Android'}<ZapstoreList {query} />{/if}
 
 <style>
   .hero {

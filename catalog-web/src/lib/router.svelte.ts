@@ -9,6 +9,7 @@ import { decode } from 'nostr-tools/nip19'
 export type Route =
   | { page: 'home' }
   | { page: 'profiles' }
+  | { page: 'zapstore'; signer: string; id: string }
   | { page: 'publisher'; publisher: string }
   | { page: 'package'; publisher: string; name: string }
   | { page: 'release'; publisher: string; name: string; version: string }
@@ -27,6 +28,13 @@ export function parseRoute(pathname: string): Route {
     })
   if (parts.length === 0) return { page: 'home' }
   if (parts.length === 1 && parts[0] === 'profiles') return { page: 'profiles' }
+  if (parts.length === 3 && parts[0] === 'zapstore') {
+    try {
+      const key = decode(parts[1])
+      if (key.type === 'npub') return { page: 'zapstore', signer: key.data, id: parts[2] }
+    } catch { /* Invalid pubkey falls through to the missing-page route. */ }
+    return { page: 'not-found' }
+  }
   let publisher: string
   try {
     const decoded = decode(parts[0])

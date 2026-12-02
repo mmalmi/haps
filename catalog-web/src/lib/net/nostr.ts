@@ -52,3 +52,14 @@ export function lookup(filters: Filter[], { timeoutMs = 8000, onEvent, signal }:
     signal?.addEventListener('abort', finish, { once: true })
   })
 }
+
+/** A catalog query stays on the relay which applies Zapstore's admission policy. */
+export async function readZapstore(filter: Filter, signal?: AbortSignal) {
+  const result = await nostr().queryTransientRelay('wss://relay.zapstore.dev', [filter], {
+    limit: filter.limit ?? 64,
+    deadline: Date.now() + 8000,
+    signal,
+  })
+  if (!result.complete && !result.events.length) throw new Error('Zapstore catalog unavailable')
+  return result.events as Event[]
+}

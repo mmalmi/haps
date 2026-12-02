@@ -1,0 +1,46 @@
+import { describe, expect, it } from 'vitest'
+import { finalizeEvent, generateSecretKey, type Event } from 'nostr-tools'
+import { latestByAddress, parseApp, parseRelease, parseAsset } from '../src/lib/zapstore'
+
+const signer = generateSecretKey(), other = generateSecretKey()
+function sign(kind: number, tags: string[][], key = signer, content = '', created_at = 100): Event {
+  return finalizeEvent({ kind, tags, content, created_at }, key)
+}
+const id = 'org.example.notes'
+const appTags = [['d', id], ['name', 'Notes'], ['f', 'android-arm64-v8a']]
+const announcement = sign(32267, appTags)
+const app = parseApp(announcement)!
+const fileTags = [['i', id + '.android'], ['version', '35'], ['m', 'application/vnd.android.package-archive'], ['f', 'android-arm64-v8a'], ['x', 'f'.repeat(64)]]
+const asset = sign(3063, fileTags, other)
+const releaseTags = [['i', id], ['version', '2026.1'], ['d', id + '@2026.1'], ['e', asset.id]]
+const release = parseRelease(sign(30063, releaseTags), app)!
+
+describe('Zapstore signed catalog', () => {
+  it('resolves a release to the exact APK event, including different asset IDs, versions, and signers', () => {
+    expect(app.name).toBe('Notes')
+    expect(release.version).toBe('2026.1')
+    expect(parseAsset(asset, release)?.hash).toBe('f'.repeat(64))
+    expect(parseAsset(sign(3063, fileTags), release)).toBeUndefined()
+  })
+  it('rejects altered signatures, future dates, ambiguous identifiers, and Haps heads', () => {
+    expect(parseApp({ ...announcement, content: 'changed' })).toBeUndefined()
+    expect(parseApp(sign(32267, appTags, signer, '', Math.floor(Date.now()/1000) + 3600))).toBeUndefined()
+    expect(parseApp(sign(32267, [...appTags, ['d', 'other']]))).toBeUndefined()
+    expect(parseApp(sign(32267, [...appTags, ['haps_head', '1']]))).toBeUndefined()
+    expect(parseApp(sign(32267, [['d', '../apps'], ...appTags.slice(1)]))).toBeUndefined()
+  })
+  it('keeps listings by different keys distinct and rejects an unrelated signer or app coordinate', () => {
+    const otherApp = parseApp(sign(32267, appTags, other))!
+    const updated = parseApp(sign(32267, appTags, signer, 'changed', 110))!
+    expect(latestByAddress([app, otherApp, updated]).map(a => a.event.id)).toEqual([updated.event.id, otherApp.event.id])
+    expect(parseRelease(sign(30063, releaseTags, other), app)).toBeUndefined()
+    expect(parseRelease(sign(30063, [...releaseTags, ['a', '32267:' + otherApp.event.pubkey + ':' + id]]), app)).toBeUndefined()
+  })
+  it('does not present a non-APK or invalid digest as an Android artifact', () => {
+    for (const [field, value] of [['x', 'wrong'], ['m', 'text/html']]) {
+      const file = sign(3063, fileTags.map(t => t[0] === field ? [field, value] : t))
+      const ownerRelease = parseRelease(sign(30063, [...releaseTags.slice(0, -1), ['e', file.id]]), app)!
+      expect(parseAsset(file, ownerRelease)).toBeUndefined()
+    }
+  })
+})

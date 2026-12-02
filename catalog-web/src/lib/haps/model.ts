@@ -74,7 +74,7 @@ export interface Announcement {
   head: PackageHead
 }
 
-function verifySigned(event: Event) {
+export function verifySigned(event: Event) {
   ensure(event && typeof event === 'object', 'event must be an object')
   ensure(verifyEvent(structuredCloneEvent(event)), 'invalid Nostr event signature or ID')
 }

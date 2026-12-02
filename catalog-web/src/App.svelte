@@ -1,4 +1,5 @@
 <script lang="ts">
+  import ZapstoreApp from './pages/ZapstoreApp.svelte'
   import Header from './components/Header.svelte'
   import Home from './pages/Home.svelte'
   import Publisher from './pages/Publisher.svelte'
@@ -18,6 +19,8 @@
 <main class="wrap">
   {#if route.page === 'home'}
     <Home />
+  {:else if route.page === 'zapstore'}
+    {#key route.signer + '/' + route.id}<ZapstoreApp signer={route.signer} id={route.id} />{/key}
   {:else if route.page === 'profiles'}
     <Profiles />
   {:else if route.page === 'publisher'}
