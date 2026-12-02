@@ -4,6 +4,7 @@
   import Icon from '../components/Icon.svelte'
   import { accounts, type Account } from '../lib/accounts.svelte'
   import { catalog } from '../lib/catalog.svelte'
+  import { imgproxy } from '../lib/imgproxy.svelte'
   import { displayName, npub } from '../lib/names.svelte'
   import { router } from '../lib/router.svelte'
 
@@ -87,7 +88,7 @@
         {@const active = account.pubkey === accounts.active}
         <li class="row" class:active data-testid="account-item">
           <button class="pick" onclick={() => switchTo(account)} aria-current={active ? 'true' : undefined}>
-            <Avatar pubkey={account.pubkey} profile={catalog.profiles.get(account.pubkey) ?? null} size={40} />
+            <Avatar pubkey={account.pubkey} profile={catalog.profiles.get(account.pubkey) ?? null} size={40} imgProxy={imgproxy.settings} />
             <span class="who">
               <span class="name">{displayName(account.pubkey)}</span>
               <span class="meta">{METHOD[account.type]}</span>

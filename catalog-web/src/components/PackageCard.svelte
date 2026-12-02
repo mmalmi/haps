@@ -4,22 +4,8 @@
   import Platforms from './Platforms.svelte'
   import type { Listing } from '../lib/listing'
   import { formatRelative } from '../lib/names.svelte'
-  import { social } from '../lib/social.svelte'
-  import { DEFAULT_STARTING_POINT_NAME } from '../lib/config'
 
   let { item, sameName = 0 }: { item: Listing; sameName?: number } = $props()
-  const relation = $derived(social.relationship(item.author))
-  const chip = $derived.by(() => {
-    const viewer = !social.isDefaultRoot
-    if (relation.muted) return { tone: 'danger', text: viewer ? 'Muted' : 'Muted publisher' }
-    if (relation.self) return { tone: 'accent', text: viewer ? 'Your app' : 'Default starting point' }
-    if (relation.follows) return { tone: 'positive', text: viewer ? 'Following' : `Followed by ${DEFAULT_STARTING_POINT_NAME}` }
-    if (relation.friends.length) {
-      const n = relation.friends.length
-      return { tone: 'positive', text: viewer ? `Followed by ${n} you follow` : 'In default network' }
-    }
-    return null
-  })
 </script>
 
 <article class="card">
@@ -37,7 +23,6 @@
     <div class="by">
       <span class="by-label">by</span>
       <Identity pubkey={item.author} size={22} />
-      {#if chip}<span class={`chip ${chip.tone}`}>{chip.text}</span>{/if}
       {#if item.source === 'zapstore'}<span class="chip" title="Listed on Zapstore for Android.">Zapstore</span>{/if}
       {#if sameName}<span class="chip" title="Package names belong to publishers. Check the publisher before installing.">{sameName + 1} publishers use this name</span>{/if}
     </div>

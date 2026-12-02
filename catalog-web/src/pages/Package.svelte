@@ -1,5 +1,42 @@
+<script module lang="ts">
+  interface ReadyShot {
+    status: 'ready'
+    src: string
+    url: string
+    width: number
+    height: number
+  }
+  type ShotResult = ReadyShot | { status: 'error' }
+
+  // Module-level decoded screenshot cache so revisiting an app renders frame-0 with zero flicker.
+  const shotCache = new Map<string, ShotResult>()
+
+  function decodeUrl(url: string, timeoutMs = 8000): Promise<{ width: number; height: number } | null> {
+    if (typeof Image === 'undefined') return Promise.resolve(null)
+    return new Promise((resolve) => {
+      const img = new Image()
+      img.referrerPolicy = 'no-referrer'
+      let settled = false
+      const finish = (dims: { width: number; height: number } | null) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        resolve(dims)
+      }
+      const timer = setTimeout(() => finish(null), timeoutMs)
+      img.onload = () => {
+        const w = img.naturalWidth
+        const h = img.naturalHeight
+        if (!w || !h) return finish(null)
+        void img.decode().catch(() => {}).finally(() => finish({ width: w, height: h }))
+      }
+      img.onerror = () => finish(null)
+      img.src = url
+    })
+  }
+</script>
+
 <script lang="ts">
-  import { SvelteSet } from 'svelte/reactivity'
   import CopyButton from '@iris/svelte-ui/CopyButton.svelte'
   import ClaimCard from '../components/ClaimCard.svelte'
   import Comments from '../components/Comments.svelte'
@@ -12,16 +49,23 @@
   import { classifyClaim } from '../lib/haps/claims'
   import { packagePath, releasePath } from '../lib/haps/install'
   import { isStable } from '../lib/haps/semver'
+  import { imgproxy } from '../lib/imgproxy.svelte'
   import { displayName, formatBytes, formatDate, npub, plainSummary, shortId } from '../lib/names.svelte'
   import { INDEXER } from '../lib/zapstore'
   import { zapAppKey, zapstore } from '../lib/zapstore-list.svelte'
+
+  const INITIAL_VERSIONS = 5
+  const SHOT_HEIGHT = 280
 
   let { publisher, name }: { publisher: string; name: string } = $props()
 
   let selectedZapReleaseId = $state('')
   let showFullNotes = $state(false)
-  const loadedImages = new SvelteSet<string>()
-  const probedImages = new Set<string>()
+  let showAllVersions = $state(false)
+  let shotsState = $state<'idle' | 'loading' | 'ready'>('idle')
+  let shots = $state.raw<ReadyShot[]>([])
+  let lightboxIndex = $state<number | null>(null)
+  let lightboxUrl = $state('')
 
   $effect(() => {
     void catalog.loadPackage(publisher, name)
@@ -32,6 +76,7 @@
   const announcement = $derived(catalog.packages.get(packageKey(publisher, name)))
   const hapsLoaded = $derived(catalog.packageStatus.get(packageKey(publisher, name)) === 'ready')
   const groups = $derived(announcement ? versionGroups(announcement) : [])
+  const visibleGroups = $derived(showAllVersions ? groups : groups.slice(0, INITIAL_VERSIONS))
   const latest = $derived(announcement && latestGroup(announcement))
   const others = $derived([...catalog.packages.values()].filter((a) => a.name === name && a.author !== publisher))
 
@@ -56,7 +101,7 @@
   const zapAssetStatus = $derived(selectedZapRelease ? (zapstore.assetStatus.get(selectedZapRelease.event.id) ?? 'loading') : 'ready')
 
   $effect(() => {
-    if (announcement) void catalog.loadClaims(announcement.head.releases.map((p) => p.id))
+    if (announcement) void catalog.loadClaims(visibleGroups.flatMap((g) => g.pointers.map((p) => p.id)))
   })
   $effect(() => {
     const rel = selectedZapRelease
@@ -70,23 +115,90 @@
     void catalog.loadProfiles([publisher, ...others.map((a) => a.author)])
   })
 
+  async function resolveAndDecodeShot(src: string, proxyKey: string): Promise<ShotResult> {
+    const key = `${proxyKey}|${src}`
+    const cached = shotCache.get(key)
+    if (cached) return cached
+    const proxied = await imgproxy.resolve(src, { width: 640, height: SHOT_HEIGHT, dpr: 2 })
+    let dims = await decodeUrl(proxied)
+    let finalUrl = proxied
+    if (!dims && imgproxy.settings.enabled && imgproxy.settings.fallbackToOriginal && proxied !== src) {
+      dims = await decodeUrl(src)
+      finalUrl = src
+    }
+    const result: ShotResult = dims
+      ? { status: 'ready', src, url: finalUrl, width: dims.width, height: dims.height }
+      : { status: 'error' }
+    shotCache.set(key, result)
+    return result
+  }
+
   $effect(() => {
     const urls = zapApp?.images ?? []
-    for (const src of urls) {
-      if (probedImages.has(src)) continue
-      probedImages.add(src)
-      const probe = new Image()
-      probe.referrerPolicy = 'no-referrer'
-      probe.onload = () => {
-        if (probe.naturalWidth > 0) loadedImages.add(src)
-      }
-      probe.src = src
+    const proxyKey = imgproxy.cacheKey
+    if (!urls.length) {
+      shots = []
+      shotsState = 'ready'
+      return
+    }
+    // If every screenshot is already decoded in cache, render immediately with zero skeleton.
+    if (urls.every((u) => shotCache.has(`${proxyKey}|${u}`))) {
+      shots = urls
+        .map((u) => shotCache.get(`${proxyKey}|${u}`))
+        .filter((r): r is ReadyShot => r?.status === 'ready')
+      shotsState = 'ready'
+      return
+    }
+    let cancelled = false
+    shots = []
+    shotsState = 'loading'
+    void Promise.all(urls.map((u) => resolveAndDecodeShot(u, proxyKey))).then((results) => {
+      if (cancelled) return
+      shots = results.filter((r): r is ReadyShot => r.status === 'ready')
+      shotsState = 'ready'
+    })
+    return () => {
+      cancelled = true
     }
   })
 
+  $effect(() => {
+    const idx = lightboxIndex
+    if (idx === null || !shots[idx]) {
+      lightboxUrl = ''
+      return
+    }
+    const shot = shots[idx]
+    lightboxUrl = shot.url
+    let cancelled = false
+    void imgproxy.resolve(shot.src, { width: 1600, height: 1200, dpr: 2 }).then(async (hiUrl) => {
+      if (cancelled || hiUrl === shot.url) return
+      const dims = await decodeUrl(hiUrl)
+      if (!cancelled && dims) lightboxUrl = hiUrl
+    })
+    return () => {
+      cancelled = true
+    }
+  })
+
+  function onWindowKeydown(event: KeyboardEvent) {
+    if (lightboxIndex === null) return
+    if (event.key === 'Escape') {
+      lightboxIndex = null
+    } else if (event.key === 'ArrowRight' && shots.length > 1) {
+      lightboxIndex = (lightboxIndex + 1) % shots.length
+    } else if (event.key === 'ArrowLeft' && shots.length > 1) {
+      lightboxIndex = (lightboxIndex - 1 + shots.length) % shots.length
+    }
+  }
+
   const displayTitle = $derived(zapApp?.name ?? name)
-  const visibleImages = $derived((zapApp?.images ?? []).filter((src) => loadedImages.has(src)))
-  const summaryText = $derived(announcement?.head.description || (zapApp ? plainSummary(zapApp.summary, 360) : ''))
+  const zapSummaryIsTruncatedDesc = $derived(
+    Boolean(zapApp?.description && zapApp.summary && zapApp.description.startsWith(zapApp.summary.slice(0, 120))),
+  )
+  const summaryText = $derived(
+    announcement?.head.description || (zapApp && !zapSummaryIsTruncatedDesc ? plainSummary(zapApp.summary, 360) : ''),
+  )
   const primaryAsset = $derived(zapAssets[0])
   const allLoaded = $derived(hapsLoaded && zapStatus !== 'loading')
   const notFound = $derived(allLoaded && !announcement && !zapApp)
@@ -127,6 +239,8 @@
   <title>{displayTitle} by {displayName(publisher)} · Haps apps</title>
 </svelte:head>
 
+<svelte:window onkeydown={onWindowKeydown} />
+
 <nav class="crumbs" aria-label="Breadcrumb">
   <a href="/">Apps</a><span>/</span>
   <a href={`/${npub(publisher)}`}>{displayName(publisher)}</a><span>/</span>
@@ -159,15 +273,35 @@
     </div>
   </header>
 
-  {#if visibleImages.length}
-    <section class="shots" aria-label="Screenshots">
-      {#each visibleImages as src (src)}
-        <img {src} alt={`${displayTitle} screenshot`} decoding="async" referrerpolicy="no-referrer" />
+  {#if shotsState === 'loading' && zapApp?.images.length}
+    <section class="shots" aria-label="Loading screenshots">
+      {#each zapApp.images.slice(0, 4) as placeholder (placeholder)}
+        <div class="shot-skeleton" aria-hidden="true"></div>
+      {/each}
+    </section>
+  {:else if shots.length}
+    <section class="shots shots-ready" aria-label="Screenshots">
+      {#each shots as shot, i (shot.src)}
+        <button
+          type="button"
+          class="shot-btn"
+          onclick={() => (lightboxIndex = i)}
+          aria-label={`View ${displayTitle} screenshot ${i + 1}`}
+        >
+          <img
+            src={shot.url}
+            alt={`${displayTitle} screenshot ${i + 1}`}
+            width={Math.max(96, Math.round((SHOT_HEIGHT * shot.width) / shot.height))}
+            height={SHOT_HEIGHT}
+            decoding="sync"
+            referrerpolicy="no-referrer"
+          />
+        </button>
       {/each}
     </section>
   {/if}
 
-  {#if zapApp?.description && zapApp.description !== zapApp.summary}
+  {#if zapApp?.description && (zapSummaryIsTruncatedDesc || zapApp.description !== zapApp.summary)}
     <section class="block about-text">
       <p class="long-desc">{zapApp.description}</p>
     </section>
@@ -209,9 +343,9 @@
     </section>
 
     <section class="block">
-      <p class="section-label">Versions</p>
-      <ul class="versions">
-        {#each groups as group (group.version.raw)}
+      <p class="section-label">Versions {#if groups.length > 1}<span class="muted">({groups.length})</span>{/if}</p>
+      <ul class="versions" class:scrollable={showAllVersions && groups.length > INITIAL_VERSIONS}>
+        {#each visibleGroups as group (group.version.raw)}
           {@const t = tally(group.pointers.map((p) => p.id))}
           <li>
             <a class="version mono" href={releasePath(publisher, name, group.version)}>{group.version.raw}</a>
@@ -224,6 +358,11 @@
           </li>
         {/each}
       </ul>
+      {#if groups.length > INITIAL_VERSIONS}
+        <button type="button" class="secondary small-btn more-versions" onclick={() => (showAllVersions = !showAllVersions)}>
+          {showAllVersions ? 'Show fewer' : `Show all ${groups.length} versions`}
+        </button>
+      {/if}
     </section>
   {/if}
 
@@ -399,6 +538,23 @@
   </section>
 {/if}
 
+{#if lightboxIndex !== null && lightboxUrl}
+  <!-- svelte-ignore a11y_click_events_have_key_events -->
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <div class="lightbox" role="dialog" aria-modal="true" tabindex="-1" aria-label={`${displayTitle} screenshot preview`} onclick={() => (lightboxIndex = null)}>
+    <button type="button" class="lightbox-close" aria-label="Close preview" onclick={() => (lightboxIndex = null)}>
+      <Icon name="close" size={20} />
+    </button>
+    <img
+      class="lightbox-img"
+      src={lightboxUrl}
+      alt={`${displayTitle} screenshot ${lightboxIndex + 1}`}
+      referrerpolicy="no-referrer"
+      onclick={(e) => e.stopPropagation()}
+    />
+  </div>
+{/if}
+
 <style>
   .crumbs {
     display: flex;
@@ -453,15 +609,80 @@
     max-width: 820px;
     scroll-snap-type: x proximity;
   }
-  .shots img {
+  .shots-ready {
+    animation: fade-in 160ms ease-out both;
+  }
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+  .shot-skeleton {
+    height: 280px;
+    width: 158px;
+    border-radius: 12px;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    flex: 0 0 auto;
+  }
+  .shot-btn {
+    padding: 0;
+    border: 0;
+    background: none;
+    flex: 0 0 auto;
+    scroll-snap-align: start;
+    border-radius: 12px;
+    overflow: hidden;
+    display: block;
+    line-height: 0;
+  }
+  .shot-btn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .shot-btn img {
+    display: block;
     height: 280px;
     width: auto;
     border-radius: 12px;
     border: 1px solid var(--line);
     background: var(--surface);
-    flex: 0 0 auto;
-    scroll-snap-align: start;
     object-fit: cover;
+  }
+  .lightbox {
+    position: fixed;
+    inset: 0;
+    z-index: 80;
+    background: rgb(0 0 0 / 0.86);
+    display: grid;
+    place-items: center;
+    padding: 24px;
+  }
+  .lightbox-close {
+    position: fixed;
+    top: 18px;
+    right: 18px;
+    width: 38px;
+    height: 38px;
+    border-radius: 999px;
+    border: 1px solid var(--control-border);
+    background: var(--surface);
+    color: var(--text);
+    display: inline-grid;
+    place-items: center;
+  }
+  .lightbox-img {
+    max-width: min(92vw, 1280px);
+    max-height: 88vh;
+    width: auto;
+    height: auto;
+    border-radius: 12px;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    box-shadow: 0 20px 60px rgb(0 0 0 / 0.65);
   }
   .long-desc {
     margin: 0;
@@ -505,6 +726,20 @@
     list-style: none;
     margin: 0;
     padding: 0;
+  }
+  .versions.scrollable {
+    max-height: 360px;
+    overflow-y: auto;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+    padding: 2px 14px;
+  }
+  .versions.scrollable li:last-child {
+    border-bottom: 0;
+  }
+  .more-versions {
+    margin-top: 12px;
   }
   .versions li {
     display: flex;

@@ -141,10 +141,6 @@
 
   function authorBadge(author: string): { tone: string; text: string } | null {
     if (author === pubkey) return { tone: 'accent', text: 'Publisher' }
-    void social.version
-    const rel = social.relationship(author)
-    if (rel.follows) return { tone: 'positive', text: social.isDefaultRoot ? 'Default network' : 'Following' }
-    if (rel.friends.length) return { tone: 'positive', text: social.isDefaultRoot ? 'Default network' : 'Followed by friend' }
     return null
   }
 

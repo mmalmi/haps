@@ -19,6 +19,8 @@
     <Home />
   {:else if route.page === 'faq'}
     {#await import('./pages/Faq.svelte') then { default: Faq }}<Faq />{/await}
+  {:else if route.page === 'settings'}
+    {#await import('./pages/Settings.svelte') then { default: Settings }}<Settings />{/await}
   {:else if route.page === 'profiles'}
     {#await import('./pages/Profiles.svelte') then { default: Profiles }}<Profiles />{/await}
   {:else if route.page === 'publisher'}
@@ -38,6 +40,7 @@
   <span class="muted">Hashtree Package System</span>
   <div class="foot-links">
     <a href="/faq">FAQ</a>
+    <a href="/settings">Settings</a>
     <a href={INSTALL_PATH}>Get Haps</a>
     <a href="https://github.com/mmalmi/haps/blob/master/PUBLISHING.md">Publish</a>
     <a href="https://git.iris.to/#/npub1xdhnr9mrv47kkrn95k6cwecearydeh8e895990n3acntwvmgk2dsdeeycm/haps">Source</a>

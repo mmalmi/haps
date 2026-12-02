@@ -1,6 +1,7 @@
 // Path routes so shared links are plain URLs:
 //   /                      catalog (?q= search, ?os= platform filter)
 //   /faq                   how Haps works, trust, publishers vs signers, comments
+//   /settings              browser settings (image proxy)
 //   /profiles              sign in and switch saved profiles
 //   /<npub>                publisher / listing signer (Haps + Zapstore apps)
 //   /<npub>/<name>         unified app page (Haps package and/or Zapstore Android app)
@@ -10,6 +11,7 @@ import { decode } from 'nostr-tools/nip19'
 export type Route =
   | { page: 'home' }
   | { page: 'faq' }
+  | { page: 'settings' }
   | { page: 'profiles' }
   | { page: 'publisher'; publisher: string }
   | { page: 'package'; publisher: string; name: string }
@@ -29,6 +31,7 @@ export function parseRoute(pathname: string): Route {
     })
   if (parts.length === 0) return { page: 'home' }
   if (parts.length === 1 && parts[0] === 'faq') return { page: 'faq' }
+  if (parts.length === 1 && parts[0] === 'settings') return { page: 'settings' }
   if (parts.length === 1 && parts[0] === 'profiles') return { page: 'profiles' }
   let publisher: string
   try {

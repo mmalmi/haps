@@ -3,11 +3,13 @@
   import Icon from './Icon.svelte'
   import { accounts } from '../lib/accounts.svelte'
   import { catalog } from '../lib/catalog.svelte'
+  import { imgproxy } from '../lib/imgproxy.svelte'
   import { displayName } from '../lib/names.svelte'
   import { router } from '../lib/router.svelte'
   import { INSTALL_PATH } from '../lib/config'
 
   const onProfiles = $derived(router.route.page === 'profiles')
+  const onSettings = $derived(router.route.page === 'settings')
   const profilesHref = $derived(
     onProfiles ? '/profiles' : `/profiles?from=${encodeURIComponent(router.url.pathname + router.url.search)}`,
   )
@@ -24,9 +26,12 @@
   <nav aria-label="Main">
     <a class="get" href="/faq">FAQ</a>
     <a class="get" href={INSTALL_PATH}>Get Haps</a>
+    <a class="icon-link" class:active={onSettings} href="/settings" title="Settings" aria-label="Settings">
+      <Icon name="settings" size={18} />
+    </a>
     {#if accounts.active}
       <a class="me" href={profilesHref} title={`${displayName(accounts.active)} · switch profiles`} aria-label="Your profiles">
-        <Avatar pubkey={accounts.active} profile={catalog.profiles.get(accounts.active) ?? null} size={34} />
+        <Avatar pubkey={accounts.active} profile={catalog.profiles.get(accounts.active) ?? null} size={34} imgProxy={imgproxy.settings} />
       </a>
     {:else if accounts.restored && !onProfiles}
       <a class="secondary sign-in" href={profilesHref}><Icon name="person" size={15} />Sign in</a>
@@ -67,6 +72,20 @@
   }
   .get:hover {
     color: var(--accent);
+  }
+  .icon-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    color: var(--text-muted);
+  }
+  .icon-link:hover,
+  .icon-link.active {
+    color: var(--text);
+    background: var(--control-hover);
   }
   .me {
     display: inline-flex;

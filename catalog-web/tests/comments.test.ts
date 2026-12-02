@@ -12,6 +12,7 @@ import {
 } from '../src/lib/comments'
 import { parseRoute } from '../src/lib/router.svelte'
 import { plainSummary, socialProfileUrl } from '../src/lib/names.svelte'
+import { validateImgProxyInput } from '../src/lib/imgproxy.svelte'
 
 const pubKey = generateSecretKey()
 const pubHex = getPublicKey(pubKey)
@@ -95,10 +96,11 @@ describe('NIP-22 Zapstore-compatible comments', () => {
   })
 })
 
-describe('unified routing, social links, and plain summaries', () => {
-  it('routes unified /<npub>/<id> and /faq without legacy /zapstore/ routes', () => {
+describe('unified routing, social links, imgproxy settings, and plain summaries', () => {
+  it('routes unified /<npub>/<id>, /faq, and /settings without legacy /zapstore/ routes', () => {
     const key = npubEncode(pubHex)
     expect(parseRoute('/faq')).toEqual({ page: 'faq' })
+    expect(parseRoute('/settings')).toEqual({ page: 'settings' })
     expect(parseRoute(`/${key}/org.skatespots.app`)).toEqual({
       page: 'package',
       publisher: pubHex,
@@ -106,6 +108,15 @@ describe('unified routing, social links, and plain summaries', () => {
     })
     expect(parseRoute(`/zapstore/${key}/org.skatespots.app`)).toEqual({ page: 'not-found' })
     expect(socialProfileUrl(pubHex)).toBe(`https://social.iris.to/${key}`)
+  })
+
+  it('validates custom imgproxy URLs, keys, and salts', () => {
+    expect(validateImgProxyInput({ url: 'https://proxy.example.com/', enabled: true }).error).toBeUndefined()
+    expect(validateImgProxyInput({ url: 'https://proxy.example.com/', enabled: true }).settings.url).toBe('https://proxy.example.com')
+    expect(validateImgProxyInput({ url: 'http://localhost:8080' }).error).toBeUndefined()
+    expect(validateImgProxyInput({ url: 'http://evil.example.com' }).error).toMatch(/https/)
+    expect(validateImgProxyInput({ key: 'not-hex' }).error).toMatch(/hex/)
+    expect(validateImgProxyInput({ salt: 'abc' }).error).toMatch(/hex/)
   })
 
   it('strips markdown formatting from listing summaries', () => {
