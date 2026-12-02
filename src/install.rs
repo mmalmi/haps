@@ -308,10 +308,17 @@ impl Installation {
         self.rollback_dependencies(name, Some(expected))
     }
     pub fn remove(&self, name: &str) -> Result<()> {
+        self.remove_checked(name, None)
+    }
+    pub fn remove_checked(&self, name: &str, expected: Option<nostr::EventId>) -> Result<()> {
         let _guard = lock(&self.home.join(".install.lock"))?;
         let mut receipts = self.receipts()?;
         let id = Self::find(&receipts, name)?.0.clone();
         let removed = receipts.remove(&id).unwrap();
+        ensure!(
+            expected.is_none_or(|id| id == removed.current.id),
+            "installed release changed; refresh and review the package"
+        );
         Self::validate_receipts(&receipts)?;
         self.save_change(Some(&removed.current), None, &receipts)
     }

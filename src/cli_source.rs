@@ -500,6 +500,7 @@ pub(super) async fn execute_build(
             },
             false,
             &[],
+            None,
         )
         .await?;
         if attest_scan {

@@ -21,6 +21,15 @@ impl Installation {
     /// Stage the complete verified plan, then change launchers and receipts as
     /// one transaction. A missing dependency never leaves a partly installed set.
     pub async fn install_plan(&self, requests: &[InstallRequest<'_>]) -> Result<()> {
+        self.install_plan_checked(requests, None).await
+    }
+
+    /// Check the selected installed release again under the transaction lock.
+    pub async fn install_plan_checked(
+        &self,
+        requests: &[InstallRequest<'_>],
+        expected: Option<(&str, nostr::EventId)>,
+    ) -> Result<()> {
         ensure!(
             !requests.is_empty() && requests.len() <= crate::dependencies::MAX_PACKAGES,
             "invalid installation plan size"
@@ -30,6 +39,12 @@ impl Installation {
                 .stage("Waiting for another package installation");
         })?;
         let before = self.receipts()?;
+        if let Some((identity, id)) = expected {
+            ensure!(
+                before.get(identity).is_some_and(|r| r.current.id == id),
+                "installed release changed; refresh and review the package"
+            );
+        }
         let mut after = before.clone();
         let mut ids = BTreeSet::new();
         let mut releases = Vec::new();
@@ -48,11 +63,14 @@ impl Installation {
             let old = before.get(&identity);
             let unchanged = old.is_some_and(|r| r.current.id == release.event.id);
             if let Some(old) = old.filter(|_| !unchanged) {
-                ensure!(
-                    release.data.package.version
-                        > Release::verify(old.current.clone())?.data.package.version,
-                    "refusing downgrade or changed release at the same version for {identity}; use rollback"
-                );
+                let installed = Release::verify(old.current.clone())?;
+                crate::update_policy::validate_upgrade(
+                    &installed.author(),
+                    &installed.data.package.version,
+                    &release.author(),
+                    &release.data.package.version,
+                )
+                .map_err(|why| anyhow::anyhow!("{why} for {identity}; use rollback"))?;
             }
             after.insert(
                 identity,

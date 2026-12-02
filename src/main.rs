@@ -303,6 +303,9 @@ enum Command {
         /// Emit complete verified JSON result snapshots as sources respond.
         #[arg(long, requires = "json")]
         stream: bool,
+        /// Finish a streaming search after this network observation window.
+        #[arg(long, requires = "stream", value_parser = clap::value_parser!(u64).range(1..=120))]
+        wait_seconds: Option<u64>,
     },
     /// Inspect the publisher, exact release ID, and social evidence.
     Info {
@@ -350,9 +353,20 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Open the desktop Hapstore package manager (Python 3 with Tk required).
+    Gui,
     /// Update an installed package while retaining its publisher and attestation policy.
     Update {
         package: String,
+        /// Inspect the installed and newest observed release without changing the installation.
+        #[arg(long, requires = "json", conflicts_with_all = ["audit", "allow_unaudited", "allow_warnings"])]
+        check: bool,
+        /// Require that the newest observed release matches the one selected.
+        #[arg(long = "release")]
+        release_id: Option<EventId>,
+        /// Require this signed release to still be installed.
+        #[arg(long)]
+        if_current: Option<EventId>,
         #[arg(long)]
         allow_untrusted: bool,
         /// Override trusted release warnings for this operation only.
@@ -419,7 +433,12 @@ enum Command {
         allow_unaudited: bool,
     },
     /// Remove from the installed set. Retain cached files for recovery.
-    Remove { package: String },
+    Remove {
+        package: String,
+        /// Remove only if this signed release is still installed.
+        #[arg(long)]
+        if_current: Option<EventId>,
+    },
     /// Follow a publisher locally; optionally export the signed Nostr follow event.
     Follow {
         public_key: String,
@@ -1876,6 +1895,7 @@ async fn install_authorized_candidate(
     options: AuditOptions<'_>,
     allow_foreign_untrusted: bool,
     pinned_candidates: &[Candidate],
+    if_current: Option<EventId>,
     json: bool,
 ) -> Result<()> {
     if !trust.socially_trusted(&candidate.release) {
@@ -1896,6 +1916,7 @@ async fn install_authorized_candidate(
         options,
         allow_foreign_untrusted,
         pinned_candidates,
+        if_current,
     )
     .await
 }
@@ -2016,6 +2037,26 @@ async fn execute(mut cli: Cli) -> Result<u8> {
         .home
         .or_else(|| dirs::data_local_dir().map(|p| p.join("haps")))
         .context("set HAPS_HOME or --home")?;
+    if matches!(cli.command, Command::Gui) {
+        let python = if cfg!(windows) { "python" } else { "python3" };
+        let python = std::env::var_os("HAPS_PYTHON").unwrap_or_else(|| python.into());
+        let script = tempfile::Builder::new()
+            .suffix(".py")
+            .tempfile()?
+            .into_temp_path();
+        fs::write(&script, include_bytes!("../hapstore/desktop/hapstore.py"))?;
+        let mut gui = std::process::Command::new(python);
+        gui.arg("-I")
+            .arg(&script)
+            .arg("--haps")
+            .arg(std::env::current_exe()?);
+        gui.arg("--home").arg(&home);
+        if cli.no_defaults {
+            gui.env("HAPS_NO_DEFAULTS", "true");
+        }
+        let status = gui.status().context("Hapstore requires Python 3 with Tk")?;
+        return Ok(if status.success() { 0 } else { 1 });
+    }
     fs::create_dir_all(&home)?;
     let home = home.canonicalize()?;
     let guard = lock_with_wait(&home.join(".cli.lock"), || {
@@ -2076,7 +2117,7 @@ async fn execute(mut cli: Cli) -> Result<u8> {
         | Command::Run { package, .. }
         | Command::Path { package }
         | Command::Rollback { package, .. }
-        | Command::Remove { package }
+        | Command::Remove { package, .. }
         | Command::Comment { package, .. }
         | Command::Comments { package, .. } => {
             *package = resolve_package(&config, package)?;
@@ -2116,7 +2157,7 @@ async fn execute(mut cli: Cli) -> Result<u8> {
             ))
             .await?;
         }
-        Command::Target | Command::Init(_) => unreachable!(),
+        Command::Target | Command::Gui | Command::Init(_) => unreachable!(),
         Command::Add {
             package,
             payload,
@@ -2402,6 +2443,7 @@ async fn execute(mut cli: Cli) -> Result<u8> {
             query,
             json,
             stream,
+            wait_seconds,
         } => {
             Box::pin(cli_search::run(
                 &home,
@@ -2410,6 +2452,7 @@ async fn execute(mut cli: Cli) -> Result<u8> {
                 &query,
                 json,
                 stream,
+                wait_seconds,
             ))
             .await?;
         }
@@ -2456,6 +2499,9 @@ async fn execute(mut cli: Cli) -> Result<u8> {
         }
         Command::Update {
             package,
+            check,
+            release_id,
+            if_current,
             allow_untrusted,
             allow_warnings,
             allow_unaudited,
@@ -2463,21 +2509,23 @@ async fn execute(mut cli: Cli) -> Result<u8> {
             audit_review,
             json,
         } => {
-            let (identity, minimum_attestations) = if bootstrap.is_some() {
-                let receipts = installation.receipts()?;
-                (
-                    package.clone(),
-                    receipts
-                        .get(&package)
-                        .map_or(1, |r| r.minimum_attestations.max(1)),
-                )
+            let receipt = if bootstrap.is_some() {
+                installation.receipts()?.remove(&package)
             } else {
-                let receipt = installation.receipt(&package)?;
-                (
-                    Release::verify(receipt.current)?.identity(),
-                    receipt.minimum_attestations.max(1),
-                )
+                Some(installation.receipt(&package)?)
             };
+            let minimum_attestations = receipt
+                .as_ref()
+                .map_or(1, |r| r.minimum_attestations.max(1));
+            let current = receipt.map(|r| Release::verify(r.current)).transpose()?;
+            ensure!(
+                if_current.is_none_or(|id| current.as_ref().is_some_and(|r| r.event.id == id)),
+                "installed release changed; refresh and review the package"
+            );
+            let identity = current
+                .as_ref()
+                .map(Release::identity)
+                .unwrap_or(package.clone());
             progress.stage("Reading package catalogs");
             let choices =
                 candidates_for_version(&home, &mut config, &identity, None, target(), None).await?;
@@ -2498,6 +2546,33 @@ async fn execute(mut cli: Cli) -> Result<u8> {
                     confirm_install: false,
                 },
             )?;
+            ensure!(
+                release_id.is_none_or(|id| id == candidate.release.event.id),
+                "available release changed; check for updates again"
+            );
+            if check {
+                let current = current.context("no signed receipt for this installation")?;
+                let unchanged = current.event.id == candidate.release.event.id;
+                if !unchanged {
+                    haps::update_policy::validate_upgrade(
+                        &current.author(),
+                        &current.data.package.version,
+                        &candidate.release.author(),
+                        &candidate.release.data.package.version,
+                    )
+                    .map_err(anyhow::Error::msg)?;
+                }
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "status": if unchanged { "current" } else { "available" },
+                        "current": release_json(&current, &trust, &config.aliases),
+                        "release": release_json(&candidate.release, &trust, &config.aliases),
+                        "minimum_attestations": minimum_attestations,
+                    })
+                );
+                return Ok(0);
+            }
             if let Some(installer) = &bootstrap {
                 installer.validate_release(&candidate.release)?;
             }
@@ -2520,6 +2595,7 @@ async fn execute(mut cli: Cli) -> Result<u8> {
                 options,
                 allow_untrusted,
                 &[],
+                if_current,
                 json,
             )
             .await?;
@@ -2635,8 +2711,11 @@ async fn execute(mut cli: Cli) -> Result<u8> {
             installation.rollback_checked(&package, &plan)?;
             println!("Rolled back {package}");
         }
-        Command::Remove { package } => {
-            installation.remove(&package)?;
+        Command::Remove {
+            package,
+            if_current,
+        } => {
+            installation.remove_checked(&package, if_current)?;
             println!("Removed {package}");
         }
         Command::Follow { public_key, export } => {

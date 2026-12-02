@@ -333,6 +333,14 @@ fn real_cli_http_install_execute_update_comments_and_rollback() {
     );
     review(second.id, false);
     ok(&reader_home, &["update", "hello"]);
+    for action in ["update", "remove"] {
+        let stale = cli(
+            &reader_home,
+            &[action, "hello", "--if-current", &release.id.to_hex()],
+        );
+        assert!(!stale.status.success());
+        assert!(String::from_utf8_lossy(&stale.stderr).contains("installed release changed"));
+    }
     assert!(ok(&reader_home, &["list"]).contains("1.1.0"));
     ok(&reader_home, &["rollback", "hello"]);
     assert!(ok(&reader_home, &["list"]).contains("1.0.0"));

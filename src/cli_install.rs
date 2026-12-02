@@ -227,6 +227,7 @@ pub(super) async fn install(
         },
         allow_untrusted,
         &pinned_candidates,
+        None,
         json,
     )
     .await?;

@@ -150,6 +150,26 @@ async fn cached_snapshot_is_flushed_before_an_unresponsive_source_finishes() -> 
 }
 
 #[tokio::test]
+async fn bounded_stream_keeps_cached_rows_and_finishes_with_pending_sources() -> anyhow::Result<()>
+{
+    let fixture = fixture(true, 4).await?;
+    let output = fixture
+        .command(&[
+            "search",
+            "--json",
+            "--stream",
+            "--wait-seconds",
+            "1",
+            "friendly",
+        ])
+        .output()?;
+    assert!(output.status.success());
+    assert!(String::from_utf8(output.stdout)?.contains(&fixture.release_id));
+    assert!(String::from_utf8(output.stderr)?.contains("sources are still pending"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn snapshot_search_and_info_finish_with_cached_results_despite_stalled_catalogs()
 -> anyhow::Result<()> {
     let fixture = fixture(true, 4).await?;

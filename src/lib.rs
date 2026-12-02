@@ -1,4 +1,5 @@
 pub mod aliases;
+pub mod android_catalog;
 pub mod audit;
 pub mod bootstrap;
 pub mod build;
@@ -24,6 +25,7 @@ mod source_publication;
 pub mod store;
 pub mod transport;
 pub mod trust;
+pub mod update_policy;
 
 pub mod release;
 

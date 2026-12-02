@@ -485,6 +485,7 @@ pub(super) async fn run(
     query: &str,
     json: bool,
     streaming: bool,
+    wait_seconds: Option<u64>,
 ) -> Result<()> {
     let discovery = Discovery::open(home)?;
     let cached = discovery.events(vec![Filter::new()]).await?;
@@ -503,7 +504,7 @@ pub(super) async fn run(
     }
     // A snapshot has one network budget, including queued follow-up queries.
     // Streaming callers already receive ready rows and can keep discovering.
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(wait_seconds.unwrap_or(3));
     let mut pending = Pending {
         streaming,
         ..Default::default()
@@ -533,7 +534,7 @@ pub(super) async fn run(
     let mut trust_dirty = false;
     let mut last_persisted = tokio::time::Instant::now();
     loop {
-        let update = if streaming {
+        let update = if streaming && wait_seconds.is_none() {
             pending.streams.next().await
         } else {
             match tokio::time::timeout_at(deadline, pending.streams.next()).await {

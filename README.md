@@ -4,7 +4,7 @@
 hashtree, and discovered through your social graph.
 
 Haps is the command-line package manager and shared Rust library. **Hapstore** is
-the proposed name for a future graphical app store using that same library.
+its graphical app store for Android, macOS, Linux, and Windows.
 There is no central account registration or globally owned package-name registry:
 a package's identity is its publisher public key plus its name.
 
@@ -41,6 +41,31 @@ The CLI and file layout are designed for macOS, Linux, and Windows. The test sui
 compiles and installs a native executable, runs it with arguments, updates it,
 rolls back, and exchanges signed comments between separate identities over a local
 HTTP source. CI runs that suite on all three operating systems.
+
+## Hapstore
+
+Run `haps gui` on macOS, Linux, or Windows with this version of Haps and Python 3
+with Tk 8.6 or newer. Set `HAPS_PYTHON` to select an interpreter.
+Browse shows signed releases for the native target in your configured discovery
+scope. Select a release to review its publisher, audits, and warnings before
+installing. Installed shows Haps receipts and offers update checks and confirmed
+removal. The GUI runs the same CLI against the same home, including
+`--home` or `HAPS_HOME`. Audits, exact dependency pins, and publisher continuity
+apply to GUI actions. Removal retains the same recovery cache as the CLI.
+The desktop interface ships inside Haps and updates with it. For a Haps-managed
+installation, use `haps update haps`.
+
+On Android, Hapstore browses signed Zapstore listings for the device ABI. The
+release identifies the APK by event ID, content hash, package ID, version code,
+and signing certificates. Hapstore checks the download and asks Android to
+confirm installation or update. Android supplies the current profile’s visible
+user apps. A publisher binding identifies installations Hapstore manages.
+Externally installed user apps can be removed through Android’s confirmation
+dialog. Updates require a matching Hapstore publisher binding. Signatures
+authenticate the catalog and APK identities. Haps desktop audits are a separate
+trust signal. The Android build currently targets ARM64 on Android 12 and later.
+
+Build and test instructions are in [the Hapstore development guide](hapstore/README.md).
 
 ## Build and use
 
@@ -1096,13 +1121,14 @@ Remaining work, in order:
 2. Native integration: safe preservation of symlinks and executable metadata,
    broader platform signing/quarantine coverage, installer formats, user command launchers,
    system-library dependencies, garbage collection, and transactional environment locks.
-3. Hapstore discovery UI, app metadata/screenshots, reviewer context, reports,
+3. Richer Hapstore metadata, screenshots, reviewer context, reports,
    and package/release discussion over this core.
 4. Python, Node, and Rust adapters with their own compatibility and resolution tests.
 
 Current payloads support regular files only: symbolic links, special files, extended
-attributes, and installer packages are rejected or unsupported. OS integration
-is currently limited to Linux desktop launchers and the optional Omarchy menu.
+attributes, and installer packages are rejected or unsupported. Desktop OS
+integration includes Linux launchers, the optional Omarchy menu, macOS app
+launching, and Windows Start Menu registration.
 Only bundles whose required files and metadata fit this format can be published;
 verify each installed macOS bundle with `codesign --verify --deep --strict`.
 Installed native code is not sandboxed by Haps. Build commands use the containment

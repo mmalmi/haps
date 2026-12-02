@@ -24,6 +24,7 @@ pub(super) async fn install(
     options: AuditOptions<'_>,
     allow_foreign_untrusted: bool,
     pinned_candidates: &[Candidate],
+    if_current: Option<nostr::EventId>,
 ) -> Result<()> {
     let mut found = BTreeMap::from([(root.release.event.id.to_hex(), root.clone())]);
     let mut pending = VecDeque::from(root.release.data.package.dependencies.clone());
@@ -139,5 +140,8 @@ pub(super) async fn install(
             minimum_attestations: minimum,
         });
     }
-    installation.install_plan(&requests).await
+    let identity = root.release.identity();
+    installation
+        .install_plan_checked(&requests, if_current.map(|id| (identity.as_str(), id)))
+        .await
 }
