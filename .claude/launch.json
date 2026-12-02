@@ -1,0 +1,36 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "catalog-web",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "--dir",
+        "catalog-web",
+        "dev"
+      ],
+      "port": 5178
+    },
+    {
+      "name": "catalog-web-prod",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "WRANGLER_SEND_METRICS=false",
+        "pnpm",
+        "--dir",
+        "catalog-web",
+        "exec",
+        "wrangler",
+        "dev",
+        "--config",
+        "wrangler.jsonc",
+        "--local",
+        "--port",
+        "8788",
+        "--ip",
+        "127.0.0.1"
+      ],
+      "port": 8788
+    }
+  ]
+}
