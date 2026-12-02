@@ -23,7 +23,9 @@ class Packages(context: Context) {
     private val prefs = app.getSharedPreferences("hapstore.install", Context.MODE_PRIVATE)
 
     companion object {
+        const val INSTALLED = "Installed."
         const val CHANGED = "to.iris.hapstore.INSTALL_CHANGED"
+        private const val CHANGED_INSTALL = "The installed app changed. Review the update again."
         private val lock = Any()
         private var transfer: ApkDownload? = null
         private var processSession: Int? = null
@@ -41,35 +43,58 @@ class Packages(context: Context) {
     private fun isSystem(info: PackageInfo): Boolean =
         info.applicationInfo?.let { it.flags and ApplicationInfo.FLAG_SYSTEM != 0 } ?: true
 
-    private fun publisher(info: PackageInfo): String? {
+    private fun bindingFor(info: PackageInfo): JSONObject? {
         val raw = prefs.getString("publisher/${info.packageName}", null) ?: return null
-        val binding = JSONObject(raw)
-        if (binding.getLong("firstInstall") != info.firstInstallTime) return null
-        val current = info.identity()
-        if (!current.continues(binding.getJSONArray("certificates").strings())) return null
-        val source = runCatching { pm.getInstallSourceInfo(info.packageName) }.getOrNull()
-        return binding.getString("publisher").takeIf { source?.installingPackageName == app.packageName }
+        return JSONObject(raw).takeIf { it.getLong("firstInstall") == info.firstInstallTime }
     }
 
-    /** Android provides every inventory row. Local records bind a publisher to one actual installation. */
+    private fun deviceApp(info: PackageInfo): DeviceApp {
+        val identity = info.identity()
+        val binding = bindingFor(info)
+        val publisher = binding?.takeIf { identity.continues(it.getJSONArray("certificates").strings()) }
+            ?.getString("publisher")
+        val source = runCatching { pm.getInstallSourceInfo(info.packageName) }.getOrNull()
+        val label = info.applicationInfo?.loadLabel(pm)?.toString()?.trim().orEmpty()
+        return DeviceApp(info.packageName, label.takeUnless { it.isBlank() || it == info.packageName } ?: "Unnamed app",
+            info.versionName ?: info.longVersionCode.toString(), info.longVersionCode,
+            publisher, info.packageName != app.packageName && !isSystem(info), identity.certificates,
+            source?.installingPackageName, info.firstInstallTime, info.lastUpdateTime)
+    }
+
+    /** Android provides every inventory row. A publisher binding follows this installation's signer lineage. */
     fun installed(): List<DeviceApp> {
         recover()
         return pm.getInstalledPackages(PackageManager.GET_SIGNING_CERTIFICATES)
-            .filterNot(::isSystem)
-            .map { info ->
-                val label = info.applicationInfo?.loadLabel(pm)?.toString().orEmpty()
-                DeviceApp(info.packageName, label.ifBlank { info.packageName },
-                    info.versionName ?: info.longVersionCode.toString(), info.longVersionCode,
-                    publisher(info), info.packageName != app.packageName)
-            }.sortedWith(compareBy({ it.label.lowercase() }, { it.packageId }))
+            .filterNot(::isSystem).map(::deviceApp).sortedWith(compareBy({ it.label.lowercase() }, { it.packageId }))
+    }
+
+    private fun eligible(release: ApkRelease, info: PackageInfo?, device: DeviceApp?, consent: Boolean): String? {
+        if (release.packageId == app.packageName) return "This store cannot replace itself."
+        if (info == null || device == null) return null
+        if (isSystem(info)) return "Android manages this system app."
+        // A damaged or unrecognised lineage must never turn an existing binding into an adoption offer.
+        if (device.publisher == null && bindingFor(info) != null) return "This update has a different app signer."
+        val publisher = device.publisher ?: release.publisher
+        if (CatalogNative.validateUpgrade(publisher, device.versionCode, release.publisher, release.versionCode) != null)
+            return if (publisher != release.publisher) "This update belongs to a different publisher."
+                else "This app is already at this version or newer."
+        return device.adoptionProblem(release, consent)
     }
 
     fun blockReason(release: ApkRelease): String? {
-        if (release.packageId == app.packageName) return "This store cannot replace itself."
-        val info = packageInfo(release.packageId) ?: return null
-        if (isSystem(info)) return "Android manages this system app."
-        val publisher = publisher(info) ?: return "This installation is managed outside Hapstore."
-        return CatalogNative.validateUpgrade(publisher, info.longVersionCode, release.publisher, release.versionCode)
+        val info = packageInfo(release.packageId)
+        return eligible(release, info, info?.let(::deviceApp), consent = true)
+    }
+
+    fun blockReason(release: ApkRelease, reviewed: DeviceApp?): String? =
+        checkReview(release, reviewed, consent = true)
+
+    private fun checkReview(release: ApkRelease, reviewed: DeviceApp?, consent: Boolean): String? {
+        val info = packageInfo(release.packageId)
+        val current = info?.let(::deviceApp)
+        if ((current == null) != (reviewed == null) ||
+            (current != null && reviewed != null && !current.sameInstallation(reviewed))) return CHANGED_INSTALL
+        return eligible(release, info, current, consent)
     }
 
     fun uninstallIntent(packageId: String): Intent {
@@ -79,10 +104,10 @@ class Packages(context: Context) {
             .putExtra(Intent.EXTRA_RETURN_RESULT, true)
     }
 
-    fun status(): String? = prefs.getString("status", null)
+    fun status(): String? = prefs.getString("notice", null)
 
     fun dismissStatus(message: String) = synchronized(lock) {
-        if (status() == message) prefs.edit().remove("status").apply()
+        if (status() == message) prefs.edit().remove("notice").apply()
     }
 
     fun pendingPackage(): String? = synchronized(lock) {
@@ -90,7 +115,17 @@ class Packages(context: Context) {
     }
 
     /** Only the foreground activity presents the system-supplied confirmation. */
-    fun takeConfirmation(): Intent? = synchronized(lock) { confirmation.also { confirmation = null } }
+    fun takeConfirmation(): Intent? = synchronized(lock) {
+        val intent = confirmation ?: return@synchronized null
+        confirmation = null
+        val operation = pending() ?: return@synchronized null
+        if (operation.has("review") && stamp(packageInfo(operation.getString("package"))?.let(::deviceApp)) != operation.getString("review")) {
+            runCatching { installer.abandonSession(operation.getInt("session")) }
+            finish(CHANGED_INSTALL)
+            return@synchronized null
+        }
+        intent
+    }
 
     fun cancelPending() {
         synchronized(lock) {
@@ -105,21 +140,21 @@ class Packages(context: Context) {
                 // A sealed session can already be finishing. Its terminal callback is authoritative.
                 return
             }
-            if (acceptInstalled(operation, checkFile = true)) return
+            if (!operation.optBoolean("adoption") && acceptInstalled(operation, checkFile = true)) return
             finish("Install cancelled.")
         }
     }
 
     /** Run on a worker. Completion of this call only means the session was submitted to Android. */
-    fun install(release: ApkRelease) {
+    fun install(release: ApkRelease, reviewed: DeviceApp?, adoptExternal: Boolean = false) {
         recover()
         val job = ApkDownload(release)
         synchronized(lock) {
             check(pending() == null && transfer == null) { "Finish or cancel the pending install first." }
             check(pm.canRequestPackageInstalls()) { "Allow Hapstore to install apps in Android settings." }
-            blockReason(release)?.let { error(it) }
+            checkReview(release, reviewed, adoptExternal)?.let { throw InstallProblem(it) }
             check(prefs.edit().putBoolean("downloading", true)
-                .putString("status", "Downloading ${release.packageId}…").commit()) {
+                .putString("notice", "Downloading…").commit()) {
                 "Could not save the pending download."
             }
             transfer = job
@@ -127,17 +162,17 @@ class Packages(context: Context) {
         changed()
         val file = File(app.cacheDir, "hapstore-install.apk")
         try {
-            val initial = packageInfo(release.packageId)
             job.writeTo(file)
             val apk = pm.getPackageArchiveInfo(file.absolutePath, PackageManager.GET_SIGNING_CERTIFICATES)
-                ?: error("Android could not read this APK.")
-            apk.identity().verify(release, initial?.identity())
+                ?: throw InstallProblem("Android could not read the downloaded app.")
+            val previous = reviewed?.let { ApkIdentity(it.packageId, it.versionCode, it.certificates, emptySet()) }
+            apk.identity().verify(release, previous)
             job.checkActive()
-            stage(file, job, initial)
+            stage(file, job, reviewed, adoptExternal)
         } catch (e: Exception) {
             val message = runCatching { job.checkActive() }.exceptionOrNull()?.message
-                ?: e.message ?: "Installation failed."
-            prefs.edit().remove("downloading").putString("status", message).apply()
+                ?: (e as? InstallProblem)?.message ?: "The app could not be installed. Please try again."
+            prefs.edit().remove("downloading").putString("notice", message).apply()
             throw IllegalStateException(message, e)
         } finally {
             file.delete()
@@ -146,7 +181,7 @@ class Packages(context: Context) {
         }
     }
 
-    private fun stage(file: File, job: ApkDownload, initial: PackageInfo?) {
+    private fun stage(file: File, job: ApkDownload, reviewed: DeviceApp?, adoptExternal: Boolean) {
         val release = job.release
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(release.packageId)
@@ -164,15 +199,12 @@ class Packages(context: Context) {
                 }
                 synchronized(lock) {
                     job.checkActive()
-                    val current = packageInfo(release.packageId)
-                    check(current?.lastUpdateTime == initial?.lastUpdateTime &&
-                        current?.firstInstallTime == initial?.firstInstallTime &&
-                        current?.longVersionCode == initial?.longVersionCode) {
-                        "Installed app changed during download. Refresh and retry."
-                    }
-                    blockReason(release)?.let { error(it) }
+                    checkReview(release, reviewed, adoptExternal)?.let { throw InstallProblem(it) }
                     val operation = JSONObject().apply {
                         put("session", id)
+                        put("review", stamp(reviewed))
+                        reviewed?.let { put("firstInstall", it.firstInstallTime) }
+                        put("adoption", reviewed != null && reviewed.publisher == null && adoptExternal)
                         put("package", release.packageId)
                         put("publisher", release.publisher)
                         put("version", release.versionCode)
@@ -180,7 +212,7 @@ class Packages(context: Context) {
                         put("certificates", JSONArray(release.certificates))
                     }
                     check(prefs.edit().remove("downloading").putString("pending", operation.toString())
-                        .putString("status", "Waiting for Android confirmation.").commit()) {
+                        .putString("notice", "Waiting for Android confirmation.").commit()) {
                         "Could not save the pending installation."
                     }
                     processSession = id
@@ -200,6 +232,14 @@ class Packages(context: Context) {
         }
     }
 
+    // Stable across process death. Display labels and version names are not installation identity.
+    private fun stamp(device: DeviceApp?): String {
+        if (device == null) return "absent"
+        return JSONArray().put(device.packageId).put(device.versionCode).put(device.firstInstallTime)
+            .put(device.lastUpdateTime).put(device.publisher ?: JSONObject.NULL)
+            .put(device.installerPackage ?: JSONObject.NULL).put(JSONArray(device.certificates.sorted())).toString()
+    }
+
     private fun pending(): JSONObject? = prefs.getString("pending", null)?.let(::JSONObject)
 
     /** Called on a worker. A missed result can bind a publisher only to those exact APK bytes. */
@@ -216,12 +256,14 @@ class Packages(context: Context) {
             finish("Download interrupted. You can try again.")
         }
         if (operation != null && id != null && id != processSession) {
-            if (installer.getSessionInfo(id) == null) {
+            if (installer.getSessionInfo(id) == null && !operation.optBoolean("adoption")) {
                 if (!acceptInstalled(operation, checkFile = true)) finish("Install interrupted. You can try again.")
             } else if (confirmation == null) {
-                val message = "Install pending in Android. If its dialog was closed, cancel the request and retry."
+                // Only Android's terminal success callback can adopt an external app.
+                // Keep its journal if the UI restarts ahead of the manifest receiver.
+                val message = "Waiting for Android. If the dialog was closed, cancel this request and try again."
                 if (status() != message) {
-                    prefs.edit().putString("status", message).apply()
+                    prefs.edit().putString("notice", message).apply()
                     changed()
                 }
             }
@@ -231,9 +273,12 @@ class Packages(context: Context) {
     private fun acceptInstalled(operation: JSONObject, checkFile: Boolean): Boolean {
         val packageId = operation.getString("package")
         val info = packageInfo(packageId) ?: return false
+        if (operation.has("firstInstall") && operation.getLong("firstInstall") != info.firstInstallTime) return false
+        val existing = bindingFor(info)
+        if (existing != null && existing.getString("publisher") != operation.getString("publisher")) return false
         if (info.longVersionCode != operation.getLong("version") ||
             info.identity().certificates != operation.getJSONArray("certificates").strings() ||
-            runCatching { pm.getInstallSourceInfo(packageId).installingPackageName }.getOrNull() != app.packageName)
+            (checkFile && runCatching { pm.getInstallSourceInfo(packageId).installingPackageName }.getOrNull() != app.packageName))
             return false
         if (checkFile) {
             val path = info.applicationInfo?.sourceDir ?: return false
@@ -257,12 +302,12 @@ class Packages(context: Context) {
             put("certificates", operation.getJSONArray("certificates"))
             put("firstInstall", info.firstInstallTime)
         }
-        finish("Installed $packageId.", packageId, binding)
+        finish(INSTALLED, packageId, binding)
         return true
     }
 
     private fun finish(message: String, packageId: String? = null, binding: JSONObject? = null) {
-        val editor = prefs.edit().remove("pending").remove("downloading").putString("status", message)
+        val editor = prefs.edit().remove("pending").remove("downloading").putString("notice", message)
         if (binding != null) editor.putString("publisher/$packageId", binding.toString())
         check(editor.commit()) { "Could not save the installer result." }
         processSession = null
@@ -275,7 +320,7 @@ class Packages(context: Context) {
         val id = intent.data?.schemeSpecificPart?.toIntOrNull() ?: return@synchronized
         if (operation.getInt("session") != id || intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, id) != id)
             return@synchronized
-        when (val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
+        when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 val dialog: Intent? = intent.getParcelableExtra(Intent.EXTRA_INTENT)
                     ?: intent.getParcelableExtra("android.content.pm.extra.INTENT")
@@ -291,10 +336,10 @@ class Packages(context: Context) {
                 if (!acceptInstalled(operation, checkFile = false)) finish("Android's installed package changed.")
             }
             PackageInstaller.STATUS_FAILURE_ABORTED -> finish("Install cancelled.")
-            else -> {
-                val detail = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)?.take(320)
-                finish("Android declined the install ($status).${detail?.let { " $it" }.orEmpty()}")
-            }
+            PackageInstaller.STATUS_FAILURE_STORAGE -> finish("Free up space to install this app.")
+            PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> finish("This app is incompatible with this device.")
+            PackageInstaller.STATUS_FAILURE_CONFLICT -> finish("This app conflicts with the installed version.")
+            else -> finish("Android declined the install.")
         }
     }
 }

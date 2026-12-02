@@ -15,14 +15,12 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -49,12 +47,9 @@ class MainActivity : ComponentActivity() {
     private var revision by mutableIntStateOf(0)
     private var resumed = false
     private var operation by mutableStateOf("")
-    private var removing by mutableStateOf<String?>(null)
     private val remove = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        val id = removing
-        operation = if (it.resultCode == RESULT_OK) "Removal completed for ${id ?: "this profile"}."
-            else "Removal canceled or declined by Android."
-        removing = null
+        operation = if (it.resultCode == RESULT_OK) "App removed."
+            else "Removal canceled."
         revision++
     }
     private val changed = object : BroadcastReceiver() {
@@ -70,8 +65,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        removing = savedInstanceState?.getString("removing")
-        operation = savedInstanceState?.getString("operation") ?: packages.status().orEmpty()
+        operation = savedInstanceState?.getString("notice") ?: packages.status().orEmpty()
         val own = IntentFilter(Packages.CHANGED)
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(changed, own, RECEIVER_NOT_EXPORTED)
         else registerReceiver(changed, own)
@@ -108,13 +102,12 @@ class MainActivity : ComponentActivity() {
     private fun presentConfirmation() {
         if (resumed) packages.takeConfirmation()?.let { intent ->
             try { startActivity(intent) }
-            catch (e: RuntimeException) { operation = e.localizedMessage ?: "Android confirmation unavailable." }
+            catch (_: RuntimeException) { operation = "Android couldn’t open the confirmation. Try again." }
         }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
-        outState.putString("removing", removing)
-        outState.putString("operation", operation)
+        outState.putString("notice", operation)
         super.onSaveInstanceState(outState)
     }
 
@@ -138,13 +131,20 @@ class MainActivity : ComponentActivity() {
         var refreshing by remember { mutableStateOf(false) }
         val scope = rememberCoroutineScope()
 
+        LaunchedEffect(operation) {
+            if (operation == Packages.INSTALLED) {
+                delay(3_000)
+                packages.dismissStatus(Packages.INSTALLED)
+                operation = ""
+            }
+        }
         LaunchedEffect(revision) {
             try {
                 inventory = withContext(Dispatchers.IO) { packages.installed() }
                 inventoryReady = true
                 inventoryError = ""
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { inventoryError = e.readable(); inventoryReady = false }
+            catch (_: Exception) { inventoryError = "Hapstore couldn’t read the installed apps."; inventoryReady = false }
         }
         LaunchedEffect(query, browseRevision, tab, selected) {
             if (tab != 0 || selected != null) return@LaunchedEffect
@@ -154,9 +154,9 @@ class MainActivity : ComponentActivity() {
             try {
                 if (query.isNotBlank()) delay(300)
                 rows = runInterruptible(Dispatchers.IO) { catalog.browse(query.trim()) }
-                if (rows.isEmpty()) browseState = "No matching Android packages."
+                if (rows.isEmpty()) browseState = "No matching apps."
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { browseState = e.readable() }
+            catch (_: Exception) { browseState = "Hapstore couldn’t load apps. Try again." }
             finally { refreshing = false }
         }
 
@@ -187,11 +187,11 @@ class MainActivity : ComponentActivity() {
                 val pending = remember(revision) { packages.pendingPackage() }
                 if (pending != null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Pending · $pending", Modifier.weight(1f))
+                        Text("Waiting for installation", Modifier.weight(1f))
                         TextButton(onClick = {
                             scope.launch {
                                 try { withContext(Dispatchers.IO) { packages.cancelPending() } }
-                                catch (e: Exception) { operation = e.readable() }
+                                catch (_: Exception) { operation = "The request could not be canceled. Try again." }
                                 revision++
                             }
                         }) { Text("Cancel request") }
@@ -203,13 +203,13 @@ class MainActivity : ComponentActivity() {
                     val app = rows.find { it.packageId == id && it.publisher == publisher }
                     val device = inventory.find { it.packageId == id }
                     key(id, publisher) {
-                        Detail(id, publisher, app, device, inventoryReady, pending, browseRevision)
+                        Detail(id, publisher, app, device, inventoryReady, pending, browseRevision, fromInstalled = tab == 1)
                     }
                 } else {
                     Column(Modifier.fillMaxWidth().weight(1f)) {
                         if (tab == 0) {
                             OutlinedTextField(query, { query = it.take(160) }, Modifier.fillMaxWidth().padding(bottom = 14.dp),
-                                placeholder = { Text("Search packages") }, leadingIcon = { Glyph(R.drawable.ic_search, null) },
+                                placeholder = { Text("Search apps") }, leadingIcon = { Glyph(R.drawable.ic_search, null) },
                                 shape = RoundedCornerShape(18.dp), singleLine = true,
                                 colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
                                     unfocusedContainerColor = MaterialTheme.colorScheme.surface))
@@ -234,7 +234,7 @@ class MainActivity : ComponentActivity() {
                             if (inventoryReady && inventory.isEmpty()) Text("No visible user apps.")
                             LazyColumn(contentPadding = PaddingValues(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                                 items(inventory, key = { it.packageId }) { row ->
-                                    StoreRow(row.label, row.packageId, "${row.version} · " +
+                                    StoreRow(row.label, row.packageId, "${row.version.displayText(row.packageId) ?: "Unknown version"} · " +
                                         if (row.publisher != null) "Managed by Hapstore" else "Installed outside Hapstore",
                                         null, installed = true) {
                                         selected = row.packageId
@@ -259,100 +259,169 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun Detail(
         id: String, publisher: String?, listing: CatalogApp?, device: DeviceApp?,
-        inventoryReady: Boolean, pending: String?, refresh: Int,
+        inventoryReady: Boolean, pending: String?, refresh: Int, fromInstalled: Boolean,
     ) {
-        var app by remember { mutableStateOf(listing) }
-        var release by remember { mutableStateOf<CatalogApk?>(null) }
-        var error by remember { mutableStateOf("") }
-        var blocked by remember { mutableStateOf<String?>(null) }
+        val scope = rememberCoroutineScope()
+        val gone = fromInstalled && inventoryReady && device == null
+        // A Browse card doesn't identify an existing installation's publisher. Resolve the same
+        // exact app across all publishers before offering to take over its updates.
+        val externalLookup = device != null && device.publisher == null
+        val owner = if (externalLookup) null else publisher ?: device?.publisher
+        var findUpdates by rememberSaveable { mutableStateOf(!fromInstalled) }
+        var chosen by rememberSaveable { mutableStateOf<String?>(null) }
+        var choices by remember { mutableStateOf(emptyList<StoreChoice>()) }
         var loading by remember { mutableStateOf(false) }
         var busy by remember { mutableStateOf(false) }
-        val scope = rememberCoroutineScope()
-        LaunchedEffect(publisher, refresh) {
-            if (publisher == null) return@LaunchedEffect
-            loading = true
-            release = null
+        var error by remember { mutableStateOf("") }
+
+        LaunchedEffect(owner, findUpdates, refresh, gone) {
+            choices = emptyList()
             error = ""
+            loading = false
+            if (gone || (owner == null && !findUpdates)) return@LaunchedEffect
+            loading = true
             try {
-                val entry = listing ?: runInterruptible(Dispatchers.IO) { catalog.find(id, publisher) }
-                app = entry
-                release = entry?.let { runInterruptible(Dispatchers.IO) { catalog.latest(it) } }
-                if (release == null) error = "No compatible signed release found."
+                choices = catalog.choices(id, owner, listing?.takeIf { it.publisher == owner })
+                if (choices.isEmpty()) error = "No update found for this app."
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { error = e.readable() }
+            catch (_: PublisherLookupLimit) { error = "Hapstore can’t tell which publisher to use for this update." }
+            catch (_: Exception) { error = "Hapstore couldn’t look up this app. Try again." }
             finally { loading = false }
         }
-        val apk = release?.apk
-        LaunchedEffect(apk, revision) {
-            blocked = try {
-                apk?.let { withContext(Dispatchers.IO) { packages.blockReason(it) } }
-            } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { e.readable() }
+
+        // When looking up a previously unmanaged installation, only present alternatives that
+        // match its current Android signer. A name from a listing cannot authorize adoption.
+        val candidates = if (externalLookup) choices.filter { option ->
+            option.release?.apk?.let { it.certificates == device!!.certificates && it.versionCode >= device.versionCode } == true
+        } else choices
+        val multiple = candidates.size > 1
+        val groups = candidates.groupBy { it.visibleIdentity }
+        val selection = if (multiple) candidates.firstOrNull {
+            it.app.publisher == chosen && groups[it.visibleIdentity]?.size == 1
+        } else candidates.singleOrNull()
+        val app = selection?.app ?: listing
+        val title = (app?.name ?: device?.label).friendlyName(id)
+        val apk = selection?.release?.apk
+        val current = apk != null && device != null && device.versionCode == apk.versionCode &&
+            device.certificates == apk.certificates && (device.publisher == null || device.publisher == apk.publisher)
+
+        var checked by remember(apk, device, revision) { mutableStateOf(false) }
+        var blocked by remember(apk, device, revision) { mutableStateOf<String?>(null) }
+        LaunchedEffect(apk, device, revision) {
+            if (apk != null && !current) {
+                try { blocked = withContext(Dispatchers.IO) { packages.blockReason(apk, reviewed = device) } }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { blocked = "Hapstore couldn’t check the installed app." }
+                checked = true
+            }
         }
+        val needsConsent = apk != null && device != null && device.publisher == null
+        var reviewing by remember(apk, device) { mutableStateOf(false) }
+        fun install(adopt: Boolean) {
+            val release = apk ?: return
+            reviewing = false
+            if (!packageManager.canRequestPackageInstalls()) {
+                operation = "Allow installs from Hapstore in Android settings, then return and tap again."
+                try { startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))) }
+                catch (_: RuntimeException) { operation = "Android couldn’t open install settings." }
+                return
+            }
+            scope.launch {
+                busy = true
+                operation = "Checking the download…"
+                try { withContext(Dispatchers.IO) { packages.install(release, reviewed = device, adoptExternal = adopt) } }
+                catch (e: CancellationException) { throw e }
+                catch (e: Exception) { operation = e.readable() }
+                finally { busy = false; revision++ }
+            }
+        }
+
+        if (reviewing && selection != null && needsConsent) {
+            AlertDialog(onDismissRequest = { reviewing = false },
+                title = { Text("Manage updates with Hapstore?") },
+                text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Update $title to ${apk?.version} and use this publisher for future updates in Hapstore.")
+                    Text(selection.label, style = MaterialTheme.typography.titleSmall)
+                    Text("Android will ask you to confirm.")
+                } },
+                confirmButton = { TextButton(onClick = { install(true) }) { Text("Update and manage") } },
+                dismissButton = { TextButton(onClick = { reviewing = false }) { Text("Cancel") } })
+        }
+
         LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 12.dp)) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    AppIcon(app?.name ?: device?.label ?: id, id, app?.icon, 76.dp, installed = device != null)
-                    Column {
-                        Text(app?.name ?: device?.label ?: id, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                        Text(id, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+                    AppIcon(title, id, app?.icon, 76.dp, installed = device != null)
+                    Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                 }
             }
             if (!app?.summary.isNullOrBlank()) item { Text(app!!.summary, style = MaterialTheme.typography.bodyLarge) }
             if (device != null) item {
-                InfoCard("Installed · ${device.version} (${device.versionCode})",
-                    if (device.publisher != null) "Managed by Hapstore" else "Installed outside Hapstore")
+                InfoCard("Installed · ${device.version.displayText(id) ?: "Unknown version"}", if (device.publisher != null) "Managed by Hapstore" else "Installed outside Hapstore")
+                if (device.publisher == null && device.installerPackage == "dev.zapstore.app") Text("Installed with Zapstore")
+            }
+            if (gone) item { Text("This app is no longer installed.") }
+            if (externalLookup && !findUpdates) item {
+                Button(onClick = { findUpdates = true }) { Text("Find updates") }
             }
             if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             if (error.isNotEmpty()) item { Text(error) }
-            release?.let { choice -> item {
-                InfoCard("Available · ${choice.apk.version} (${choice.apk.versionCode})",
-                    if (choice.releaseSigner == Catalog.INDEXER) "Release signed by Zapstore indexer"
-                    else "Release signed by listing publisher")
-            } }
-            if (apk != null) item {
-                val current = device?.versionCode == apk.versionCode && device.publisher == apk.publisher
-                if (!current && blocked != null) Text(blocked!!)
-                if (current) Text("This version is installed.")
-                else Button(modifier = Modifier.fillMaxWidth().height(48.dp), enabled = inventoryReady && !busy && pending == null && blocked == null, onClick = {
-                    if (!packageManager.canRequestPackageInstalls()) {
-                        operation = "Allow installs from Hapstore in Android settings, then return and tap again."
-                        try { startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))) }
-                        catch (e: RuntimeException) { operation = e.readable() }
-                    } else scope.launch {
-                        busy = true
-                        operation = "Checking APK for $id…"
-                        try { withContext(Dispatchers.IO) { packages.install(apk) } }
-                        catch (e: CancellationException) { throw e }
-                        catch (e: Exception) { operation = e.readable() }
-                        finally { busy = false; revision++ }
-                    }
-                }) { Text(if (device == null) "Install" else "Update") }
+            if (externalLookup && choices.isNotEmpty() && candidates.isEmpty()) item {
+                Text("No matching update was found for the installed version.")
             }
-            if (publisher != null) item {
-                Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
-                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Text(if (publisher == Catalog.INDEXER) "Zapstore indexer" else "Listing publisher",
-                            style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        SelectionContainer { Text(publisher, style = MaterialTheme.typography.bodySmall) }
-                        if (release != null) Text("Signature verified · No Haps audit evaluated", style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (multiple && selection == null) {
+                item { Text("Choose a publisher", style = MaterialTheme.typography.titleMedium) }
+                if (groups.any { it.value.size > 1 }) item { Text("Hapstore can’t tell which publisher to use for this update.") }
+                items(candidates.filter { groups[it.visibleIdentity]?.size == 1 }, key = { it.app.publisher }) { option ->
+                    OutlinedCard(onClick = { chosen = option.app.publisher }, modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(14.dp)) {
+                            Text(option.app.name.friendlyName(id), fontWeight = FontWeight.SemiBold)
+                            Text(option.label)
+                            Text("Version ${option.release?.apk?.version}")
+                        }
                     }
+                }
+            }
+            if (multiple && selection != null) item {
+                TextButton(onClick = { chosen = null }) { Text("Other publishers") }
+            }
+            if (selection != null) item {
+                val release = selection.release
+                if (release == null) Text("No compatible version is available for this device.")
+                else if (!current) {
+                    InfoCard("Available · ${release.apk.version}", if (release.releaseSigner != selection.app.publisher)
+                        "Distributed by Zapstore" else "From the publisher")
+                }
+                Text(selection.publisherName?.let { "Publisher · $it" } ?: selection.label,
+                    Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium)
+                if (release != null) Text("Independent review not checked", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (apk != null && !gone) item {
+                if (current) Text("Up to date")
+                else if (blocked != null) Text(blocked!!)
+                else Button(modifier = Modifier.fillMaxWidth().height(48.dp),
+                    enabled = inventoryReady && checked && !busy && pending == null,
+                    onClick = { if (needsConsent) reviewing = true else install(false) }) {
+                    Text(if (needsConsent) "Review update" else if (device == null) "Install" else "Update")
                 }
             }
             if (device?.canRemove == true) item {
                 OutlinedButton(enabled = pending == null && !busy, onClick = {
-                    try { removing = id; remove.launch(packages.uninstallIntent(id)) }
-                    catch (e: RuntimeException) { removing = null; operation = e.readable() }
+                    try { remove.launch(packages.uninstallIntent(id)) }
+                    catch (_: RuntimeException) { operation = "Android couldn’t open removal for this app." }
                 }) { Text("Remove from this profile") }
             }
-            if (publisher == null && device == null && inventoryReady) item { Text("This app is no longer installed.") }
         }
     }
 }
 
-private fun Exception.readable(): String = localizedMessage?.take(360) ?: "The operation could not be completed."
+private fun Exception.readable(): String =
+    ((this as? InstallProblem) ?: (cause as? InstallProblem))?.message
+        ?: "Hapstore couldn’t complete the installation. Try again."
+
+private fun String?.friendlyName(packageId: String): String =
+    displayText(packageId) ?: "Android app"
 
 @Composable
 private fun Glyph(resource: Int, label: String?) = Icon(painterResource(resource), label, Modifier.size(22.dp))
@@ -376,9 +445,8 @@ private fun CatalogHighlight(app: CatalogApp, click: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             AppIcon(app.name, app.packageId, app.icon, 62.dp)
             Column(Modifier.weight(1f)) {
-                Text(app.name, color = ink, style = MaterialTheme.typography.headlineSmall,
+                Text(app.name.friendlyName(app.packageId), color = ink, style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(app.packageId, color = ink, style = MaterialTheme.typography.bodySmall)
             }
         }
         if (app.summary.isNotBlank()) Text(app.summary, Modifier.padding(top = 14.dp), maxLines = 3,
@@ -393,10 +461,8 @@ private fun StoreRow(title: String, id: String, detail: String, icon: String?, i
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             AppIcon(title, id, icon, 52.dp, installed)
             Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1,
+                Text(title.friendlyName(id), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1,
                     overflow = TextOverflow.Ellipsis)
-                Text(id, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (detail.isNotBlank()) Text(detail, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }

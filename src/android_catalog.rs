@@ -146,6 +146,36 @@ pub fn browse(events: &[Event], query: &str, abis: &[String]) -> Vec<App> {
         .collect()
 }
 
+/// A signed profile supplies a display name only. The caller retains the public key for authorization.
+pub fn publisher_names(events: &[Event]) -> BTreeMap<String, String> {
+    let mut newest = BTreeMap::new();
+    for event in events.iter().filter(|e| valid(e, 0, Timestamp::now())) {
+        let rank = (event.created_at, std::cmp::Reverse(event.id));
+        let current = newest.entry(event.pubkey).or_insert((rank, event));
+        if rank > current.0 {
+            *current = (rank, event);
+        }
+    }
+    newest
+        .into_iter()
+        .filter_map(|(key, (_, event))| {
+            let profile: serde_json::Value = serde_json::from_str(&event.content).ok()?;
+            let name =
+                ["display_name", "name"]
+                    .iter()
+                    .filter_map(|f| profile.get(f)?.as_str().map(str::trim))
+                    .find(|name| {
+                        !name.is_empty() && name.chars().count() <= 80 && !name.chars().any(|c| {
+                            c.is_control()
+                                || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+                        }) && !digest(name) && !name.starts_with("npub1")
+                            && !name.starts_with("nprofile1")
+                    })?;
+            Some((key.to_hex(), name.to_owned()))
+        })
+        .collect()
+}
+
 struct Release<'a> {
     event: &'a Event,
     version: &'a str,
@@ -153,12 +183,24 @@ struct Release<'a> {
 }
 
 fn releases<'a>(events: &'a [Event], id: &str, publisher: &str) -> Vec<Release<'a>> {
+    releases_from(events, id, publisher, INDEXER)
+}
+
+fn releases_from<'a>(
+    events: &'a [Event],
+    id: &str,
+    publisher: &str,
+    indexer: &str,
+) -> Vec<Release<'a>> {
     let address = format!("32267:{publisher}:{id}");
     heads(events, 30063)
         .into_iter()
         .filter_map(|event| {
-            // An indexer's assertion about another signer's app is not a publisher-signed release.
-            if event.pubkey.to_hex() != publisher
+            let signer = event.pubkey.to_hex();
+            // The pinned Zapstore catalog can distribute a release for an exact listing. Its
+            // signature remains attributed to the catalog, and the APK must match Android's signer.
+            let issued_by_catalog = signer == indexer && values(event, "a").any(|a| a == address);
+            if (signer != publisher && !issued_by_catalog)
                 || field(event, "i")? != id
                 || tags(event, "c").next().is_some()
                     && !matches!(field(event, "c"), Some("main" | "stable" | ""))
@@ -433,6 +475,50 @@ mod tests {
         );
         assert!(latest(&records, &[unrelated], ID, &owner, &device(), 35).is_none());
         assert!(latest(&records[1..], &[apk], ID, &owner, &device(), 35).is_none());
+    }
+
+    #[test]
+    fn catalog_distribution_requires_pinned_signer_and_exact_listing_link() {
+        let catalog = Keys::generate();
+        let other = Keys::generate();
+        let publisher = Keys::generate().public_key().to_hex();
+        let address = format!("32267:{publisher}:{ID}");
+        let wrong = format!("32267:{}:{ID}", other.public_key());
+        for (signer, links, valid) in [
+            (&catalog, vec![&address], true),
+            (&other, vec![&address], false),
+            (&catalog, vec![], false),
+            (&catalog, vec![&wrong], false),
+            (&catalog, vec![&address, &wrong], false),
+        ] {
+            let hash = "ab".repeat(32);
+            let d = format!("{ID}@1");
+            let mut fields = vec![("i", ID), ("d", d.as_str()), ("version", "1"), ("e", &hash)];
+            fields.extend(links.into_iter().map(|link| ("a", link.as_str())));
+            let record = sign(signer, 30063, fields);
+            let records = [record];
+            let matches = releases_from(&records, ID, &publisher, &catalog.public_key().to_hex());
+            assert_eq!(matches.len(), usize::from(valid));
+            if valid {
+                assert_eq!(matches[0].event.pubkey, catalog.public_key());
+            }
+        }
+    }
+
+    #[test]
+    fn publisher_names_require_signed_profiles() {
+        let owner = Keys::generate();
+        let profile = EventBuilder::new(Kind::Metadata, r#"{"display_name":"Note Garden"}"#)
+            .sign_with_keys(&owner)
+            .unwrap();
+        let mut tampered = profile.clone();
+        tampered.content = r#"{"display_name":"Imposter"}"#.into();
+        assert_eq!(
+            publisher_names(&[profile, tampered])
+                .get(&owner.public_key().to_hex())
+                .unwrap(),
+            "Note Garden"
+        );
     }
 
     #[test]

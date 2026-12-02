@@ -98,29 +98,76 @@ class Haps:
         return checks
 
 
-def short_key(key):
-    return key[:9] + '…' + key[-5:]
+# Catalog labels are user-facing. Haps keeps the full identities for every action.
+IDENTIFIER = re.compile(
+    r'[0-9a-f]{24,}|(?:npub|nprofile|nevent|note|naddr|nsec|nhash)1[0-9a-z]{12,}'
+    r'|\b(?:aarch64|x86_64)-(?:apple|unknown|pc)-[a-z0-9-]+'
+    r'|\b(?:https?|wss?|nostr)://|\b(?:com|org|io|dev)\.[a-z][a-z0-9_]*\.[a-z][a-z0-9_.]*',
+    re.I,
+)
+
+
+def display_text(text):
+    if not text or IDENTIFIER.search(text) or any(c in text for c in ('\u202e', '\x1b')):
+        return ''
+    return ' '.join(text.split())
+
+
+def app_name(row):
+    package = row['package']
+    desktop = (package.get('desktop') or {}).get('name')
+    bundle = package.get('app') or ''
+    name = display_text(desktop) or display_text(Path(bundle).stem if bundle.endswith('.app') else '')
+    if name:
+        return name
+    words = display_text(package['name']).replace('-', ' ').replace('_', ' ').split()
+    return ' '.join(word[:1].upper() + word[1:] for word in words) or 'Unnamed app'
+
+
+def publisher_name(row):
+    label, _, _ = row.get('label', '').partition('/')
+    return display_text(label)
+
+
+def version_name(row):
+    version = row['package']['version']
+    return display_text(version) or display_text(version.split('+')[0].split('-')[0]) or 'Unspecified'
 
 
 def evidence(row):
     audits = len(row['audits'])
+    parts = [('1 trusted review' if audits == 1 else f'{audits} trusted reviews')
+             if audits else 'No trusted reviews yet']
     warnings = len(row['warnings'])
-    parts = ['Signature verified', f'{audits} trusted audit' + ('' if audits == 1 else 's')]
     if warnings:
-        parts.append(f'{warnings} trusted warning' + ('' if warnings == 1 else 's'))
+        parts.append('A trusted reviewer raised a concern' if warnings == 1 else
+                     f'{warnings} warnings from trusted reviewers')
     if row['muted']:
-        parts.append('Publisher muted')
+        parts.append('You muted this publisher')
     return ' · '.join(parts)
 
 
-def platform_name(target):
-    if 'apple-darwin' in target:
-        return 'macOS · ' + ('Apple silicon' if target.startswith('aarch64') else 'Intel')
-    if 'windows' in target:
-        return 'Windows · ' + target.split('-')[0]
-    if 'linux' in target:
-        return 'Linux · ' + target.split('-')[0]
-    return target
+def problem(error):
+    message = str(error).lower()
+    if 'requires dependency' in message:
+        return 'Another installed app needs this one. Remove that app first.'
+    if 'release changed' in message or 'no longer installed' in message:
+        return 'This app changed since you opened it. Refresh and review it again.'
+    if 'warning' in message:
+        return 'A trusted reviewer raised a concern about this version.'
+    if 'audit' in message or 'attestation' in message:
+        return 'This version needs a trusted review before it can be installed.'
+    if 'another publisher' in message or 'publisher changed' in message:
+        return 'This update comes from a different publisher.'
+    if any(word in message for word in ('signature', 'hash mismatch', 'digest', 'checksum')):
+        return 'The download could not be verified. Try again later.'
+    if 'downgrade' in message:
+        return 'A newer version is already installed.'
+    if 'space' in message or 'disk full' in message:
+        return 'There is not enough free space for this app.'
+    if any(word in message for word in ('network', 'download', 'timed out', 'connect')):
+        return 'Hapstore could not reach the download. Check your connection and try again.'
+    return 'Hapstore could not finish. Refresh and try again.'
 
 
 def rounded(canvas, x, y, width, height, radius, color):
@@ -136,7 +183,7 @@ def tile(canvas, x, y, size, row, family):
               ('#b1cef3', '#2c496d'), ('#efafcc', '#623349'), ('#d4d69f', '#474c26')]
     index = hashlib.sha256(row['identity'].encode()).digest()[0] % len(colors)
     base, ink = colors[index]
-    name = row['package']['name']
+    name = app_name(row)
     words = re.findall(r'[A-Za-z0-9]+', name)
     letters = ''.join(word[0] for word in words[:2]).upper() or name[:1].upper()
     rounded(canvas, x, y, size, size, size // 4, base)
@@ -253,11 +300,10 @@ class ReleaseList(tk.Canvas):
             else:
                 self.create_line(73, y+self.row_height-1, width-6, y+self.row_height-1, fill=c['line'])
             tile(self, 12, y+15, 47, row, app.family)
-            package = row['package']
             available = width - 82
-            title = self.fit(package['name'], app.fonts['row'], available)
+            title = self.fit(app_name(row), app.fonts['row'], available)
             self.create_text(73, y+15, text=title, fill=c['text'], anchor='nw', font=app.fonts['row'])
-            subtitle = f"{package['version']}  ·  {short_key(row['publisher'])}"
+            subtitle = '  ·  '.join(filter(None, (version_name(row), publisher_name(row))))
             self.create_text(73, y+40, text=self.fit(subtitle, app.fonts['small'], available),
                              fill=c['muted'], anchor='nw', font=app.fonts['small'])
             state = self.states.get(key, '')
@@ -344,8 +390,6 @@ class Hapstore:
                                   command=self.switch_view, style='Nav.TRadiobutton')
             tab.pack(fill='x', padx=12, pady=2)
             self.tabs.append(tab)
-        self.platform = self.label(rail, '', 'small', 'rail', 'muted')
-        self.platform.pack(side='bottom', padx=12, pady=22, anchor='w')
         tk.Frame(root, bg=c['line'], width=1).pack(side='left', fill='y')
         area = tk.Frame(root, bg=c['bg'])
         area.pack(side='left', fill='both', expand=True, padx=24, pady=24)
@@ -360,7 +404,7 @@ class Hapstore:
         self.search_button = ttk.Button(self.tools, text='Search', command=self.search_or_stop)
         self.refresh_button = ttk.Button(self.tools, text='Refresh', command=self.refresh)
         self.check_button = ttk.Button(self.tools, text='Check for updates', command=self.check)
-        self.scope = self.label(self.tools, 'Haps-managed packages', 'small', foreground='muted')
+        self.scope = self.label(self.tools, 'Apps managed by Haps', 'small', foreground='muted')
 
         content = tk.Frame(area, bg=c['bg'])
         content.grid(row=2, column=0, sticky='nsew')
@@ -444,7 +488,7 @@ class Hapstore:
         if self.searching:
             self.haps.stop_search()
         if self.busy:
-            self.status.set('Closing when the current Haps command finishes…')
+            self.status.set('Closing when this change finishes…')
         else:
             self.executor.shutdown(wait=False)
             self.root.destroy()
@@ -464,7 +508,7 @@ class Hapstore:
                 if snapshot is not None:
                     self.target, self.installed, self.catalog = snapshot
                     self.render()
-                    self.status.set(f"Searching · {len(self.rows)} compatible packages")
+                    self.status.set(f"Searching · {len(self.rows)} apps")
             if not task.done():
                 self.root.after(60, finish)
                 return
@@ -476,7 +520,7 @@ class Hapstore:
                 result = task.result()
                 done(result)
             except (OSError, ValueError, TypeError, KeyError, RuntimeError) as error:
-                self.status.set(str(error))
+                self.status.set(problem(error))
             self.controls()
         self.root.after(10, finish)
 
@@ -520,7 +564,7 @@ class Hapstore:
                 self.status.set(notice)
         # Capture before reading so a change during the command causes another refresh.
         self.stamp = self.receipt_stamp()
-        self.work('Reading the catalog…' if browse else 'Reading installed packages…', load, show)
+        self.work('Reading the catalog…' if browse else 'Finding installed apps…', load, show)
 
     def switch_view(self):
         for widget in self.tools.winfo_children():
@@ -547,7 +591,7 @@ class Hapstore:
             failed = sum(c['status'] == 'failed' for c in self.checks.values())
             self.status.set(f'{available} update' + ('' if available == 1 else 's') +
                             (' available.' if not failed else f' available · {failed} check(s) failed.'))
-        self.work('Checking signed releases…', load, show)
+        self.work('Checking for updates…', load, show)
 
     def render(self):
         browse = self.view.get() == 'Browse'
@@ -570,15 +614,14 @@ class Hapstore:
                                'failed': 'Check failed'}.get(self.checks.get(identity, {}).get('status'), '')
         self.tree.set_rows(rows, states)
         self.selection_changed()
-        self.platform.configure(text=platform_name(self.target or ''))
         count = len(rows)
         if browse:
-            message = f'{count} compatible package' + ('' if count == 1 else 's')
+            message = f'{count} app' + ('' if count == 1 else 's')
             if self.haps.incomplete:
                 message += ' · Partial results. Search again to refresh.'
             self.status.set(message)
         else:
-            self.status.set(f'{count} installed package' + ('' if count == 1 else 's'))
+            self.status.set(f'{count} installed app' + ('' if count == 1 else 's'))
 
     def choose_version(self, _event):
         identity = self.selected()['identity']
@@ -597,27 +640,27 @@ class Hapstore:
         if row:
             package = row['package']
             tile(self.big_icon, 0, 0, 74, row, self.family)
-            self.title.set(package['name'])
+            self.title.set(app_name(row))
             versions = self.versions.get(row['identity'], [])
             if len(versions) > 1:
-                self.subtitle.configure(text='Release')
-                self.version_picker.configure(values=[r['package']['version'] for r in versions])
+                self.subtitle.configure(text='Version')
+                self.version_picker.configure(values=[version_name(r) for r in versions])
                 self.version_picker.current(versions.index(row))
                 self.version_picker.pack(after=self.subtitle, fill='x', pady=(4, 0))
             else:
-                self.subtitle.configure(text=f"Version {package['version']}")
-            self.description.configure(text=' '.join(package['description'].split())[:200])
-            self.identity_label.configure(text='Publisher\n' + row['publisher'])
+                self.subtitle.configure(text=f"Version {version_name(row)}")
+            self.description.configure(text=display_text(package['description'])[:200])
+            self.identity_label.configure(text='By ' + publisher_name(row) if publisher_name(row) else 'Publisher name unavailable')
             facts = [evidence(row)]
             check = self.checks.get(row['identity'], {}) if self.view.get() == 'Installed' else {}
             if check.get('status') == 'available':
                 candidate = check['release']
-                facts.append(f"Update to {candidate['package']['version']} · {evidence(candidate)}")
+                facts.append(f"Update to {version_name(candidate)} · {evidence(candidate)}")
             elif check.get('status') == 'failed':
-                facts.append(check['message'])
+                facts.append(problem(check['message']))
             self.details.set('\n'.join(facts))
         else:
-            self.title.set('No matching releases' if self.view.get() == 'Browse' else 'No installed packages')
+            self.title.set('No matching apps' if self.view.get() == 'Browse' else 'No installed apps')
             self.subtitle.configure(text='')
             self.description.configure(text='')
             self.identity_label.configure(text='')
@@ -654,17 +697,19 @@ class Hapstore:
         if action == 'Update':
             row = self.checks[current['identity']]['release']
         dialog = self.dialog = tk.Toplevel(self.root)
-        dialog.title(f'{action} package')
+        dialog.title(f'{action} app')
         dialog.transient(self.root)
         frame = ttk.Frame(dialog, padding=18)
         frame.pack(fill='both', expand=True)
-        version = row['package']['version']
+        version = version_name(row)
         if action == 'Update':
-            version = current['package']['version'] + ' → ' + version
-        ttk.Label(frame, text=f"{action} {row['package']['name']}  {version}?", font='TkHeadingFont').pack(anchor='w')
-        values = [f"Publisher  {row['publisher']}", f"Release  {row['release_id']}", evidence(row)]
+            version = version_name(current) + ' → ' + version
+        ttk.Label(frame, text=f"{action} {app_name(row)} {version}?", font='TkHeadingFont').pack(anchor='w')
         if action == 'Remove':
-            values.append('Haps removes the installed entry and its managed launchers. Cached files are retained.')
+            values = ['This removes the app and its shortcuts from this computer.']
+        else:
+            publisher = publisher_name(row)
+            values = ['By ' + publisher if publisher else 'Publisher name unavailable', evidence(row)]
         ttk.Label(frame, text='\n'.join(values), wraplength=500, justify='left').pack(anchor='w', pady=12)
         buttons = ttk.Frame(frame)
         buttons.pack(anchor='e')
@@ -682,16 +727,16 @@ class Hapstore:
             elif action == 'Update':
                 args = ['update', identity, '--if-current', current['release_id'], '--release', row['release_id']]
             else:
-                args = ['install', identity, '--version', version, '--release', row['release_id']]
+                args = ['install', identity, '--version', row['package']['version'], '--release', row['release_id']]
 
             def perform():
                 try:
                     self.haps.run(*args, as_json=action != 'Remove')
-                    return {'Remove': 'Removed', 'Update': 'Updated', 'Install': 'Installed'}[action] + ' ' + row['package']['name'] + '.'
+                    return {'Remove': 'Removed', 'Update': 'Updated', 'Install': 'Installed'}[action] + ' ' + app_name(row) + '.'
                 except (OSError, ValueError, RuntimeError) as error:
-                    return str(error)
+                    return problem(error)
             self.checks.pop(identity, None)
-            self.work(f"{action} · {row['package']['name']}…", perform,
+            self.work(f"{action} · {app_name(row)}…", perform,
                       lambda message: self.refresh(inventory_only=True, notice=message))
 
         self.cancel_button = ttk.Button(buttons, text='Cancel', command=dismiss)

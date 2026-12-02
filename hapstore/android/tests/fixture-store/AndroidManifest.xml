@@ -1,0 +1,9 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="to.iris.hapstore.fixturestore" android:versionCode="1" android:versionName="1">
+    <uses-sdk android:minSdkVersion="31" android:targetSdkVersion="36"/>
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <application android:label="Fixture Store">
+        <activity android:name=".FixtureStore" android:exported="true"/>
+        <receiver android:name=".FixtureStore$Result" android:exported="false"/>
+    </application>
+</manifest>

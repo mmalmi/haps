@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -167,10 +168,23 @@ def journey(binary, directory, screenshot):
         next(button for button in app.tabs if button.cget('text') == name).invoke()
         idle()
 
+    def check_visible(widget):
+        text = []
+        if 'text' in widget.configure():
+            text.append(str(widget.cget('text')))
+        if isinstance(widget, tk.Canvas):
+            text.extend(widget.itemcget(item, 'text') for item in widget.find_all()
+                        if widget.type(item) == 'text')
+        for value in text:
+            assert not re.search(r'[a-f0-9]{24,}|npub1[a-z0-9]{16,}|Apple silicon|apple-darwin', value, re.I), value
+        for child in widget.winfo_children():
+            check_visible(child)
+
     def act(button, accept):
         assert not button.instate(['disabled']), (button.cget('text'), app.status.get())
         button.invoke()
         assert app.dialog is not None
+        check_visible(root)
         (app.apply_button if accept else app.cancel_button).invoke()
         idle()
 
@@ -178,6 +192,8 @@ def journey(binary, directory, screenshot):
     try:
         idle()
         assert first in app.rows and atlas in app.rows and other not in app.rows
+        check_visible(root)
+        assert app.identity_label.cget('text') == 'Publisher name unavailable'
         select(atlas)
         variants = app.versions[f.publisher + '/atlas']
         assert len(variants) == 2 and older_atlas not in app.rows
@@ -189,7 +205,11 @@ def journey(binary, directory, screenshot):
         app.search_button.invoke()
         idle()
         assert list(app.rows) == [first], (app.rows, app.status.get())
-        print('PASS signed catalog search', flush=True)
+        f.cli('reader', 'alias', 'add', 'fieldwork', f.publisher)
+        app.search_button.invoke()
+        idle()
+        assert app.identity_label.cget('text') == 'By fieldwork', app.identity_label.cget('text')
+        print('PASS signed catalog search and publisher names', flush=True)
         select(first)
         act(app.main_button, False)
         assert not haps.installed()
@@ -203,7 +223,7 @@ def journey(binary, directory, screenshot):
         act(app.remove_button, False)
         assert identity in haps.installed()
         act(app.remove_button, True)
-        assert 'requires dependency' in app.status.get(), app.status.get()
+        assert 'Another installed app needs this one' in app.status.get(), app.status.get()
         assert haps.installed()[identity]['release_id'] == first
         print('PASS CLI install, GUI inventory, cancel removal and dependency protection', flush=True)
 
@@ -216,7 +236,7 @@ def journey(binary, directory, screenshot):
         select(first)
         assert app.checks[identity]['release']['release_id'] == second
         act(app.main_button, True)
-        assert 'audit' in app.status.get() and haps.installed()[identity]['release_id'] == first, app.status.get()
+        assert 'trusted review' in app.status.get() and haps.installed()[identity]['release_id'] == first, app.status.get()
         print('PASS unaudited update rejected with receipt preserved', flush=True)
 
         f.audit(second)
@@ -231,7 +251,7 @@ def journey(binary, directory, screenshot):
         assert haps.installed()[identity]['release_id'] == first
         third = f.pack('field-notes', '1.2.0')
         act(app.main_button, True)
-        assert 'release changed' in app.status.get() and haps.installed()[identity]['release_id'] == first, app.status.get()
+        assert 'changed since you opened it' in app.status.get() and haps.installed()[identity]['release_id'] == first, app.status.get()
         print('PASS update cancellation and changed-candidate rejection', flush=True)
         app.check_button.invoke()
         idle()

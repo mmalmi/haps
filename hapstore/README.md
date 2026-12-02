@@ -6,7 +6,11 @@ trust state live in the regular Haps home. The Kotlin/Compose Android app uses
 JNI to call the Android catalog verifier and publisher/version policy from
 `src/`. Kotlin reads the installed packages from PackageManager, verifies the
 archive against the signed APK record, and requests PackageInstaller's system
-dialog. Android signing-key rotation requires a valid OS-recognized lineage.
+dialog. It can adopt an externally installed app during a confirmed update.
+An explicit lookup searches the exact app ID, checks the installed certificate,
+and presents the publisher for approval. The update is bound to the reviewed
+installation. Android signing-key rotation for subsequent managed updates
+requires a valid OS-recognized lineage.
 
 ## Desktop
 
@@ -82,7 +86,9 @@ python3 tests/device-flow.py "$HAPSTORE_EMULATOR" build/test-catalog build/devic
 
 Set `HAPSTORE_EMULATOR` to the emulator's adb serial. The fixture build uses a
 loopback TLS relay, a per-test certificate, and generated signing keys. The driver
-exercises Android's own dialogs, cancellations, hash and signer failures, and
-external package changes. Build again without `-Pfixture=true` to switch the
-debug APK back to public discovery. Package signing and distribution of release
-builds follow the project's normal release process.
+uses a separate fixture store to install the starting app through Android. It
+exercises adoption, publisher selection, cancellation, changed downloads,
+signer and publisher mismatches, and external package changes. Build again
+without `-Pfixture=true` to switch the debug APK back to public discovery. Package
+signing and distribution of release builds follow the project's normal release
+process.

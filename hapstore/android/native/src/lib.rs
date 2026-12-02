@@ -47,6 +47,7 @@ fn project(input: &str) -> Result<Value, &'static str> {
     let records = signed_events(request.events);
     Ok(match request.op.as_str() {
         "browse" => json!(catalog::browse(&records, &request.query, &request.abis)),
+        "names" => json!(catalog::publisher_names(&records)),
         "assets" => json!(catalog::asset_ids(
             &records,
             &request.package_id,

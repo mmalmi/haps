@@ -4,6 +4,13 @@ import android.os.Build
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.runInterruptible
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -18,6 +25,14 @@ data class CatalogApp(
 )
 data class CatalogApk(val apk: ApkRelease, val releaseSigner: String, val releaseId: String)
 
+internal data class StoreChoice(val app: CatalogApp, val publisherName: String?, val release: CatalogApk?) {
+    val label: String get() = publisherName ?: "Publisher name unavailable"
+    // This is a presentation comparison. Updates continue to bind to the actual verified publisher.
+    val visibleIdentity get() = listOf(app.name, label, release?.apk?.version.orEmpty()).map { it.trim().lowercase() }
+}
+
+internal class PublisherLookupLimit : IOException()
+
 internal object CatalogNative {
     init { System.loadLibrary("hapstore_catalog") }
     @JvmStatic external fun project(input: String): String
@@ -28,6 +43,7 @@ internal object CatalogNative {
 class Catalog {
     companion object {
         const val INDEXER = "44dc0ab0606436c14454d7ecf3581b7b4f1b48857fd9851896a07dcf2b72b2bb"
+        private val releaseSlots = Semaphore(4)
         private val client = OkHttpClient.Builder()
             .followRedirects(false)
             .connectTimeout(6, TimeUnit.SECONDS)
@@ -37,14 +53,18 @@ class Catalog {
     private fun notes(kind: Int, limit: Int) = JSONObject()
         .put("kinds", JSONArray().put(kind)).put("limit", limit)
 
-    private fun apps(filter: JSONObject, term: String): List<CatalogApp> {
+    private fun apps(filter: JSONObject, term: String, requireCompletePage: Boolean = false): List<CatalogApp> {
+        val records = query(filter)
+        // The relay can stop at the request limit. That page cannot establish an unambiguous publisher.
+        if (requireCompletePage && records.length() >= filter.getInt("limit")) throw PublisherLookupLimit()
         val result = JSONArray(CatalogNative.project(JSONObject()
-            .put("op", "browse").put("events", query(filter))
+            .put("op", "browse").put("events", records)
             .put("abis", JSONArray(Build.SUPPORTED_ABIS.toList())).put("query", term).toString()))
         return (0 until result.length()).map {
             val a = result.getJSONObject(it)
-            CatalogApp(a.getString("packageId"), a.getString("publisher"), a.getString("name"),
-                a.getString("summary"), if (a.isNull("icon")) null else a.getString("icon"))
+            val id = a.getString("packageId")
+            CatalogApp(id, a.getString("publisher"), a.getString("name").displayText(id) ?: "Unnamed app",
+                a.getString("summary").displayText(id).orEmpty(), if (a.isNull("icon")) null else a.getString("icon"))
         }
     }
 
@@ -63,9 +83,49 @@ class Catalog {
         return apps(filter, "").firstOrNull { it.packageId == packageId && it.publisher == publisher }
     }
 
+    private fun findInstalled(packageId: String): List<CatalogApp> {
+        val filter = notes(32267, 64).put("#d", JSONArray().put(packageId))
+        return apps(filter, "", requireCompletePage = true).filter { it.packageId == packageId }
+    }
+
+    private fun publisherNames(publishers: Set<String>): Map<String, String> {
+        // Zapstore's AppConfig identifies its active catalog owner and its pre-rotation identity.
+        val known = mapOf(INDEXER to "Zapstore",
+            "78ce6faa72264387284e647ba6938995735ec8c7d5c5a65737e55130f026307d" to "Zapstore")
+        val missing = publishers - known.keys
+        if (missing.isEmpty()) return known
+        val names = try {
+            val filter = notes(0, missing.size).put("authors", JSONArray(missing.toList()))
+            val records = query(filter)
+            JSONObject(CatalogNative.project(JSONObject().put("op", "names").put("events", records).toString()))
+        } catch (_: IOException) { return known }
+        return known + missing.mapNotNull { key ->
+            val name = names.optString(key).trim()
+            // Reserve the catalog operator's local alias; profiles are self-reported display names.
+            if (name.isEmpty() || name.equals("Zapstore", ignoreCase = true)) null else key to name
+        }
+    }
+
+    internal suspend fun choices(packageId: String, publisher: String?, listing: CatalogApp? = null): List<StoreChoice> = withTimeoutOrNull(25_000) {
+        val apps = runInterruptible(Dispatchers.IO) {
+            when {
+                listing != null -> listOf(listing)
+                publisher != null -> listOfNotNull(find(packageId, publisher))
+                else -> findInstalled(packageId)
+            }
+        }
+        val names = async { runInterruptible(Dispatchers.IO) { publisherNames(apps.map { it.publisher }.toSet()) } }
+        apps.map { app ->
+            async {
+                val release = releaseSlots.withPermit { runInterruptible(Dispatchers.IO) { latest(app) } }
+                StoreChoice(app, names.await()[app.publisher].displayText(app.packageId), release)
+            }
+        }.awaitAll()
+    } ?: throw IOException("The app store took too long to respond.")
+
     fun latest(app: CatalogApp): CatalogApk? {
         val filter = notes(30063, 24)
-            .put("authors", JSONArray().put(app.publisher)).put("#i", JSONArray().put(app.packageId))
+            .put("authors", JSONArray(listOf(app.publisher, INDEXER).distinct())).put("#i", JSONArray().put(app.packageId))
         val records = query(filter)
         val projection = JSONObject().put("events", records)
             .put("packageId", app.packageId).put("publisher", app.publisher)
@@ -88,7 +148,7 @@ class Catalog {
         if (compatible == "null") return null
         val a = JSONObject(compatible)
         return CatalogApk(
-            ApkRelease(app.packageId, app.publisher, a.getString("version"), a.getLong("versionCode"),
+            ApkRelease(app.packageId, app.publisher, a.getString("version").displayText(app.packageId) ?: "Unknown version", a.getLong("versionCode"),
                 a.getString("sha256"), a.getJSONArray("certificates").strings().toSet(), a.getString("url"),
                 if (a.isNull("size")) null else a.getLong("size")),
             a.getString("releaseSigner"), a.getString("releaseId")
@@ -142,7 +202,7 @@ class Catalog {
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 if (finished.count != 0L) {
-                    failure = IOException("Catalog unavailable: " + (t.localizedMessage ?: "connection failed"), t)
+                    failure = IOException("Hapstore couldn’t reach the app store. Try again.", t)
                     finished.countDown()
                 }
             }

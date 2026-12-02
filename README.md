@@ -59,10 +59,13 @@ On Android, Hapstore browses signed Zapstore listings for the device ABI. The
 release identifies the APK by event ID, content hash, package ID, version code,
 and signing certificates. Hapstore checks the download and asks Android to
 confirm installation or update. Android supplies the current profile’s visible
-user apps. A publisher binding identifies installations Hapstore manages.
-Externally installed user apps can be removed through Android’s confirmation
-dialog. Updates require a matching Hapstore publisher binding. Signatures
-authenticate the catalog and APK identities. Haps desktop audits are a separate
+user apps. Select an externally installed app in Installed and choose **Find
+updates** to look it up by its Android identity. For a newer release signed with
+the installed app’s certificate, Hapstore shows the publisher and asks whether
+to manage future updates. Android then confirms the update. A successful update
+records the publisher. Later updates must keep that publisher and an
+Android-compatible signing identity. Externally installed user apps can also be
+removed through Android’s confirmation dialog. Haps desktop audits are a separate
 trust signal. The Android build currently targets ARM64 on Android 12 and later.
 
 Build and test instructions are in [the Hapstore development guide](hapstore/README.md).

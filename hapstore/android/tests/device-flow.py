@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the actual store and Android installer on the dedicated Hapstore AVD."""
 import argparse
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -16,6 +17,8 @@ args = parser.parse_args()
 args.evidence.mkdir(exist_ok=True, parents=True)
 manager = "to.iris.hapstore.debug"
 package = "to.iris.hapstore.fixture"
+fixture_store = "to.iris.hapstore.fixturestore"
+name = "Hapstore Fixture"
 
 def adb(*cmd, raw=False, timeout=15):
     result = subprocess.run(["adb", "-s", args.serial, *cmd], check=True,
@@ -24,8 +27,9 @@ def adb(*cmd, raw=False, timeout=15):
 
 if not args.serial.startswith("emulator-") or adb("emu", "avd", "name").splitlines()[0] != "HapstoreApi36":
     raise SystemExit("Use the dedicated HapstoreApi36 emulator")
-if package in adb("shell", "pm", "list", "packages", package).split(":")[1:]:
-    raise SystemExit("Fixture already installed. Use a fresh test profile.")
+installed_packages = set(adb("shell", "pm", "list", "packages").splitlines())
+if any("package:" + app in installed_packages for app in (package, fixture_store)):
+    raise SystemExit("A test fixture is already installed. Use a fresh test profile.")
 
 def shot(name):
     (args.evidence / (name + ".png")).write_bytes(adb("exec-out", "screencap", "-p", raw=True))
@@ -64,6 +68,39 @@ def tap(label, contains=False, pkg=None):
     x1, y1, x2, y2 = [int(x) for x in re.findall(r"\d+", node.get("bounds"))]
     adb("shell", "input", "tap", str((x1+x2)//2), str((y1+y2)//2))
 
+def normal_screen():
+    visible = " ".join(
+        node.get(key, "") for node in ui() if node.get("package") == manager
+        for key in ("text", "content-desc")
+    )
+    assert visible.strip(), "No Hapstore content was visible"
+    for forbidden in (package, manager, "android-arm64", "apk_certificate_hash", "npub1"):
+        assert forbidden not in visible, f"Technical identifier shown in normal UI: {forbidden}"
+    assert not re.search(r"(?i)\b[0-9a-f]{24,}\b|\b[0-9a-f]{6,}…[0-9a-f]{4,}\b", visible), visible
+
+
+def installer_of_record():
+    records = adb("shell", "pm", "list", "packages", "-i", package)
+    found = re.search(r"^package:" + re.escape(package) + r"\s+installer=(\S+)$", records, re.M)
+    return found[1] if found else None
+
+
+def saved_binding():
+    # Read only our debug store's preference for the disposable test app.
+    raw = adb("shell", "run-as", manager, "cat", "shared_prefs/hapstore.install.xml")
+    item = ET.fromstring(raw).find("string[@name='publisher/" + package + "']")
+    return json.loads(item.text) if item is not None else None
+
+
+def wait_absent(label):
+    stop = time.monotonic() + 15
+    while time.monotonic() < stop:
+        nodes = ui()
+        if lookup("Installed", nodes, pkg=manager) is not None and lookup(label, nodes, pkg=manager) is None:
+            return
+    raise AssertionError(f"{label} remained in the visible inventory")
+
+
 def version():
     value = adb("shell", "dumpsys", "package", package)
     found = re.search(r"\bversionCode=(\d+)", value)
@@ -93,13 +130,15 @@ adb("reverse", "tcp:18448", "tcp:18448")
 adb("shell", "appops", "set", manager, "REQUEST_INSTALL_PACKAGES", "allow")
 adb("shell", "am", "force-stop", manager)
 adb("shell", "am", "start", "-n", manager + "/to.iris.hapstore.MainActivity")
-wait(package)
+wait(name, pkg=manager)
+normal_screen()
 shot("android-browse")
-tap("Search packages")
+tap("Search apps")
 adb("shell", "input", "text", "fixture")
 adb("shell", "input", "keyevent", "KEYCODE_BACK")
-tap(package)
+tap(name, pkg=manager)
 wait("Install", pkg=manager)
+normal_screen()
 shot("android-release")
 passed("browse, search, publisher and compatible release details")
 tap("Install", pkg=manager)
@@ -113,6 +152,7 @@ tap("Install", pkg=manager)
 system_button("Install")
 assert_version(1)
 wait("Managed by Hapstore")
+expected_publisher = saved_binding()["publisher"]
 passed("user confirmed installation and publisher binding")
 
 active(2)
@@ -121,7 +161,7 @@ wait("Update", pkg=manager)
 (args.fixture / "corrupt").touch()
 tap("Update", pkg=manager)
 # A preflight digest failure leaves the signed previous release installed.
-wait("hash", contains=True, pkg=manager)
+wait("The download did not match this release.", pkg=manager)
 assert_version(1)
 (args.fixture / "corrupt").unlink()
 passed("corrupt update rejected and previous APK kept")
@@ -139,13 +179,14 @@ passed("user confirmed update and Android reports version 2")
 active(3)
 tap("Refresh")
 tap("Update", pkg=manager)
-wait("do not match the installed", contains=True, pkg=manager)
+wait("This update has a different app signer.", pkg=manager)
 assert_version(2)
 shot("android-update-mismatch")
 passed("different APK signer rejected")
 tap("Back", pkg=manager)
 tap("Installed", pkg=manager)
-wait("Hapstore Fixture", pkg=manager)
+wait(name, pkg=manager)
+normal_screen()
 shot("android-installed")
 tap("Hapstore Fixture", pkg=manager)
 tap("Remove from this profile")
@@ -158,20 +199,117 @@ system_button("OK")
 assert_version(None)
 passed("confirmed removal through Android")
 tap("Back", pkg=manager)
-adb("install", str(args.fixture / "1.apk"))
-tap("Hapstore Fixture", pkg=manager)
-wait("Installed · 1.1 (1)", pkg=manager)
-wait("Installed outside Hapstore", pkg=manager)
-passed("external installation refreshed without adopting publisher")
-adb("uninstall", package)
-wait("This app is no longer installed.")
-passed("external removal refreshed while Hapstore was foreground")
+# An actual independent installer creates the test app's OS installation. The
+# fixture follows the Zapstore catalog protocol without using its official app.
+active(1)
+adb("install", str(args.fixture / "fixture-store.apk"))
+try:
+    adb("shell", "appops", "set", fixture_store, "REQUEST_INSTALL_PACKAGES", "allow")
+    adb("shell", "am", "start", "-n", fixture_store + "/.FixtureStore")
+    tap("Install test package", pkg=fixture_store)
+    system_button("Install")
+    assert_version(1)
+    assert installer_of_record() == fixture_store, "External installer attribution was lost"
+    adb("shell", "am", "force-stop", manager)
+    adb("shell", "am", "start", "-n", manager + "/to.iris.hapstore.MainActivity")
+    tap("Installed", pkg=manager)
+    tap(name, pkg=manager)
+    wait("Installed outside Hapstore", pkg=manager)
+    normal_screen()
+    prior = saved_binding()  # May contain an inert receipt for the previously removed installation.
+
+    def still_external():
+        assert_version(1)
+        assert installer_of_record() == fixture_store
+        wait("Installed outside Hapstore", pkg=manager)
+        binding = saved_binding()
+        assert binding is None or binding == prior, "Unconfirmed update wrote a publisher binding"
+
+    def review():
+        tap("Review update", pkg=manager)
+        wait("Manage updates with Hapstore?", pkg=manager)
+        normal_screen()
+
+    def find_version(number):
+        active(number)
+        tap("Back", pkg=manager)
+        tap(name, pkg=manager)
+        tap("Find updates", pkg=manager)
+
+    tap("Find updates", pkg=manager)
+    wait("Up to date", pkg=manager)
+    still_external()
+    passed("independent store attribution, Installed lookup and current version without adoption")
+
+    find_version(3)
+    wait("No matching update was found for the installed version.", pkg=manager)
+    assert lookup("Review update", ui(), pkg=manager) is None
+    still_external()
+    passed("external update with a different APK signer rejected; original installer and binding preserved")
+
+    find_version(5)
+    wait("Choose a publisher", pkg=manager)
+    wait("Northbank Editions", contains=True, pkg=manager)
+    normal_screen()
+    tap("Field Notes Software", contains=True, pkg=manager)
+    review()
+    shot("android-external-review")
+    tap("Cancel", pkg=manager)
+    still_external()
+    (args.fixture / "corrupt").touch()
+    try:
+        review()
+        tap("Update and manage", pkg=manager)
+        wait("The download did not match this release.", pkg=manager)
+        still_external()
+    finally:
+        (args.fixture / "corrupt").unlink(missing_ok=True)
+    passed("app-level cancellation and damaged external update leave the original installation outside Hapstore")
+
+    review()
+    tap("Update and manage", pkg=manager)
+    system_button("Cancel")
+    wait("Review update", pkg=manager)
+    still_external()
+    passed("canceling Android's external update dialog preserves original version and installer")
+
+    review()
+    tap("Update and manage", pkg=manager)
+    system_button("Update")
+    assert_version(2)
+    wait("Managed by Hapstore", pkg=manager)
+    binding = saved_binding()
+    assert binding and binding != prior and binding["publisher"] == expected_publisher
+    assert installer_of_record() == manager
+    passed("consented external update becomes Hapstore-managed only after Android installs it")
+
+    # Alternate listing uses the original APK signing key and a higher version,
+    # leaving only the change in Nostr listing publisher to explain rejection.
+    active(4)
+    tap("Back", pkg=manager)
+    tap("Browse", pkg=manager)
+    tap(name, pkg=manager)
+    wait("This update belongs to a different publisher.", pkg=manager)
+    normal_screen()
+    assert_version(2)
+    assert saved_binding() == binding
+    passed("bound publisher retained when another signed listing offers a newer APK from the same APK signer")
+
+    tap("Back", pkg=manager)
+    tap("Installed", pkg=manager)
+    wait(name, pkg=manager)
+    adb("uninstall", package)
+    assert_version(None)
+    wait_absent(name)
+    passed("external removal refreshed the foreground Installed list")
+finally:
+    adb("uninstall", fixture_store)
+    active(1)
 
 if args.process_death:
     active(1)
-    tap("Back", pkg=manager)
     tap("Browse", pkg=manager)
-    tap(package, pkg=manager)
+    tap(name, pkg=manager)
     tap("Install", pkg=manager)
     wait("Install", pkg="com.google.android.packageinstaller")
     # Keep Android's package installer and its activity alive. Kill the debuggable
@@ -187,7 +325,7 @@ if args.process_death:
         tap("Back", pkg=manager)
     tap("Installed", pkg=manager)
     tap("Hapstore Fixture", pkg=manager)
-    wait("Installed · 1.1 (1)", pkg=manager)
+    wait("Installed · 1.1", pkg=manager)
     wait("Managed by Hapstore", pkg=manager)
     assert adb("shell", "pidof", manager) != old_pid
     passed("Android confirmation and publisher binding survive installer process death")

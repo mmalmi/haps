@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Serve three signed, task-owned APK releases to an isolated local emulator."""
+"""Serve signed, task-owned APK releases from two Nostr publishers to an isolated local emulator."""
 import argparse
 import asyncio
 import hashlib
@@ -17,10 +17,10 @@ PACKAGE = "to.iris.hapstore.fixture"
 NAME = "Hapstore Fixture"
 
 
-def make_catalog(options):
+def make_catalog(options, versions, publisher_name):
     apps = [{"kind": 32267, "tags": [["d", PACKAGE], ["name", NAME], ["f", "android-arm64-v8a"]],
              "content": "Local package management acceptance fixture."}]
-    for version in (1, 2, 3):
+    for version in versions:
         apk = options.directory / f"{version}.apk"
         certs = subprocess.check_output(
             [options.apksigner, "verify", "--print-certs", str(apk)], text=True)
@@ -28,7 +28,7 @@ def make_catalog(options):
         if not signers:
             raise ValueError(f"No APK signing certificate for version {version}")
         digest = hashlib.sha256(apk.read_bytes()).hexdigest()
-        label = f"{version}.0"
+        label = f"1.{version}"
         apps.append({"kind": 3063, "content": "", "tags": [
             ["i", PACKAGE], ["f", "android-arm64-v8a"], ["version", label],
             ["version_code", str(version)], ["x", digest],
@@ -39,6 +39,7 @@ def make_catalog(options):
         apps.append({"kind": 30063, "content": "", "tags": [
             ["i", PACKAGE], ["d", f"{PACKAGE}@{label}"], ["version", label], ["e", "previous"]
         ]})
+    apps.append({"kind": 0, "tags": [], "content": json.dumps({"display_name": publisher_name})})
     manifest = Path(__file__).resolve().parents[1] / "native/Cargo.toml"
     signed = subprocess.check_output(
         ["cargo", "run", "--quiet", "--locked", "--manifest-path", str(manifest),
@@ -47,12 +48,20 @@ def make_catalog(options):
 
 
 async def run(options):
-    events = make_catalog(options)
+    original = make_catalog(options, (1, 2, 3), "Field Notes Software")
+    # A second listing signer offers a higher version with the genuine APK key.
+    # This isolates Nostr publisher continuity from Android APK signer continuity.
+    alternate = make_catalog(options, (4,), "Northbank Editions")
+    releases = {n: [original[0], original[-1], *original[2*n-1:2*n+1]] for n in (1, 2, 3)}
+    releases[4] = alternate
+    releases[5] = [*releases[2], *alternate]  # Competing, APK-signer-compatible listings.
+    if original[0]["pubkey"] == alternate[0]["pubkey"]:
+        raise ValueError("The fixture must exercise two independent listing publishers")
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(options.cert, options.key)
 
     def serve_apk(connection, request):
-        if request.path not in ("/1.apk", "/2.apk", "/3.apk"):
+        if request.path not in ("/1.apk", "/2.apk", "/3.apk", "/4.apk"):
             return None
         payload = (options.directory / request.path[1:]).read_bytes()
         if (options.directory / "corrupt").exists():
@@ -68,10 +77,10 @@ async def run(options):
             if command[0] != "REQ":
                 continue
             active = int((options.directory / "active").read_text().strip())
-            if active not in (1, 2, 3):
-                raise ValueError("active must be 1, 2, or 3")
+            if active not in releases:
+                raise ValueError("active must be 1 through 5")
             _, subscription, query = command
-            for event in [events[0], *events[active * 2 - 1:active * 2 + 1]]:
+            for event in releases[active]:
                 if event["kind"] not in query.get("kinds", [event["kind"]]):
                     continue
                 if event["id"] not in query.get("ids", [event["id"]]):

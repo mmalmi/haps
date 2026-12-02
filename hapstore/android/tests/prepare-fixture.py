@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import zipfile
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("out", type=Path)
@@ -24,7 +25,7 @@ for signer in ("publisher", "other"):
         run("keytool", "-genkeypair", "-alias", "fixture", "-keyalg", "RSA", "-keysize", "2048",
             "-keystore", key, "-storepass", "fixture123", "-keypass", "fixture123",
             "-dname", "CN=Hapstore test fixture", "-validity", "100")
-for version, signer in [(1, "publisher"), (2, "publisher"), (3, "other")]:
+for version, signer in [(1, "publisher"), (2, "publisher"), (3, "other"), (4, "publisher")]:
     (out / "AndroidManifest.xml").write_text(
         '<manifest xmlns:android="http://schemas.android.com/apk/res/android" '
         f'package="to.iris.hapstore.fixture" android:versionCode="{version}" android:versionName="1.{version}">'
@@ -37,6 +38,27 @@ for version, signer in [(1, "publisher"), (2, "publisher"), (3, "other")]:
     run(tools / "apksigner", "sign", "--ks", signer + ".p12", "--ks-pass", "pass:fixture123",
         "--out", f"{version}.apk", "aligned.apk")
     run(tools / "apksigner", "verify", "--verbose", "--print-certs", f"{version}.apk")
+
+# This store writes its own user-confirmed Android session. APK signer and Nostr
+# publisher remain independent of installer-of-record for the external update tests.
+source = Path(__file__).resolve().with_name("fixture-store")
+classes, dex, assets = (out / name for name in ("store-classes", "store-dex", "store-assets"))
+for directory in (classes, dex, assets):
+    directory.mkdir(exist_ok=True)
+android = sdk / "platforms/android-36/android.jar"
+run("javac", "-source", "8", "-target", "8", "-classpath", android,
+    "-d", classes, source / "FixtureStore.java")
+run(tools / "d8", "--min-api", "31", "--lib", android, "--output", dex,
+    *sorted(classes.rglob("*.class")))
+shutil.copyfile(out / "1.apk", assets / "fixture.apk")
+run(tools / "aapt2", "link", "-o", "store-unsigned.apk", "--manifest",
+    source / "AndroidManifest.xml", "-I", android, "-A", assets)
+with zipfile.ZipFile(out / "store-unsigned.apk", "a") as archive:
+    archive.write(dex / "classes.dex", "classes.dex")
+run(tools / "zipalign", "-f", "4", "store-unsigned.apk", "store-aligned.apk")
+run(tools / "apksigner", "sign", "--ks", "other.p12", "--ks-pass", "pass:fixture123",
+    "--out", "fixture-store.apk", "store-aligned.apk")
+run(tools / "apksigner", "verify", "--verbose", "fixture-store.apk")
 
 if not (out / "localhost.crt").exists():
     (out / "tls.cnf").write_text(

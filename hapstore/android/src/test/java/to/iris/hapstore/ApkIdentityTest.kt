@@ -8,6 +8,32 @@ class ApkIdentityTest {
     private val release = ApkRelease(id, "publisher", "2.0", 2, "hash", setOf("new"), "https://example.test/a")
     private val apk = ApkIdentity(id, 2, setOf("new"), setOf("old", "new"))
 
+    private val external = DeviceApp(id, "Example", "1.0", 1, null, true,
+        setOf("new"), "another.store", 100, 200)
+
+    @Test fun adoptingAnExternalAppRequiresExplicitConsentAndAllCurrentSigners() {
+        assertNull(external.adoptionProblem(release, consent = true))
+        assertNotNull(external.adoptionProblem(release, consent = false))
+        for (different in listOf(
+            release.copy(packageId = "another.app"), release.copy(certificates = emptySet()),
+            release.copy(certificates = setOf("other")), release.copy(certificates = setOf("new", "other")),
+        )) {
+            assertNotNull(external.adoptionProblem(different, consent = true))
+        }
+    }
+
+    @Test fun reviewedInstallBecomesStaleWhenIdentityOrProvenanceChanges() {
+        for (changed in listOf(
+            external.copy(packageId = "another.app"), external.copy(versionCode = 2),
+            external.copy(publisher = "previously adopted"), external.copy(certificates = setOf("other")),
+            external.copy(installerPackage = "new.store"), external.copy(firstInstallTime = 101),
+            external.copy(lastUpdateTime = 201),
+        )) {
+            assertFalse(external.sameInstallation(changed))
+        }
+        assertTrue(external.sameInstallation(external.copy(label = "Localized label")))
+    }
+
     @Test fun requiresPackageVersionAndExactCurrentSignerSet() {
         apk.verify(release, null)
         for (different in listOf(
