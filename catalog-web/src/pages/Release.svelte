@@ -5,6 +5,7 @@
   import Icon from '../components/Icon.svelte'
   import Identity from '../components/Identity.svelte'
   import InstallBox from '../components/InstallBox.svelte'
+  import { nativeListingMetadata } from '../lib/listing-metadata'
   import PackageTile from '../components/PackageTile.svelte'
   import Statements from '../components/Statements.svelte'
   import ReleaseDetails from '../components/ReleaseDetails.svelte'
@@ -33,6 +34,8 @@
     void catalog.loadPackage(publisher, name)
   })
   const announcement = $derived(catalog.packages.get(packageKey(publisher, name)))
+  const listing = $derived(announcement && nativeListingMetadata(announcement.event.tags))
+  const summary = $derived(listing?.summary ?? announcement?.head.description)
   const loaded = $derived(catalog.packageStatus.get(packageKey(publisher, name)) === 'ready')
   const group = $derived(announcement && versionGroups(announcement).find((g) => g.version.raw === version))
   const latest = $derived(announcement && latestGroup(announcement))
@@ -201,15 +204,15 @@
   </section>
 {:else}
   <header class="title">
-    <PackageTile author={publisher} {name} size={64} />
+    <PackageTile author={publisher} {name} src={listing?.icon} size={64} />
     <div>
-      <h1>{name} <span class="ver mono">{version}</span></h1>
+      <h1>{listing?.name ?? name} <span class="ver mono">{version}</span></h1>
       <div class="chips">
         {#if latest && latest.version.raw === version}<span class="chip positive">Latest</span>{/if}
         {#if !isStable(group.version)}<span class="chip accent">Pre-release</span>{/if}
         <span class="chip">{pointers.length} {pointers.length === 1 ? 'platform' : 'platforms'}</span>
       </div>
-      {#if announcement.head.description}<p class="description">{announcement.head.description}</p>{/if}
+      {#if summary}<p class="description">{summary}</p>{/if}
     </div>
   </header>
 

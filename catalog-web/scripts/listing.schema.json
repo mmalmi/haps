@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Haps listing source",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "channel", "publisher", "id", "name", "summary", "description"],
+  "properties": {
+    "schema": {"const": "haps.listing.v1"},
+    "channel": {"enum": ["haps", "zapstore"]},
+    "publisher": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "id": {"type": "string", "minLength": 1},
+    "name": {"type": "string", "minLength": 1, "maxLength": 200},
+    "summary": {"type": "string", "minLength": 1, "maxLength": 360},
+    "description": {"type": "string", "minLength": 1, "maxLength": 4096},
+    "icon": {"anyOf": [{"$ref": "#/$defs/artwork"}, {"type": "null"}]},
+    "images": {"type": "array", "maxItems": 8, "items": {"$ref": "#/$defs/artwork"}}
+  },
+  "allOf": [{
+    "if": {"properties": {"channel": {"const": "zapstore"}}},
+    "then": {"properties": {
+      "icon": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/androidArtwork"}]},
+      "images": {"items": {"$ref": "#/$defs/androidArtwork"}}
+    }}
+  }],
+  "$defs": {
+    "androidArtwork": {
+      "type": "object",
+      "properties": {"url": {"type": "string", "pattern": "^https://cdn[.]zapstore[.]dev/"}}
+    },
+    "artwork": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "url"],
+      "properties": {
+        "file": {"type": "string", "minLength": 1, "description": "Path below this listing source file's directory"},
+        "url": {"type": "string", "pattern": "^https://(cdn\\.zapstore\\.dev|cdn\\.iris\\.to|upload\\.iris\\.to)/[0-9a-f]{64}(\\.(png|webp|jpg|jpeg))?$"}
+      }
+    }
+  }
+}

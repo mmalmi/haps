@@ -12,7 +12,7 @@
   <PackageTile author={item.author} name={item.name} src={item.icon} />
   <div class="body">
     <div class="head-row">
-      <h3><a class="stretched" href={item.href}>{item.name}</a></h3>
+      <h3><a class="stretched" href={item.href}>{item.displayName ?? item.name}</a></h3>
       <span class="time muted" title={new Date(item.updatedAt * 1000).toLocaleDateString()}>{formatRelative(item.updatedAt)}</span>
     </div>
     {#if item.description}<p class="description">{item.description}</p>{/if}

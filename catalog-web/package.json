@@ -13,7 +13,7 @@
     "dev": "vite",
     "build": "pnpm run check && vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
-    "test": "vitest run",
+    "test": "node --test scripts/prepare-listing.test.mjs && vitest run",
     "preview": "vite preview",
     "deploy": "pnpm run test && pnpm run build && wrangler deploy --config wrangler.jsonc"
   },
