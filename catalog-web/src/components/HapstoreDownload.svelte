@@ -20,8 +20,12 @@
   onDestroy(() => request?.abort())
 
   function title(os: DownloadPlatform) { return os === 'macOS' ? 'Mac' : os }
-  const desktopRequirement = 'Desktop editions need Python 3 with Tk 8.6 or later.'
-  const launcher = { macOS: 'Hapstore.app', Windows: 'Hapstore.cmd', Linux: 'Hapstore.desktop' } as const
+  const instructions = {
+    macOS: 'Open Hapstore.dmg and drag Hapstore to Applications.',
+    Windows: 'Extract all files from Hapstore.zip, then open Hapstore.exe.',
+    Linux: 'Extract all files from Hapstore.tar.gz, then open Hapstore.',
+    Android: 'Open Hapstore.apk and follow the Android installation prompts.',
+  }
   function edition(item: HapstoreDownload) {
     if (item.platform === 'macOS') return item.arch === 'aarch64' ? 'Apple silicon' : 'Intel'
     if (item.platform === 'Android') return 'Android 12 or later · Arm64'
@@ -84,7 +88,6 @@
   </button>
   {#if platform}<button class="alternatives" onclick={() => open(true)}>All downloads</button>{/if}
 </div>
-{#if platform && platform !== 'Android'}<p class="requirement">{desktopRequirement}</p>{/if}
 
 <dialog bind:this={dialog} onclose={() => { if (!dialog.open) request?.abort() }} aria-labelledby="hapstore-download-title">
   <div class="sheet">
@@ -109,9 +112,6 @@
               </div>
             {/if}
           {/each}
-          {#if items.some(item => item.platform !== 'Android' && (!choicePlatform || item.platform === choicePlatform))}
-            <p class="requirement">{desktopRequirement}</p>
-          {/if}
           {#if choicePlatform && items.some(item => item.platform !== choicePlatform)}
             <button class="alternatives" onclick={() => { choicePlatform = undefined; choiceHint = '' }}>All downloads</button>
           {/if}
@@ -124,12 +124,7 @@
         <progress aria-label="Download progress" max={progress?.totalBytes || 1} value={progress?.doneBytes}></progress>
       {:else if phase === 'saved' && selected}
         <p><strong>Your download is ready.</strong></p>
-        {#if selected.platform === 'Android'}
-          <p>Open Hapstore.apk and follow the Android installation prompts.</p>
-        {:else}
-          <p>Extract the whole folder, then open {launcher[selected.platform]} inside.</p>
-          <p class="requirement">{desktopRequirement}</p>
-        {/if}
+        <p>{instructions[selected.platform]}</p>
       {:else}
         <p>{selected ? 'The download could not be completed. Please try again.' : 'Official downloads could not be checked. Please try again.'}</p>
         <button class="secondary" onclick={() => open(true)}>Try again</button>
@@ -144,7 +139,6 @@
   .buttons .primary { padding: 11px 17px; font-size: 15px; }
   .alternatives { padding: 8px 0; color: var(--text); background: transparent; border: 0; text-decoration: underline; text-underline-offset: 4px; }
   .alternatives:hover { color: var(--accent); }
-  .requirement { margin: 8px 0 2px; color: var(--text-muted); font-size: 13px; }
   dialog { width: min(440px, calc(100% - 32px)); max-height: 85dvh; overflow-y: auto; padding: 0; border: 1px solid var(--control-border); border-radius: 20px; background: var(--surface); color: var(--text); }
   dialog::backdrop { background: rgb(0 0 0 / 70%); }
   .sheet { padding: 26px; }

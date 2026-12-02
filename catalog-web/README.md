@@ -25,17 +25,20 @@ named by that publisher, its file manifest and the downloaded bytes. Visitors
 can choose any available edition. A device-specific download starts automatically
 only when the browser supplies a matching system and 64-bit processor on click.
 
-Desktop downloads use the `haps` package from 0.1.30 and require its launcher,
-commands and helper files. Extract the entire archive and open `Hapstore.app`
-on Mac, `Hapstore.desktop` on Linux or `Hapstore.cmd` on Windows. The desktop
-manager needs Python 3 with Tk 8.6 or later. Unix archives preserve executable
-modes, and Windows archives open in Explorer.
+All editions use the official `hapstore` package. Its signed manifest must
+contain exactly one installer for the selected target. The browser saves the
+original installer bytes and shows progress as it verifies the file.
 
-Android downloads use the separate `hapstore` package for `aarch64-linux-android`
-from 0.1.0. Open the downloaded `Hapstore.apk` on Android 12 or later and
-confirm installation with Android. Production packaging checks the Android app
-identity `to.iris.hapstore` before publication. Each platform can remain
-available while a different platform's release is missing or fails verification.
+| Platform | First supported release | Open the download |
+| --- | --- | --- |
+| macOS, Apple silicon or Intel | 0.1.30 | Open `Hapstore.dmg` and drag Hapstore to Applications. |
+| Windows, Intel or AMD 64-bit | 0.1.30 | Extract all files from `Hapstore.zip` and open `Hapstore.exe`. |
+| GNU/Linux, Arm64 or x86-64 | 0.1.30 | Extract all files from `Hapstore.tar.gz` and open `Hapstore`. |
+| Android 12 or later, Arm64 | 0.1.0 | Open `Hapstore.apk` and confirm installation with Android. |
+
+Production packaging checks the Android app identity `to.iris.hapstore` before
+publication. The current package head must retain the still-supported Android
+and desktop releases. An unavailable artifact affects only its own target.
 
 ## Data and trust
 

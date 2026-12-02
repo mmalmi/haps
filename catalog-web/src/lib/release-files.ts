@@ -3,7 +3,6 @@
 // payload repository, and every assembled file is verified against its exact
 // byte length from the signed `haps.files.v1` manifest.
 import { object, parseCid, safePath, string } from './haps/validate'
-import { buildStoredZip } from './zip'
 import { payloadRepository, toCid } from './net/hashtree'
 
 const MAX_MANIFEST = 8 * 1024 * 1024
@@ -177,16 +176,53 @@ export function fileBasename(path: string): string {
   return parts[parts.length - 1] || 'file'
 }
 
-/** Download and verify a single file from a Haps release directly to disk. */
-export async function downloadSingleFile(payload: string, file: ManifestFile, signal?: AbortSignal): Promise<void> {
-  const data = await readVerifiedFile(payload, file, signal)
-  triggerBrowserDownload(new Blob([data as BlobPart], { type: 'application/octet-stream' }), fileBasename(file.path))
+/** Save the publisher's original file, verifying and reporting its chunks as they arrive. */
+export async function downloadSingleFile(
+  payload: string, file: ManifestFile, signal?: AbortSignal,
+  options: { type?: string; onProgress?: (progress: DownloadProgress) => void } = {},
+): Promise<void> {
+  signal?.throwIfAborted()
+  const parts: Blob[] = []
+  let received = 0
+  const report = (doneFiles: number) => options.onProgress?.({ doneFiles, totalFiles: 1, doneBytes: received, totalBytes: file.size })
+  report(0)
+  const read = new AbortController()
+  const cancel = () => read.abort()
+  signal?.addEventListener('abort', cancel, { once: true })
+  try {
+    signal?.throwIfAborted()
+    const repository = payloadRepository(payload, read.signal)
+    if (file.size === 0) {
+      // A missing root and an empty file both produce an empty stream.
+      if (!await repository.readFile(toCid(file.cid), { maxBytes: 0 })) throw new Error('File is unavailable.')
+    } else {
+      const stream = repository.readFileStream(toCid(file.cid), { prefetch: 4 })
+      for await (const chunk of stream) {
+        signal?.throwIfAborted()
+        received += chunk.byteLength
+        if (received > file.size) throw new Error('File exceeds its published size.')
+        parts.push(new Blob([chunk as BlobPart]))
+        report(0)
+        signal?.throwIfAborted()
+      }
+      if (received !== file.size) throw new Error('File is incomplete.')
+    }
+    report(1)
+    signal?.throwIfAborted()
+    triggerBrowserDownload(new Blob(parts, { type: options.type ?? 'application/octet-stream' }), fileBasename(file.path))
+  } catch (error) {
+    signal?.throwIfAborted()
+    throw error
+  } finally {
+    cancel()
+    signal?.removeEventListener('abort', cancel)
+  }
 }
 
 /**
  * Download and verify all files in a Haps release. Single-file releases save directly
  * under their own filename. Bundles default to POSIX tar to preserve executable
- * modes. Windows also supports an Explorer-compatible ZIP.
+ * modes.
  */
 export async function downloadReleaseFiles(
   payload: string,
@@ -194,8 +230,6 @@ export async function downloadReleaseFiles(
   options: {
     rootDir: string
     archiveName: string
-    archiveFormat?: 'tar' | 'zip'
-    singleFileType?: string
     mtimeSec?: number
     signal?: AbortSignal
     onProgress?: (progress: DownloadProgress) => void
@@ -207,11 +241,7 @@ export async function downloadReleaseFiles(
     throw new Error('Release is too large for browser download; use haps install instead.')
   }
   if (files.length === 1) {
-    options.onProgress?.({ doneFiles: 0, totalFiles: 1, doneBytes: 0, totalBytes })
-    const data = await readVerifiedFile(payload, files[0], options.signal)
-    options.onProgress?.({ doneFiles: 1, totalFiles: 1, doneBytes: data.byteLength, totalBytes })
-    options.signal?.throwIfAborted()
-    triggerBrowserDownload(new Blob([data as BlobPart], { type: options.singleFileType ?? 'application/octet-stream' }), fileBasename(files[0].path))
+    await downloadSingleFile(payload, files[0], options.signal, { onProgress: options.onProgress })
     return
   }
 
@@ -244,8 +274,6 @@ export async function downloadReleaseFiles(
 
   await Promise.all(Array.from({ length: Math.min(DOWNLOAD_CONCURRENCY, files.length) }, worker))
   if (options.signal?.aborted) throw new DOMException('Download cancelled', 'AbortError')
-  const archive = options.archiveFormat === 'zip'
-    ? buildStoredZip(results, options.mtimeSec ?? Math.floor(Date.now() / 1000))
-    : buildTar(results, options.mtimeSec)
+  const archive = buildTar(results, options.mtimeSec)
   triggerBrowserDownload(archive, options.archiveName)
 }

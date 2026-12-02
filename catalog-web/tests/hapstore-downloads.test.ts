@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import mapping from '../../haps-release.json'
 import { downloadHapstore, matchHapstoreDownload, resolveHapstoreDownloads } from '../src/lib/hapstore-downloads'
 import { lookup } from '../src/lib/net/nostr'
-import { buildStoredZip } from '../src/lib/zip'
 
 vi.mock('../src/lib/net/nostr', () => ({ lookup: vi.fn() }))
 // The production build takes its pin directly from the CLI release mapping.
@@ -18,6 +17,7 @@ const key = (n: number) => Uint8Array.from({ length: 32 }, (_, i) => i === 31 ? 
 const android = 'aarch64-linux-android'
 const windows = 'x86_64-pc-windows-msvc'
 const linux = 'aarch64-unknown-linux-gnu'
+const mac = 'aarch64-apple-darwin'
 const stamp = 1_765_000_000
 let heads: Event[], releases: Event[], blocks: Map<string, Uint8Array>
 let salt = 0
@@ -40,48 +40,43 @@ afterEach(() => {
 
 interface Fixture {
   target?: string
-  name?: string
   version?: string
-  headSigner?: number
-  releaseSigner?: number
-  remove?: string
+  path?: string
   extraPath?: string
+  content?: Uint8Array
+  signedSize?: number
+  encrypt?: boolean
+  releaseSigner?: number
   relayRelease?: boolean
-  disableExecutable?: string
 }
 
-async function makeRelease(options: Fixture = {}) {
-  const target = options.target ?? android
-  const windowsBuild = target.includes('windows')
-  const name = options.name ?? (target === android ? 'hapstore' : 'haps')
-  const version = options.version ?? (name === 'hapstore' ? '0.1.0' : '0.1.30')
-  const commands = mapping.packages.find(pkg => pkg.target === target)?.commands ?? {}
-  const paths = name === 'hapstore' ? ['Hapstore.apk'] : [
-    'bundle.json', ...Object.values(commands),
-    ...(windowsBuild ? ['Hapstore.cmd'] : target.includes('linux') ? ['Hapstore.desktop'] : [
-      'Hapstore.app/Contents/MacOS/Hapstore', 'Hapstore.app/Contents/Info.plist', 'Hapstore.app/Contents/Resources/Hapstore.icns',
-    ]),
-  ]
-  if (options.extraPath) paths.push(options.extraPath)
-  const inner = new MemoryStore(), tree = new HashTree({ store: inner })
-  const put = async (value: string) => {
-    const file = await tree.putFile(encoder.encode(value), { unencrypted: true })
-    return toHex(file.cid.hash)
+async function makePackage(builds: Fixture[] = [{}], name = 'hapstore', issuer = 1, chunkSize = 1024) {
+  const inner = new MemoryStore(), tree = new HashTree({ store: inner, chunkSize })
+  const put = async (value: string | Uint8Array, encrypt = false) => {
+    const data = typeof value === 'string' ? encoder.encode(value) : value
+    const { cid } = await tree.putFile(data, { unencrypted: !encrypt })
+    return toHex(cid.hash) + (cid.key ? ':' + toHex(cid.key) : '')
   }
-  const saltForRelease = ++salt
-  const files = await Promise.all(paths.filter(path => path !== options.remove).map(async path => {
-    const content = 'fixture ' + saltForRelease + ' ' + path
-    const cid = await put(content)
-    return { path, cid, size: encoder.encode(content).length,
-      executable: !windowsBuild && path !== 'bundle.json' && path !== options.disableExecutable }
-  }))
-  const manifest = await put(JSON.stringify({ schema: 'haps.files.v1', files }))
-  const release = finalizeEvent({
-    created_at: stamp, kind: 30078, tags: [['d', 'haps/release/' + [name, version, target].join('/')]],
-    content: JSON.stringify({ schema: 'haps.release.v1', package: { name, version, target, description: 'Sample', commands }, manifest }),
-  }, key(options.releaseSigner ?? 1))
-  const releaseCid = await put(JSON.stringify(release))
-
+  const records = []
+  for (const fixture of builds) {
+    const target = fixture.target ?? android
+    const version = fixture.version ?? (target === android ? '0.1.0' : '0.1.30')
+    const path = fixture.path ?? (target === android ? 'Hapstore.apk' : target.includes('darwin') ? 'Hapstore.dmg' :
+      target.includes('windows') ? 'Hapstore.zip' : 'Hapstore.tar.gz')
+    const content = fixture.content ?? encoder.encode('official artifact ' + (++salt) + ' ' + path)
+    const cid = await put(content, fixture.encrypt)
+    const file = { path, cid, size: fixture.signedSize ?? content.length, executable: false }
+    const files = [file]
+    if (fixture.extraPath) files.push({ ...file, path: fixture.extraPath })
+    const manifest = await put(JSON.stringify({ schema: 'haps.files.v1', files }))
+    const release = finalizeEvent({
+      created_at: stamp, kind: 30078, tags: [['d', 'haps/release/' + [name, version, target].join('/')]],
+      content: JSON.stringify({ schema: 'haps.release.v1', package: { name, version, target, description: 'Sample' }, manifest }),
+    }, key(fixture.releaseSigner ?? issuer))
+    const pointer = { id: release.id, cid: await put(JSON.stringify(release)), target, version }
+    records.push({ release, file, content, manifest, pointer })
+    if (fixture.relayRelease !== false) releases.push(release)
+  }
   // Publish a real two-level Haps payload. The test only replaces the relay
   // and HTTPS transport; the signed events, CID reads and file checks are real.
   const outer = new MemoryStore(), outerTree = new HashTree({ store: outer })
@@ -108,12 +103,11 @@ async function makeRelease(options: Fixture = {}) {
   for (const hash of outer.keys()) blocks.set(toHex(hash), (await outer.get(hash))!)
   const head = finalizeEvent({
     kind: 32267, created_at: stamp, tags: [['d', name], ['haps_head', '1'], ['name', 'Hapstore']],
-    content: JSON.stringify({ schema: 'haps.package-head.v1', description: 'Sample', card: manifest,
-      payload: 'htree://' + nhashEncode(root.cid), releases: [{ id: release.id, cid: releaseCid, target, version }] }),
-  }, key(options.headSigner ?? 1))
+    content: JSON.stringify({ schema: 'haps.package-head.v1', description: 'Sample', card: records[0].manifest,
+      payload: 'htree://' + nhashEncode(root.cid), releases: records.map(record => record.pointer) }),
+  }, key(issuer))
   heads.push(head)
-  if (options.relayRelease !== false) releases.push(release)
-  return { files, head, release }
+  return records
 }
 
 function interceptSave() {
@@ -129,136 +123,137 @@ function interceptSave() {
 }
 
 describe('official Hapstore downloads', () => {
-  it('recovers the signed Android release from its immutable repository and saves exactly its verified APK', async () => {
-    const { files } = await makeRelease({ relayRelease: false })
+  it.each([
+    [android, 'Hapstore.apk', 'application/vnd.android.package-archive'],
+    [mac, 'Hapstore.dmg', 'application/x-apple-diskimage'],
+    ['x86_64-apple-darwin', 'Hapstore.dmg', 'application/x-apple-diskimage'],
+    [linux, 'Hapstore.tar.gz', 'application/gzip'],
+    ['x86_64-unknown-linux-gnu', 'Hapstore.tar.gz', 'application/gzip'],
+    [windows, 'Hapstore.zip', 'application/zip'],
+  ])('delivers the exact signed artifact for %s without repackaging', async (target, filename, mimeType) => {
+    const [record] = await makePackage([{ target, relayRelease: false }])
     const saved = interceptSave()
     const items = await resolveHapstoreDownloads()
     expect(items).toHaveLength(1)
-    expect(items[0]).toMatchObject({ platform: 'Android', version: '0.1.0', filename: 'Hapstore.apk', size: files[0].size })
-    expect(matchHapstoreDownload(items, 'Android', 'aarch64')).toBe(items[0])
+    expect(items[0]).toMatchObject({ filename, target, size: record.content.length })
+    await downloadHapstore(items[0])
+    expect(saved.anchor.click).toHaveBeenCalledOnce()
+    expect(saved.anchor.download).toBe(filename)
+    expect(saved.file().type).toBe(mimeType)
+    expect(new Uint8Array(await saved.file().arrayBuffer())).toEqual(record.content)
+  })
+
+  it('resolves all targets from the same head and requires an exact platform and architecture', async () => {
+    await makePackage([{ target: android }, { target: mac }, { target: linux }, { target: windows }])
+    const items = await resolveHapstoreDownloads()
+    expect(items.map(i => i.target)).toEqual([mac, linux, windows, android])
+    expect(matchHapstoreDownload(items, 'Android', 'aarch64')?.target).toBe(android)
     expect(matchHapstoreDownload(items, 'Android')).toBeUndefined()
     expect(matchHapstoreDownload(items, 'Android', 'x86_64')).toBeUndefined()
-    expect(matchHapstoreDownload(items, 'Linux', 'aarch64')).toBeUndefined()
-    const progress = vi.fn()
-    await downloadHapstore(items[0], { onProgress: progress })
-    expect(saved.anchor.click).toHaveBeenCalledOnce()
-    expect(saved.anchor.download).toBe('Hapstore.apk')
-    expect(saved.file().type).toBe('application/vnd.android.package-archive')
-    expect(new Uint8Array(await saved.file().arrayBuffer())).toEqual(blocks.get(files[0].cid))
-    expect(progress).toHaveBeenLastCalledWith({ doneFiles: 1, totalFiles: 1, doneBytes: files[0].size, totalBytes: files[0].size })
+    expect(matchHapstoreDownload(items, 'Linux', 'x86_64')).toBeUndefined()
   })
 
-  it('refuses same-length corrupted bytes and cancellation before saving', async () => {
-    const { files } = await makeRelease()
-    const saved = interceptSave()
-    const [item] = await resolveHapstoreDownloads()
-    const bytes = blocks.get(files[0].cid)!
-    blocks.set(files[0].cid, bytes.map(b => b ^ 0xff))
-    await expect(downloadHapstore(item)).rejects.toThrow()
-    blocks.set(files[0].cid, bytes)
-    const controller = new AbortController()
-    await expect(downloadHapstore(item, {
-      signal: controller.signal, onProgress: p => { if (p.doneFiles) controller.abort() },
-    })).rejects.toMatchObject({ name: 'AbortError' })
-    expect(saved.anchor.click).not.toHaveBeenCalled()
-  })
-
-  it('keeps a valid mobile download when a desktop release lacks its launcher', async () => {
-    await makeRelease()
-    await makeRelease({ target: windows, remove: 'Hapstore.cmd' })
-    expect((await resolveHapstoreDownloads()).map(i => i.target)).toEqual([android])
+  it('keeps verified targets available when another has the wrong artifact', async () => {
+    await makePackage([{ target: linux }, { target: windows, path: 'Hapstore.cmd' }, { target: android }])
+    expect((await resolveHapstoreDownloads()).map(i => i.target)).toEqual([linux, android])
   })
 
   it('recovers the authentic release when a relay claims the same ID on altered content', async () => {
-    const { release } = await makeRelease()
+    const [{ release }] = await makePackage()
     releases[0] = { ...release, content: release.content.replace('Sample', 'Altered') }
     expect((await resolveHapstoreDownloads()).map(i => i.target)).toEqual([android])
   })
 
-  it('keeps a valid desktop release when an Android announcement has been altered', async () => {
-    const { head } = await makeRelease()
-    heads[0] = { ...head, content: head.content.replace('Sample', 'Altered') }
-    await makeRelease({ target: linux })
-    expect((await resolveHapstoreDownloads()).map(i => i.target)).toEqual([linux])
+  it('uses the newest stable release for each target while keeping Android at its independent version', async () => {
+    await makePackage([{ target: mac }, { target: mac, version: '0.1.31' },
+      { target: mac, version: '0.1.32-beta.1' }, { target: android }])
+    expect((await resolveHapstoreDownloads()).map(i => i.version)).toEqual(['0.1.31', '0.1.0'])
   })
 
   it.each([
     { target: windows, version: '0.1.29' },
     { target: windows, version: '0.1.31-beta.1' },
-    { target: 'x86_64-linux-android', name: 'hapstore' },
-    { target: android, name: 'haps' },
-  ])('excludes older CLI-only, prerelease and undeclared coordinates %o', async fixture => {
-    await makeRelease(fixture)
+    { target: 'x86_64-linux-android' },
+  ])('excludes older desktop, prerelease and undeclared coordinates %o', async fixture => {
+    await makePackage([fixture])
     expect(await resolveHapstoreDownloads()).toEqual([])
   })
 
   it.each([
     { releaseSigner: 2 },
     { extraPath: 'another.apk' },
-    { target: windows, remove: 'libexec/htree.exe' },
-    { target: windows, extraPath: 'HAPSTORE.CMD' },
-    { target: windows, extraPath: 'libexec' },
-    { target: 'x86_64-apple-darwin', remove: 'Hapstore.app/Contents/Info.plist' },
-    { target: linux, disableExecutable: 'Hapstore.desktop' },
-  ])('rejects mixed publishers and incomplete or ambiguous archives %o', async fixture => {
-    await makeRelease(fixture)
+    { target: windows, path: 'Hapstore.dmg' },
+    { target: linux, path: 'nested/Hapstore.tar.gz' },
+    { target: android, path: 'hapstore.apk' },
+    { signedSize: 0 }, { signedSize: 512 * 1024 * 1024 + 1 },
+  ])('rejects mixed publishers and wrong or additional artifacts %o', async fixture => {
+    await makePackage([fixture])
     await expect(resolveHapstoreDownloads()).rejects.toThrow('could not be verified')
   })
 
-  it('treats a missing official head as unavailable and rejects an unpinned publisher', async () => {
+  it('rejects missing heads, an unpinned publisher, the legacy CLI package and altered signed announcements', async () => {
     await expect(resolveHapstoreDownloads()).rejects.toThrow('unavailable')
-    await makeRelease({ headSigner: 2, releaseSigner: 2 })
+    await makePackage([{}], 'hapstore', 2)
+    await makePackage([{ target: windows }], 'haps')
+    await makePackage()
+    const head = heads[2]
+    heads[2] = { ...head, content: head.content.replace('Sample', 'Altered') }
     await expect(resolveHapstoreDownloads()).rejects.toThrow('unavailable')
   })
 
-  it('makes an Explorer-readable ZIP with all verified release files under a single folder', async () => {
-    const { files } = await makeRelease({ target: windows })
+  it('never saves corrupt transport bytes or a file with a different size than its manifest', async () => {
+    const [record] = await makePackage([{}, { target: windows, signedSize: 610 }])
     const saved = interceptSave()
-    const [item] = await resolveHapstoreDownloads()
-    await downloadHapstore(item)
-    expect(saved.anchor.download).toBe('Hapstore-0.1.30-' + windows + '.zip')
-    expect(saved.file().type).toBe('application/zip')
-    const data = new Uint8Array(await saved.file().arrayBuffer())
-    const view = new DataView(data.buffer)
-    let offset = 0
-    for (const file of files) {
-      expect(view.getUint32(offset, true)).toBe(0x04034b50)
-      const nameSize = view.getUint16(offset + 26, true)
-      const start = offset + 30 + nameSize
-      expect(new TextDecoder().decode(data.subarray(offset + 30, start))).toBe('Hapstore-0.1.30/' + file.path)
-      expect(data.subarray(start, start + file.size)).toEqual(blocks.get(file.cid))
-      offset = start + file.size
-    }
-    const end = data.byteLength - 22
-    expect(view.getUint32(end, true)).toBe(0x06054b50)
-    expect(view.getUint16(end + 10, true)).toBe(files.length)
-    expect(view.getUint32(end + 16, true)).toBe(offset)
-    expect(view.getUint32(offset, true)).toBe(0x02014b50)
+    const items = await resolveHapstoreDownloads()
+    const bytes = blocks.get(record.file.cid)!
+    blocks.set(record.file.cid, bytes.map(b => b ^ 0xff))
+    for (const item of items) await expect(downloadHapstore(item)).rejects.toThrow()
+    expect(saved.anchor.click).not.toHaveBeenCalled()
   })
 
-  it('encodes the standard ZIP CRC-32 check value in both headers', async () => {
-    const data = await buildStoredZip([{ path: 'a', data: encoder.encode('123456789') }], stamp).arrayBuffer()
-    const view = new DataView(data)
-    expect(view.getUint32(14, true)).toBe(0xcbf43926)
-    expect(view.getUint32(40 + 16, true)).toBe(0xcbf43926)
+  it('reports real verified intermediate bytes and cancellation in an encrypted multi-chunk artifact', async () => {
+    const content = crypto.getRandomValues(new Uint8Array(12_461))
+    await makePackage([{ target: mac, content, encrypt: true }])
+    const [item] = await resolveHapstoreDownloads()
+    const saved = interceptSave()
+    const controller = new AbortController()
+    await expect(downloadHapstore(item, {
+      signal: controller.signal, onProgress: p => { if (p.doneBytes > 0) controller.abort() },
+    })).rejects.toMatchObject({ name: 'AbortError' })
+    expect(saved.anchor.click).not.toHaveBeenCalled()
+    const bytes: number[] = []
+    await downloadHapstore(item, { onProgress: p => { bytes.push(p.doneBytes); expect(p.totalBytes).toBe(content.length) } })
+    expect(bytes[0]).toBe(0)
+    expect(bytes.at(-1)).toBe(content.length)
+    expect(bytes.some(n => n > 0 && n < content.length)).toBe(true)
+    expect(bytes).toEqual([...bytes].sort((a, b) => a - b))
+    expect(new Uint8Array(await saved.file().arrayBuffer())).toEqual(content)
   })
 
-  it('saves the signed Mac app bundle with its launcher executable in the tar archive', async () => {
-    await makeRelease({ target: 'aarch64-apple-darwin' })
-    const saved = interceptSave()
+  it('honors cancellation from the last progress callback before saving', async () => {
+    await makePackage()
     const [item] = await resolveHapstoreDownloads()
-    await downloadHapstore(item)
-    expect(saved.file().type).toBe('application/x-tar')
-    const data = new Uint8Array(await saved.file().arrayBuffer())
-    const decoder = new TextDecoder()
-    const files = new Map<string, number>()
-    for (let offset = 0; data[offset];) {
-      const field = (start: number, len: number) => decoder.decode(data.subarray(offset + start, offset + start + len)).split('\0')[0]
-      files.set(field(0, 100), parseInt(field(100, 8), 8))
-      offset += 512 + 512 * Math.ceil(parseInt(field(124, 12), 8) / 512)
+    const saved = interceptSave(), controller = new AbortController()
+    await expect(downloadHapstore(item, {
+      signal: controller.signal, onProgress: p => { if (p.doneFiles) controller.abort() },
+    })).rejects.toMatchObject({ name: 'AbortError' })
+    expect(saved.anchor.click).not.toHaveBeenCalled()
+  })
+
+  it('saves a 64 MiB image with its original digest and advances progress for every verified chunk', async () => {
+    const bytes = new Uint8Array(64 * 1024 * 1024)
+    for (let offset = 0; offset < bytes.length; offset += 65_536) {
+      crypto.getRandomValues(bytes.subarray(offset, offset + 65_536))
     }
-    expect(files.get('Hapstore-0.1.30/Hapstore.app/Contents/MacOS/Hapstore')).toBe(0o755)
-    expect(files.has('Hapstore-0.1.30/Hapstore.app/Contents/Info.plist')).toBe(true)
-    expect(files.get('Hapstore-0.1.30/haps')).toBe(0o755)
+    const hash = async (data: ArrayBuffer) => toHex(new Uint8Array(await crypto.subtle.digest('SHA-256', data)))
+    const expected = await hash(bytes.buffer)
+    await makePackage([{ target: mac, content: bytes }], 'hapstore', 1, 2 * 1024 * 1024)
+    const [item] = await resolveHapstoreDownloads()
+    const saved = interceptSave()
+    const updates = new Set<number>()
+    await downloadHapstore(item, { onProgress: p => { if (p.doneBytes) updates.add(p.doneBytes) } })
+    expect(updates.size).toBe(32)
+    expect(saved.file().size).toBe(bytes.length)
+    expect(await hash(await saved.file().arrayBuffer())).toBe(expected)
   })
 })
