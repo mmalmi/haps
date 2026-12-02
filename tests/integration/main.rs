@@ -4,6 +4,7 @@ mod support;
 mod audit;
 #[cfg(unix)]
 mod bootstrap;
+mod catalog_web_vectors;
 mod cli;
 mod command_links;
 mod dependencies;

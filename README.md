@@ -1285,6 +1285,9 @@ configuration. Publish that directory separately as `haps-site` on hashtree; the
 `haps` source tree and `haps-packages` catalog are separate publications.
 Package input manifests and upstream archive checksums live in `packages/`.
 
+The public app catalog at <https://haps.iris.to> lives in `catalog-web/`, with its
+own build and Wrangler configuration; see [its README](catalog-web/README.md).
+
 ### Binary releases
 
 `.github/workflows/release.yml` builds native archives on five platforms from an
