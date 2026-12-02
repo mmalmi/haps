@@ -16,7 +16,7 @@
   <header>
     <h1>How Haps works</h1>
     <p class="lead">
-      Haps (Hashtree Package System) is an open package manager built on Nostr keys, content-addressed Hashtree storage, and signed social-graph audits.
+      Get desktop and Android apps straight from the people who make them—no central app store deciding what you can install, and safety checks from people you trust.
     </p>
     <div class="cta-row">
       <a class="primary" href={INSTALL_PATH}><Icon name="download" size={15} />Install Haps</a>
@@ -29,8 +29,8 @@
   <section>
     <h2>What is Haps?</h2>
     <p>
-      Haps lets anyone publish native macOS, Linux, and Windows apps with a Nostr key—no central app store account, approval queue, or global name registry.
-      Every file is addressed by SHA-256 hash on Hashtree and checked against signatures before installation.
+      Haps lets you find and install macOS, Linux, and Windows apps straight from their makers, without an app store approval queue or middleman.
+      Under the hood, publishers sign releases with Nostr keys and every file is verified by hash on Hashtree before it installs.
     </p>
   </section>
 

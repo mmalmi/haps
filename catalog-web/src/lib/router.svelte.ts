@@ -5,8 +5,7 @@
 //   /<npub>                publisher / listing signer (Haps + Zapstore apps)
 //   /<npub>/<name>         unified app page (Haps package and/or Zapstore Android app)
 //   /<npub>/<name>/<ver>   Haps release (?platform=<target> selects a platform)
-//   /zapstore/<npub>/<id>  legacy alias redirected to /<npub>/<id>
-import { decode, npubEncode } from 'nostr-tools/nip19'
+import { decode } from 'nostr-tools/nip19'
 
 export type Route =
   | { page: 'home' }
@@ -31,14 +30,6 @@ export function parseRoute(pathname: string): Route {
   if (parts.length === 0) return { page: 'home' }
   if (parts.length === 1 && parts[0] === 'faq') return { page: 'faq' }
   if (parts.length === 1 && parts[0] === 'profiles') return { page: 'profiles' }
-  // Legacy /zapstore/<npub>/<id> links map directly to the unified /<npub>/<id> item route.
-  if (parts.length === 3 && parts[0] === 'zapstore') {
-    try {
-      const key = decode(parts[1])
-      if (key.type === 'npub') return { page: 'package', publisher: key.data, name: parts[2] }
-    } catch { /* Invalid pubkey falls through to the missing-page route. */ }
-    return { page: 'not-found' }
-  }
   let publisher: string
   try {
     const decoded = decode(parts[0])
@@ -63,15 +54,6 @@ class Router {
     if (this.url.pathname === '/' && ['#install', '#downloads'].includes(this.url.hash)) {
       window.location.replace('/install/' + this.url.search)
       return
-    }
-    // Canonicalize legacy /zapstore/<npub>/<id> URLs to /<npub>/<id>.
-    if (this.url.pathname.startsWith('/zapstore/')) {
-      const parsed = parseRoute(this.url.pathname)
-      if (parsed.page === 'package') {
-        const canonical = `/${npubEncode(parsed.publisher)}/${encodeURIComponent(parsed.name)}${this.url.search}`
-        history.replaceState(null, '', canonical)
-        this.url = new URL(window.location.href)
-      }
     }
     window.addEventListener('popstate', () => this.sync())
     document.addEventListener('click', (event) => this.intercept(event))

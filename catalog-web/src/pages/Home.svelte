@@ -130,7 +130,7 @@
   <section class="intro">
     <h1>Apps without <em>gatekeepers.</em></h1>
     <p class="lead">
-      Signed by publishers, distributed on Hashtree, and verified against audits from people you trust.
+      Get desktop and Android apps straight from their makers—no app store lock-in, with safety checks from people you trust.
     </p>
     <div class="intro-actions">
       <a class="primary" href={INSTALL_PATH}><Icon name="download" size={15} />Install Haps</a>

@@ -96,7 +96,7 @@ describe('NIP-22 Zapstore-compatible comments', () => {
 })
 
 describe('unified routing, social links, and plain summaries', () => {
-  it('routes unified /<npub>/<id>, legacy /zapstore/<npub>/<id>, and /faq', () => {
+  it('routes unified /<npub>/<id> and /faq without legacy /zapstore/ routes', () => {
     const key = npubEncode(pubHex)
     expect(parseRoute('/faq')).toEqual({ page: 'faq' })
     expect(parseRoute(`/${key}/org.skatespots.app`)).toEqual({
@@ -104,11 +104,7 @@ describe('unified routing, social links, and plain summaries', () => {
       publisher: pubHex,
       name: 'org.skatespots.app',
     })
-    expect(parseRoute(`/zapstore/${key}/org.skatespots.app`)).toEqual({
-      page: 'package',
-      publisher: pubHex,
-      name: 'org.skatespots.app',
-    })
+    expect(parseRoute(`/zapstore/${key}/org.skatespots.app`)).toEqual({ page: 'not-found' })
     expect(socialProfileUrl(pubHex)).toBe(`https://social.iris.to/${key}`)
   })
 

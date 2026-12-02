@@ -20,7 +20,8 @@
 
   let selectedZapReleaseId = $state('')
   let showFullNotes = $state(false)
-  const failedImages = new SvelteSet<string>()
+  const loadedImages = new SvelteSet<string>()
+  const probedImages = new Set<string>()
 
   $effect(() => {
     void catalog.loadPackage(publisher, name)
@@ -69,8 +70,22 @@
     void catalog.loadProfiles([publisher, ...others.map((a) => a.author)])
   })
 
+  $effect(() => {
+    const urls = zapApp?.images ?? []
+    for (const src of urls) {
+      if (probedImages.has(src)) continue
+      probedImages.add(src)
+      const probe = new Image()
+      probe.referrerPolicy = 'no-referrer'
+      probe.onload = () => {
+        if (probe.naturalWidth > 0) loadedImages.add(src)
+      }
+      probe.src = src
+    }
+  })
+
   const displayTitle = $derived(zapApp?.name ?? name)
-  const visibleImages = $derived((zapApp?.images ?? []).filter((src) => !failedImages.has(src)))
+  const visibleImages = $derived((zapApp?.images ?? []).filter((src) => loadedImages.has(src)))
   const summaryText = $derived(announcement?.head.description || (zapApp ? plainSummary(zapApp.summary, 360) : ''))
   const primaryAsset = $derived(zapAssets[0])
   const allLoaded = $derived(hapsLoaded && zapStatus !== 'loading')
@@ -147,7 +162,7 @@
   {#if visibleImages.length}
     <section class="shots" aria-label="Screenshots">
       {#each visibleImages as src (src)}
-        <img {src} alt={`${displayTitle} screenshot`} loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror={() => failedImages.add(src)} />
+        <img {src} alt={`${displayTitle} screenshot`} decoding="async" referrerpolicy="no-referrer" />
       {/each}
     </section>
   {/if}

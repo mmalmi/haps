@@ -6,6 +6,10 @@
   let { author, name, size = 52, src }: { author: string; name: string; size?: number; src?: string } = $props()
   const key = $derived(packageKey(author, name))
   let failed = $state(false)
+  $effect(() => {
+    void src
+    failed = false
+  })
   const icon = $derived(src && !failed ? src : catalog.icons.get(key))
   $effect(() => {
     if (src) return
