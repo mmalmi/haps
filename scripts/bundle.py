@@ -5,12 +5,16 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import urllib.request
 import zipfile
 
 ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT.parent / 'hapstore' / 'desktop'))
+from create_launcher import portable
+
 MAX_ARCHIVE_BYTES = 256 * 1024 * 1024
 
 def check_release():
@@ -88,16 +92,32 @@ def stage_bundle(target, destination, cache):
     metadata = stage_helpers(target, destination / 'libexec', cache)
     (destination / 'bundle.json').write_text(json.dumps(metadata, indent=2) + '\n')
 
+def stage_desktop(target, destination):
+    # A repeated audit may reuse target/. Only unpack the generated launcher files.
+    destination.mkdir(parents=True, exist_ok=True)
+    if destination.is_symlink():
+        raise ValueError('Desktop staging directory cannot be a symlink')
+    with tempfile.TemporaryDirectory() as temp:
+        stage = Path(temp)
+        portable(stage, target)
+        for existing in destination.rglob('*'):
+            if existing.is_symlink() or not (stage / existing.relative_to(destination)).exists():
+                raise ValueError(f'Unexpected file in desktop staging directory: {existing.name}')
+        shutil.copytree(stage, destination, dirs_exist_ok=True)
+
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--target')
     parser.add_argument('--destination', type=Path)
+    parser.add_argument('--desktop', type=Path, help='Stage the matching portable desktop launcher here')
     parser.add_argument('--cache', type=Path, default=Path('work/hashtree-bundle'))
     args = parser.parse_args()
     if args.target or args.destination:
         if not args.target or not args.destination:
             parser.error('--target and --destination must be supplied together')
         stage_bundle(args.target, args.destination, args.cache)
+        if args.desktop:
+            stage_desktop(args.target, args.desktop)
     else:
         check_release()

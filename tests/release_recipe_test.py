@@ -2,11 +2,14 @@
 import json
 import hashlib
 import io
+import os
+import shutil
 import subprocess
 from pathlib import Path
 import sys
 import tempfile
 import tarfile
+import time
 import unittest
 from unittest.mock import patch
 from types import SimpleNamespace
@@ -37,9 +40,66 @@ class ReleaseRecipeTest(unittest.TestCase):
             package['commands'] = {k: expand(v) for k, v in package['commands'].items()}
             expected = {k: v for k, v in platform.items() if k != 'asset'}
             self.assertEqual(package, dict(expected, version=version), target)
-            artifacts = {expand(k) for k in recipe['build']['artifacts']}
-            self.assertEqual(artifacts, set(package['commands'].values()) |
+            artifacts = {expand(k): expand(v) for k, v in recipe['build']['artifacts'].items()}
+            staging = artifacts.pop('.')
+            self.assertIn(['python3', 'scripts/bundle.py', '--target', '{target}', '--destination',
+                           'target/audit-bundle', '--desktop', recipe['build']['artifacts']['.']],
+                          recipe['build']['commands'])
+            self.assertIn(target, staging)
+            self.assertEqual(set(artifacts), set(package['commands'].values()) |
                              {'bundle.json', 'libexec/hashtree-LICENSE'}, target)
+            with tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                archive = root / 'archive'
+                archive.mkdir()
+                bundle.portable(archive, target)
+                audit = root / 'audit'
+                bundle.stage_desktop(target, audit)
+                bundle.stage_desktop(target, audit)
+                expected = ({'Hapstore.cmd'} if 'windows' in target else
+                            {'Hapstore.desktop'} if 'linux' in target else
+                            {'Hapstore.app/Contents/MacOS/Hapstore', 'Hapstore.app/Contents/Info.plist',
+                             'Hapstore.app/Contents/Resources/Hapstore.icns'})
+                self.assertEqual({p.relative_to(archive).as_posix() for p in archive.rglob('*') if p.is_file()}, expected)
+                for name in expected:
+                    self.assertEqual((audit / name).read_bytes(), (archive / name).read_bytes())
+                    self.assertEqual((audit / name).stat().st_mode, (archive / name).stat().st_mode)
+
+    def test_native_portable_launcher_finds_cli_after_relocation(self):
+        target = ('aarch64-apple-darwin' if sys.platform == 'darwin' else
+                  'x86_64-pc-windows-msvc' if os.name == 'nt' else 'x86_64-unknown-linux-gnu')
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            original = root / 'archive'
+            original.mkdir()
+            bundle.portable(original, target)
+            extracted = root / 'Hapstore & apps'
+            original.rename(extracted)
+            if os.name == 'nt':
+                # The native where.exe prints its matching argument without opening a GUI.
+                shutil.copyfile(Path(os.environ['SystemRoot']) / 'System32/where.exe', extracted / 'haps.exe')
+                (root / 'gui.exe').touch()
+                launched = subprocess.run(['cmd.exe', '/d', '/c', 'call', str(extracted / 'Hapstore.cmd')],
+                                          cwd=root, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
+                self.assertEqual(launched.returncode, 0, launched.stderr)
+                self.assertIn('gui.exe', launched.stdout.lower())
+                return
+            result = root / 'result'
+            stub = extracted / 'haps'
+            stub.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$HAPSTORE_TEST_RESULT"\n')
+            stub.chmod(0o755)
+            env = dict(os.environ, HAPS_PYTHON=sys.executable, HAPSTORE_TEST_RESULT=str(result))
+            if sys.platform == 'darwin':
+                command = [str(extracted / 'Hapstore.app/Contents/MacOS/Hapstore')]
+            else:
+                if not shutil.which('gio'):
+                    self.skipTest('GLib desktop-entry launcher unavailable')
+                command = ['gio', 'launch', str(extracted / 'Hapstore.desktop')]
+            subprocess.run(command, cwd=root, env=env, check=True, timeout=10)
+            deadline = time.monotonic() + 5
+            while not result.exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertEqual(result.read_text(), 'gui\n')
 
     def test_release_and_audit_use_identical_bundle_metadata(self):
         metadata = {'hashtree': 'v0.2.150', 'archive_sha256': 'a' * 64}

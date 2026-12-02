@@ -62,7 +62,8 @@ shutil.copyfile(source, output)
         p.write_text(content)
         p.chmod(0o755)
 
-    def archive(self, target='x86_64-unknown-linux-gnu', version='0.1.3', member='haps', bundled=False, broken_helper=False):
+    def archive(self, target='x86_64-unknown-linux-gnu', version='0.1.3', member='haps',
+                bundled=False, broken_helper=False, extra=None):
         name = f'haps-v0.1.3-{target}.tar.gz'
         binary = f'#!/bin/sh\necho haps {version}\n'.encode()
         archive = self.root / name
@@ -77,6 +78,7 @@ shutil.copyfile(source, output)
                     'libexec/hashtree-LICENSE': b'MIT fixture license',
                     'libexec/htree': b'#!/bin/sh\necho htree 0.2.151\n',
                     'libexec/git-remote-htree': b'#!/bin/sh\necho "Usage: git-remote-htree" >&2\nexit 1\n' if not broken_helper else b'broken executable',
+                    **(extra or {}),
                 }.items():
                     info = tarfile.TarInfo(entry)
                     info.size = len(content)
@@ -137,6 +139,26 @@ shutil.copyfile(source, output)
         self.archive(bundled=True, broken_helper=True)
         self.assertNotEqual(self.run_installer().returncode, 0)
         self.assertEqual(os.readlink(self.bin/'haps'), '.haps/v0.1.2.fixture/haps')
+
+    def test_installs_exact_desktop_bundle_for_each_unix_platform(self):
+        mac = 'Hapstore.app/Contents/'
+        for system, arch, target, launcher, metadata in (
+            ('Linux', 'x86_64', 'x86_64-unknown-linux-gnu', 'Hapstore.desktop', {}),
+            ('Darwin', 'arm64', 'aarch64-apple-darwin', mac + 'MacOS/Hapstore',
+             {mac + 'Info.plist': b'plist', mac + 'Resources/Hapstore.icns': b'icon'}),
+        ):
+            with self.subTest(target=target):
+                self.env.update(HAPS_TEST_OS=system, HAPS_TEST_ARCH=arch)
+                files = {**metadata, launcher: b'launcher'}
+                self.archive(target, bundled=True, extra=files)
+                result = self.run_installer('--force')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                payload = (self.bin / 'haps').resolve().parent
+                self.assertEqual((payload / launcher).read_bytes(), b'launcher')
+                self.assertTrue(os.access(payload / launcher, os.X_OK))
+                self.archive(target, bundled=True, extra={**files, 'unexpected': b''})
+                self.assertNotEqual(self.run_installer('--force').returncode, 0)
+                self.assertEqual((self.bin / 'haps').resolve().parent, payload)
 
     def test_current_managed_version_skips_download_and_explains_force(self):
         self.managed(self.bin, '0.1.3')

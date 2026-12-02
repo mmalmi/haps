@@ -12,7 +12,7 @@ import sys
 import tarfile
 import tempfile
 import zipfile
-from bundle import stage_bundle
+from bundle import portable, stage_bundle
 
 TARGETS = [
     'x86_64-unknown-linux-gnu', 'aarch64-unknown-linux-gnu',
@@ -70,6 +70,7 @@ def package(tag, target, output):
         shutil.copyfile(binary, stage / name)
         (stage / name).chmod(0o755)
         stage_bundle(target, stage, Path('work/hashtree-bundle'))
+        portable(stage, target)
         files = sorted(p for p in stage.rglob('*') if p.is_file())
         if 'windows' in target:
             with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as bundle:
@@ -107,6 +108,11 @@ def package(tag, target, output):
             '--note', 'Checked the extracted executable version, target, and bundled helper')
         run(extracted, home, 'install', f'{author}/haps-smoke')
         assert run(extracted, home, 'run', 'haps-smoke', '--', '--version') == f'haps {version}'
+        installed = Path(run(extracted, home, 'path', f'{author}/haps-smoke'))
+        launcher = ('Hapstore.cmd' if 'windows' in target else
+                    'Hapstore.app/Contents/MacOS/Hapstore' if 'apple' in target else 'Hapstore.desktop')
+        assert (installed / launcher).read_bytes() == (payload / launcher).read_bytes()
+        assert 'gui' in subprocess.check_output([str(installed / name), '--help'], text=True).split()
     print(f'Packaged and installed {archive.name}')
 
 def index(tag, commit, output):

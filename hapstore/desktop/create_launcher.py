@@ -30,7 +30,7 @@ def executable(value):
     return path
 
 
-def macos(output, haps, python):
+def macos_bundle(output, script_text):
     app = output / 'Hapstore.app'
     with tempfile.TemporaryDirectory(dir=output) as temp:
         contents = Path(temp) / 'Contents'
@@ -38,8 +38,7 @@ def macos(output, haps, python):
         binary.mkdir(parents=True)
         resources.mkdir()
         script = binary / 'Hapstore'
-        script.write_text('#!/bin/sh\nexport HAPS_PYTHON=' + shlex.quote(python) +
-                          '\nexec ' + shlex.quote(haps) + ' gui\n')
+        script.write_bytes(script_text.encode('utf-8'))
         script.chmod(0o755)
         # ic08 is the standard 256px PNG entry in an Apple icon.
         png = ICON.read_bytes()
@@ -60,21 +59,69 @@ def macos(output, haps, python):
     return app
 
 
+def macos(output, haps, python):
+    return macos_bundle(output, '#!/bin/sh\nexport HAPS_PYTHON=' + shlex.quote(python) +
+                        '\nexec ' + shlex.quote(haps) + ' gui\n')
+
+
 def desktop_arg(text):
     # Desktop Entry string unescaping precedes Exec quoting and field expansion.
     argument = ''.join(('\\' if c in '\\"$\x60' else '') + ('%%' if c == '%' else c) for c in text)
     return '"' + argument.replace('\\', '\\\\') + '"'
 
 
-def linux(output, haps, python):
+def linux_entry(output, command, icon):
     target = output / 'Hapstore.desktop'
-    command = 'env ' + desktop_arg('HAPS_PYTHON=' + python) + ' ' + desktop_arg(haps) + ' gui'
-    icon = str(ICON).replace('\\', '\\\\')
     with target.open('x', encoding='utf-8', newline='\n') as file:
         file.write('[Desktop Entry]\nType=Application\nName=Hapstore\nExec=' + command +
                    '\nIcon=' + icon + '\nTerminal=false\nCategories=System;PackageManager;\n')
     target.chmod(0o755)
     return target
+
+
+def linux(output, haps, python):
+    command = 'env ' + desktop_arg('HAPS_PYTHON=' + python) + ' ' + desktop_arg(haps) + ' gui'
+    return linux_entry(output, command, str(ICON).replace('\\', '\\\\'))
+
+
+def portable(output, target):
+    """Stage a file-manager launcher beside the CLI in a movable release directory."""
+    if target.endswith('-apple-darwin'):
+        macos_bundle(output, '''#!/bin/sh
+root=$(CDPATH= cd -- "$(dirname "$0")/../../.." && pwd -P) || exit 1
+if [ ! -x "$root/haps" ]; then
+    /usr/bin/osascript -e 'display alert "Keep Hapstore with its files" message "Extract the whole download and open Hapstore from that folder."'
+    exit 1
+fi
+# Finder omits common Python installation directories from its PATH.
+if [ -z "${HAPS_PYTHON:-}" ]; then
+    for python in /Library/Frameworks/Python.framework/Versions/Current/bin/python3 /opt/homebrew/bin/python3 /usr/local/bin/python3 python3; do
+        if "$python" -I -c 'import tkinter,sys; sys.exit(tkinter.TkVersion < 8.6)' >/dev/null 2>&1; then
+            export HAPS_PYTHON="$python"
+            break
+        fi
+    done
+fi
+"$root/haps" gui && exit 0
+/usr/bin/osascript -e 'display alert "Hapstore could not open" message "Hapstore requires Python 3 with Tk 8.6 or newer. The macOS installer from python.org includes Tk."'
+exit 1
+''')
+    elif target.endswith('-unknown-linux-gnu'):
+        # %k is supplied as its own argument by the file manager, including spaces.
+        command = '/bin/sh -c ' + desktop_arg('exec "$(dirname -- "$1")/haps" gui') + ' Hapstore %k'
+        linux_entry(output, command, 'system-software-install')
+    elif target.endswith('-pc-windows-msvc'):
+        script = """@echo off
+setlocal DisableDelayedExpansion
+"%~dp0haps.exe" gui
+if not errorlevel 1 exit /b 0
+echo Extract the entire Hapstore download and install Python 3 with Tcl/Tk to open the store.
+pause
+exit /b 1
+"""
+        (output / 'Hapstore.cmd').write_bytes(script.replace('\n', '\r\n').encode('ascii'))
+    else:
+        raise ValueError(f'Unsupported desktop release target: {target}')
 
 
 def windows(output, haps, python):

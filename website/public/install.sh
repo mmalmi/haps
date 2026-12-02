@@ -118,8 +118,16 @@ main() {
     [ "$actual" = "$expected" ] || die 'Checksum mismatch; existing Haps was not changed'
     entries=$(tar -tzf "$tmp/archive.tar.gz" | LC_ALL=C sort)
     expected_entries=$(printf '%s\n' bundle.json haps libexec/git-remote-htree libexec/hashtree-LICENSE libexec/htree)
+    case "$platform" in
+        apple-darwin)
+            launcher=Hapstore.app/Contents/MacOS/Hapstore
+            desktop_entries=$(printf '%s\n' Hapstore.app/Contents/Info.plist "$launcher" Hapstore.app/Contents/Resources/Hapstore.icns)
+            ;;
+        unknown-linux-gnu) launcher=Hapstore.desktop; desktop_entries=$launcher ;;
+    esac
+    expected_desktop=$(printf '%s\n' "$expected_entries" "$desktop_entries" | LC_ALL=C sort)
     bundled=false
-    if [ "$entries" = "$expected_entries" ]; then
+    if [ "$entries" = "$expected_entries" ] || [ "$entries" = "$expected_desktop" ]; then
         bundled=true
     elif [ "$entries" != haps ]; then
         die 'Unexpected archive contents'
@@ -127,8 +135,12 @@ main() {
     mkdir -p "$tmp/payload/libexec"
     # Extract bytes into new regular files; never restore archive link entries.
     for entry in $entries; do
+        mkdir -p "$(dirname "$tmp/payload/$entry")"
         tar -xOzf "$tmp/archive.tar.gz" "$entry" > "$tmp/payload/$entry"
     done
+    if [ "$entries" = "$expected_desktop" ]; then
+        chmod 755 "$tmp/payload/$launcher"
+    fi
     cp "$tmp/payload/haps" "$tmp/haps"
     [ -f "$tmp/haps" ] && [ ! -L "$tmp/haps" ] || die 'Archive does not contain a regular binary'
     chmod 755 "$tmp/haps"

@@ -3,7 +3,7 @@
 # https://haps.iris.to
 [package]
 name = "haps"
-version = "0.1.29"
+version = "0.1.30"
 target = "host"
 description = "Hashtree Package System"
 
@@ -15,10 +15,11 @@ git-remote-htree = "libexec/git-remote-htree{exe}"
 [build]
 commands = [
     ["cargo", "build", "--release", "--locked", "--target", "{target}"],
-    ["python3", "scripts/bundle.py", "--target", "{target}", "--destination", "target/audit-bundle"],
+    ["python3", "scripts/bundle.py", "--target", "{target}", "--destination", "target/audit-bundle", "--desktop", "target/hapstore-release/{target}"],
 ]
 
 [build.artifacts]
+"." = "target/hapstore-release/{target}"
 "haps{exe}" = "target/{target}/release/haps{exe}"
 "libexec/htree{exe}" = "target/audit-bundle/libexec/htree{exe}"
 "libexec/git-remote-htree{exe}" = "target/audit-bundle/libexec/git-remote-htree{exe}"

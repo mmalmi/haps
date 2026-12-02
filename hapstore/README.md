@@ -14,6 +14,12 @@ requires a valid OS-recognized lineage.
 
 ## Desktop
 
+Haps 0.1.30 and later desktop archives include a portable Hapstore launcher.
+Extract the entire archive into one folder, then open `Hapstore.app` on macOS,
+`Hapstore.desktop` on Linux, or `Hapstore.cmd` on Windows. Move the entire
+folder when relocating it. Some Linux file managers require enabling
+“Allow Launching” for a downloaded desktop entry.
+
 Build the CLI with `cargo build --locked` and start `target/debug/haps gui`
 (`target\debug\haps.exe gui` on Windows). Python 3 with Tcl/Tk 8.6 or later
 and a graphical session are required. On Linux, distributions commonly package
