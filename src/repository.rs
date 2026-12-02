@@ -331,9 +331,24 @@ impl Repository {
         target: &str,
         observe: impl Fn(&semver::Version),
     ) -> Result<Option<Release>> {
-        let (_, name) = identity
-            .split_once('/')
-            .context("expected publisher/package")?;
+        ensure!(identity.contains('/'), "expected publisher/package");
+        Ok(self
+            .latest_releases(snapshot, identity, target, |_, version| observe(version))
+            .await?
+            .pop())
+    }
+
+    /// Resolve a bare name independently for each publisher. Catalog signers
+    /// can carry other authors' releases, including catalogs without cards.
+    pub async fn latest_releases(
+        &self,
+        snapshot: &Snapshot,
+        package: &str,
+        target: &str,
+        observe: impl Fn(&str, &semver::Version),
+    ) -> Result<Vec<Release>> {
+        let qualified = package.contains('/');
+        let name = package.split_once('/').map_or(package, |(_, name)| name);
         safe_name(name)?;
         let keywords = SearchIndex::new(self.store.clone(), SearchIndexOptions::default())
             .parse_keywords(name);
@@ -343,23 +358,28 @@ impl Repository {
             .as_deref()
             .filter(|_| !keywords.is_empty())
         else {
-            let release = self
-                .releases(snapshot)
-                .await?
-                .into_iter()
-                .filter(|release| {
-                    release.identity() == identity
-                        && release.data.package.target == target
-                        && release.data.package.version.pre.is_empty()
-                })
-                .max_by(|a, b| a.data.package.version.cmp(&b.data.package.version));
-            if let Some(release) = &release {
-                observe(&release.data.package.version);
+            let mut releases: BTreeMap<String, Release> = BTreeMap::new();
+            for release in self.releases(snapshot).await? {
+                let spec = &release.data.package;
+                let identity = release.identity();
+                if spec.name == name
+                    && (!qualified || identity == package)
+                    && spec.target == target
+                    && spec.version.pre.is_empty()
+                    && releases
+                        .get(&identity)
+                        .is_none_or(|old| spec.version > old.data.package.version)
+                {
+                    releases.insert(identity, release);
+                }
             }
-            return Ok(release);
+            for (identity, release) in &releases {
+                observe(identity, &release.data.package.version);
+            }
+            return Ok(releases.into_values().collect());
         };
         let root = Cid::parse(root)?;
-        let mut latest = None;
+        let mut latest: BTreeMap<String, semver::Version> = BTreeMap::new();
         ensure!(
             snapshot
                 .catalog
@@ -371,14 +391,31 @@ impl Repository {
             "duplicate release in catalog"
         );
         for keyword in keywords {
-            let prefix = format!("{keyword}:{identity}@");
+            let keyword_prefix = format!("{keyword}:");
+            let (prefix, end) = if qualified {
+                (
+                    format!("{keyword_prefix}{package}@"),
+                    format!("{keyword_prefix}{package}A"),
+                )
+            } else {
+                (keyword_prefix.clone(), format!("{keyword};"))
+            };
             for key in self
-                .package_index_keys(&root, &prefix, snapshot.catalog.releases.len())
+                .package_index_keys(&root, &prefix, &end, snapshot.catalog.releases.len())
                 .await?
             {
-                let suffix = key
-                    .strip_prefix(&prefix)
-                    .context("catalog index identity mismatch")?;
+                let coordinate = key
+                    .strip_prefix(&keyword_prefix)
+                    .context("catalog index keyword mismatch")?;
+                let (identity, suffix) = coordinate
+                    .rsplit_once('@')
+                    .context("invalid indexed release coordinate")?;
+                let (_, indexed_name) = identity
+                    .split_once('/')
+                    .context("invalid indexed release identity")?;
+                if indexed_name != name || (qualified && package != identity) {
+                    continue;
+                }
                 let (version, indexed_target) = suffix
                     .rsplit_once('#')
                     .context("invalid indexed release coordinate")?;
@@ -391,23 +428,24 @@ impl Repository {
                 safe_name(indexed_target)?;
                 if indexed_target == target
                     && parsed.pre.is_empty()
-                    && latest.as_ref().is_none_or(|old| &parsed > old)
+                    && latest.get(identity).is_none_or(|old| &parsed > old)
                 {
-                    latest = Some(parsed);
+                    latest.insert(identity.to_owned(), parsed);
                 }
             }
         }
-        match latest {
-            Some(version) => {
-                observe(&version);
-                Ok(Some(
-                    self.exact_release(snapshot, identity, &version, target)
-                        .await?
-                        .context("selected release missing from authenticated catalog index")?,
-                ))
-            }
-            None => Ok(None),
+        for (identity, version) in &latest {
+            observe(identity, version);
         }
+        let mut releases = Vec::new();
+        for (identity, version) in latest {
+            releases.push(
+                self.exact_release(snapshot, &identity, &version, target)
+                    .await?
+                    .context("selected release missing from authenticated index")?,
+            );
+        }
+        Ok(releases)
     }
 
     /// SearchIndex's string-value BTree has no key-only range API. Traverse only
@@ -417,13 +455,10 @@ impl Repository {
         &self,
         root: &Cid,
         prefix: &str,
+        end: &str,
         limit: usize,
     ) -> Result<Vec<String>> {
         use hashtree_index::unescape_key;
-        let end = format!(
-            "{}A",
-            prefix.strip_suffix('@').context("invalid package prefix")?
-        );
         let tree = self.store.tree();
         let mut pending = vec![(root.clone(), None::<String>, None::<String>, 0)];
         let mut visited = BTreeSet::new();
@@ -467,7 +502,7 @@ impl Repository {
             );
             for (i, entry) in entries.iter().enumerate() {
                 let key = &keys[i];
-                if key >= &end {
+                if key.as_str() >= end {
                     break;
                 }
                 if leaf {
