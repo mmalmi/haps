@@ -3,7 +3,7 @@
   import Icon from '../components/Icon.svelte'
   import PackageCard from '../components/PackageCard.svelte'
   import { catalog } from '../lib/catalog.svelte'
-  import { INSTALL_PATH } from '../lib/config'
+  import { HAPS_PUBLISH_URL, INSTALL_PATH } from '../lib/config'
   import { osFamily, type OsFamily } from '../lib/haps/platforms'
   import { ListPresentation } from '../lib/list-presentation.svelte'
   import { hapsListing, zapstoreListing } from '../lib/listing'
@@ -135,7 +135,7 @@
     <div class="intro-actions">
       <a class="primary" href={INSTALL_PATH}><Icon name="download" size={15} />Install Haps</a>
       <a class="secondary" href="/faq"><Icon name="help" size={15} />How it works &amp; FAQ</a>
-      <a class="text-link" href="https://github.com/mmalmi/haps/blob/master/PUBLISHING.md" target="_blank" rel="noopener noreferrer">Publish <Icon name="external" size={12} /></a>
+      <a class="text-link" href={HAPS_PUBLISH_URL} target="_blank" rel="noopener noreferrer">Publish <Icon name="external" size={12} /></a>
     </div>
   </section>
 {:else}
@@ -180,7 +180,7 @@
     <p class="empty">No apps match.</p>
   {/if}
   {#if android && zapstore.status === 'error'}
-    <p class="muted small">Zapstore is unavailable. <button class="secondary" onclick={() => zapstore.retry()}>Retry</button></p>
+    <p class="muted small">Some Android apps could not be loaded. <button class="secondary" onclick={() => zapstore.retry()}>Retry</button></p>
   {:else if android && zapstore.more && presentation.painted}
     <button class="secondary more" onclick={() => zapstore.showMore()} disabled={zapstore.status === 'loading'}>Show more</button>
   {/if}

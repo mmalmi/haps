@@ -23,7 +23,6 @@
     <div class="by">
       <span class="by-label">by</span>
       <Identity pubkey={item.author} size={22} />
-      {#if item.source === 'zapstore'}<span class="chip" title="Listed on Zapstore for Android.">Zapstore</span>{/if}
       {#if sameName}<span class="chip" title="Package names belong to publishers. Check the publisher before installing.">{sameName + 1} publishers use this name</span>{/if}
     </div>
   </div>

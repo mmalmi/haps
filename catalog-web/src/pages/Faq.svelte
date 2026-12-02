@@ -1,6 +1,6 @@
 <script lang="ts">
   import Icon from '../components/Icon.svelte'
-  import { INSTALL_PATH } from '../lib/config'
+  import { HAPS_PUBLISH_URL, INSTALL_PATH } from '../lib/config'
 </script>
 
 <svelte:head>
@@ -20,7 +20,7 @@
     </p>
     <div class="cta-row">
       <a class="primary" href={INSTALL_PATH}><Icon name="download" size={15} />Install Haps</a>
-      <a class="secondary" href="https://github.com/mmalmi/haps/blob/master/PUBLISHING.md" target="_blank" rel="noopener noreferrer">
+      <a class="secondary" href={HAPS_PUBLISH_URL} target="_blank" rel="noopener noreferrer">
         Publish an app <Icon name="external" size={14} />
       </a>
     </div>
@@ -49,8 +49,8 @@
       A <strong>Haps publisher</strong> signs the package head, every release event, and the file manifest directly with their own key—that key is the package authority.
     </p>
     <p>
-      An Android listing from <strong>Zapstore</strong> shows a <strong>listing signer</strong>: the Nostr key that signed the kind <code>32267</code> app listing on Zapstore’s relay.
-      For developer-claimed apps, that is the developer’s key; for un-claimed apps mirrored from GitHub or F-Droid, it is the Zapstore indexer.
+      An Android listing shows a <strong>listing signer</strong>: the Nostr key that signed the kind <code>32267</code> app listing.
+      For developer-claimed apps, that is the developer’s key; for un-claimed apps mirrored from upstream repositories, it is a catalog indexer.
       Either way, Android verifies app updates by the APK signing certificate, and Haps audits can still target the exact signed APK event ID.
     </p>
   </section>
@@ -58,8 +58,8 @@
   <section>
     <h2>How do comments work?</h2>
     <p>
-      Comments use standard Nostr <strong>NIP-22</strong> (kind <code>1111</code>) events anchored to the app’s <code>32267</code> coordinate—the exact same format used by Zapstore.
-      Comments posted here sync with Zapstore and other compatible Nostr clients, and accounts you mute in your social graph are hidden automatically.
+      Comments use standard Nostr <strong>NIP-22</strong> (kind <code>1111</code>) events anchored to the app’s <code>32267</code> coordinate.
+      Comments posted here sync across compatible Nostr app catalogs and clients, and accounts you mute in your social graph are hidden automatically.
     </p>
   </section>
 

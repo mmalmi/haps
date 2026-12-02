@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { finalizeEvent, generateSecretKey, type Event } from 'nostr-tools'
-import { latestByAddress, parseApp, parseRelease, parseAsset } from '../src/lib/zapstore'
+import { latestByAddress, parseApp, parseRelease, parseAsset, preferredApkUrl } from '../src/lib/zapstore'
 
 const signer = generateSecretKey(), other = generateSecretKey()
 function sign(kind: number, tags: string[][], key = signer, content = '', created_at = 100): Event {
@@ -19,7 +19,18 @@ const appTags = [
 ]
 const announcement = sign(32267, appTags)
 const app = parseApp(announcement)!
-const fileTags = [['i', id + '.android'], ['version', '35'], ['m', 'application/vnd.android.package-archive'], ['f', 'android-arm64-v8a'], ['x', 'f'.repeat(64)], ['size', '1048576'], ['min_platform_version', '8.0']]
+const fileTags = [
+  ['i', id + '.android'],
+  ['version', '35'],
+  ['m', 'application/vnd.android.package-archive'],
+  ['f', 'android-arm64-v8a'],
+  ['x', 'f'.repeat(64)],
+  ['size', '1048576'],
+  ['min_platform_version', '8.0'],
+  ['url', 'https://cdn.example.org/' + 'f'.repeat(64)],
+  ['url', 'https://files.example.org/notes-2026.1.apk'],
+  ['url', 'javascript:alert(1)'],
+]
 const asset = sign(3063, fileTags, other)
 const releaseTags = [['i', id], ['version', '2026.1'], ['d', id + '@2026.1'], ['e', asset.id]]
 const release = parseRelease(sign(30063, releaseTags), app)!
@@ -37,6 +48,11 @@ describe('Zapstore signed catalog', () => {
     expect(parsedAsset?.hash).toBe('f'.repeat(64))
     expect(parsedAsset?.size).toBe(1048576)
     expect(parsedAsset?.minPlatform).toBe('8.0')
+    expect(parsedAsset?.urls).toEqual([
+      'https://cdn.example.org/' + 'f'.repeat(64),
+      'https://files.example.org/notes-2026.1.apk',
+    ])
+    expect(preferredApkUrl(parsedAsset)).toBe('https://files.example.org/notes-2026.1.apk')
     expect(parseAsset(sign(3063, fileTags), release)).toBeUndefined()
   })
   it('rejects altered signatures, future dates, ambiguous identifiers, and Haps heads', () => {

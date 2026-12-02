@@ -20,7 +20,9 @@ function safeHttps(raw: string): string | undefined {
   if (!raw || raw.length > 2048) return undefined
   try {
     const parsed = new URL(raw)
-    return parsed.protocol === 'https:' && parsed.hostname ? parsed.toString() : undefined
+    return parsed.protocol === 'https:' && parsed.hostname && !parsed.username && !parsed.password
+      ? parsed.toString()
+      : undefined
   } catch {
     return undefined
   }
@@ -80,6 +82,7 @@ export function parseAsset(event: Event, release: ZapRelease) {
   const platforms = [...new Set(values(event, 'f').filter(f => /^android-[a-zA-Z0-9_-]+$/.test(f)))]
   if (!platforms.length) return
   const certificates = [...new Set(values(event, 'apk_certificate_hash').filter(isCanonicalEventId))]
+  const urls = [...new Set(values(event, 'url').map(safeHttps).filter((u): u is string => u !== undefined))].slice(0, 8)
   const rawSize = Number(field(event, 'size'))
   const size = Number.isSafeInteger(rawSize) && rawSize > 0 ? rawSize : undefined
   return {
@@ -87,6 +90,7 @@ export function parseAsset(event: Event, release: ZapRelease) {
     hash,
     platforms,
     certificates,
+    urls,
     filename: field(event, 'filename'),
     commit: field(event, 'commit'),
     size,
@@ -95,6 +99,18 @@ export function parseAsset(event: Event, release: ZapRelease) {
   }
 }
 export type ZapAsset = NonNullable<ReturnType<typeof parseAsset>>
+
+/** Prefer a signed URL ending in `.apk` so browsers and Android recognize the package immediately. */
+export function preferredApkUrl(asset: ZapAsset | undefined): string | undefined {
+  if (!asset?.urls.length) return undefined
+  return asset.urls.find((u) => {
+    try {
+      return new URL(u).pathname.toLowerCase().endsWith('.apk')
+    } catch {
+      return false
+    }
+  }) ?? asset.urls[0]
+}
 
 /** Addressable events sharing a version or identifier retain their signer. */
 export function latestByAddress<T extends { event: Event }>(items: (T | undefined)[]) {

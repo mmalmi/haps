@@ -37,7 +37,7 @@
 <section class="who">
   <Identity pubkey={publisher} size={64} link={false} actions />
   {#if publisher === INDEXER}
-    <p class="muted small">Zapstore catalog indexer — signs listings mirrored from upstream repositories when developers have not claimed them directly.</p>
+    <p class="muted small">Catalog indexer — signs Android listings mirrored from upstream repositories when developers have not claimed them directly.</p>
   {/if}
   {#if about}<p class="about">{about}</p>{/if}
   <Statements pubkey={publisher} role="publisher" />

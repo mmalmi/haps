@@ -7,7 +7,7 @@
   import NotFound from './pages/NotFound.svelte'
   import { router } from './lib/router.svelte'
   import { accounts } from './lib/accounts.svelte'
-  import { INSTALL_PATH } from './lib/config'
+  import { HAPS_PUBLISH_URL, HAPS_SOURCE_URL, INSTALL_PATH } from './lib/config'
 
   accounts.restore()
   const route = $derived(router.route)
@@ -42,8 +42,8 @@
     <a href="/faq">FAQ</a>
     <a href="/settings">Settings</a>
     <a href={INSTALL_PATH}>Get Haps</a>
-    <a href="https://github.com/mmalmi/haps/blob/master/PUBLISHING.md">Publish</a>
-    <a href="https://git.iris.to/#/npub1xdhnr9mrv47kkrn95k6cwecearydeh8e895990n3acntwvmgk2dsdeeycm/haps">Source</a>
+    <a href={HAPS_PUBLISH_URL} target="_blank" rel="noopener noreferrer">Publish</a>
+    <a href={HAPS_SOURCE_URL} target="_blank" rel="noopener noreferrer">Source</a>
   </div>
 </footer>
 

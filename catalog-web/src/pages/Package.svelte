@@ -48,10 +48,11 @@
   import { catalog, latestGroup, packageKey, versionGroups } from '../lib/catalog.svelte'
   import { classifyClaim } from '../lib/haps/claims'
   import { packagePath, releasePath } from '../lib/haps/install'
+  import { platformName } from '../lib/haps/platforms'
   import { isStable } from '../lib/haps/semver'
   import { imgproxy } from '../lib/imgproxy.svelte'
   import { displayName, formatBytes, formatDate, npub, plainSummary, shortId } from '../lib/names.svelte'
-  import { INDEXER } from '../lib/zapstore'
+  import { INDEXER, preferredApkUrl, type ZapAsset } from '../lib/zapstore'
   import { zapAppKey, zapstore } from '../lib/zapstore-list.svelte'
 
   const INITIAL_VERSIONS = 5
@@ -60,6 +61,7 @@
   let { publisher, name }: { publisher: string; name: string } = $props()
 
   let selectedZapReleaseId = $state('')
+  let selectedZapAssetId = $state('')
   let showFullNotes = $state(false)
   let showAllVersions = $state(false)
   let shotsState = $state<'idle' | 'loading' | 'ready'>('idle')
@@ -99,6 +101,26 @@
   const selectedZapRelease = $derived(zapReleases.find((r) => r.event.id === selectedZapReleaseId))
   const zapAssets = $derived(selectedZapRelease ? (zapstore.assets.get(selectedZapRelease.event.id) ?? []) : [])
   const zapAssetStatus = $derived(selectedZapRelease ? (zapstore.assetStatus.get(selectedZapRelease.event.id) ?? 'loading') : 'ready')
+
+  function defaultAsset(assets: ZapAsset[]): ZapAsset | undefined {
+    const withUrl = assets.filter((a) => a.urls.length > 0)
+    const pool = withUrl.length ? withUrl : assets
+    return (
+      pool.find((a) => a.platforms.includes('android-arm64-v8a') && a.platforms.length === 1) ??
+      pool.find((a) => a.platforms.includes('android-arm64-v8a')) ??
+      pool[0]
+    )
+  }
+
+  $effect(() => {
+    if (!zapAssets.length) {
+      selectedZapAssetId = ''
+      return
+    }
+    if (!zapAssets.some((a) => a.event.id === selectedZapAssetId)) {
+      selectedZapAssetId = defaultAsset(zapAssets)?.event.id ?? ''
+    }
+  })
 
   $effect(() => {
     if (announcement) void catalog.loadClaims(visibleGroups.flatMap((g) => g.pointers.map((p) => p.id)))
@@ -199,7 +221,11 @@
   const summaryText = $derived(
     announcement?.head.description || (zapApp && !zapSummaryIsTruncatedDesc ? plainSummary(zapApp.summary, 360) : ''),
   )
-  const primaryAsset = $derived(zapAssets[0])
+  const primaryAsset = $derived(zapAssets.find((a) => a.event.id === selectedZapAssetId) ?? defaultAsset(zapAssets))
+  const downloadUrl = $derived(preferredApkUrl(primaryAsset))
+  const downloadName = $derived(
+    primaryAsset?.filename || (zapApp && selectedZapRelease ? `${zapApp.id}-${selectedZapRelease.version}.apk` : 'app.apk'),
+  )
   const allLoaded = $derived(hapsLoaded && zapStatus !== 'loading')
   const notFound = $derived(allLoaded && !announcement && !zapApp)
   const signerLabel = $derived(
@@ -208,9 +234,15 @@
       : announcement
         ? 'Publisher'
         : publisher === INDEXER
-          ? 'Listing signer · Zapstore indexer'
+          ? 'Listing signer · Catalog indexer'
           : 'Listing signer',
   )
+
+  function assetLabel(asset: ZapAsset): string {
+    if (asset.platforms.length >= 3) return 'Universal (all Android ABIs)'
+    if (asset.platforms.length) return asset.platforms.map(platformName).join(', ')
+    return asset.filename || shortId(asset.hash)
+  }
   const commentVersion = $derived(latest?.version.raw ?? selectedZapRelease?.version ?? '')
 
   function tally(ids: string[]) {
@@ -251,9 +283,9 @@
   <section class="state">
     {#if notFound}
       <h1>App not found</h1>
-      <p class="muted">No signed Haps package or Zapstore listing for <code>{name}</code> by this account was found.</p>
+      <p class="muted">No signed app for <code>{name}</code> by this account was found.</p>
       {#if zapStatus === 'error'}
-        <p><button class="secondary" onclick={() => void zapstore.loadApp(publisher, name, true)}>Retry Zapstore</button></p>
+        <p><button class="secondary" onclick={() => void zapstore.loadApp(publisher, name, true)}>Retry</button></p>
       {/if}
     {:else}
       <p class="muted" role="status">Reading signed app metadata…</p>
@@ -268,7 +300,7 @@
       <div class="title-chips">
         {#if zapApp && zapApp.name !== zapApp.id}<span class="chip mono">{zapApp.id}</span>{/if}
         {#if zapApp?.license}<span class="chip positive">{zapApp.license}</span>{/if}
-        {#if zapApp && !announcement}<span class="chip">Zapstore · Android</span>{/if}
+        {#if zapApp && !announcement}<span class="chip">Android</span>{/if}
       </div>
     </div>
   </header>
@@ -313,9 +345,9 @@
     {#if !announcement && zapApp}
       <p class="muted small signer-note">
         {#if publisher === INDEXER}
-          Indexed automatically by Zapstore from upstream releases. Android verifies updates using the APK signing certificate below.
+          Indexed automatically from upstream releases. Android verifies updates using the APK signing certificate below.
         {:else}
-          Signed this Android listing directly on Zapstore. Android verifies updates using the APK signing certificate below.
+          Signed this Android listing directly. Android verifies updates using the APK signing certificate below.
         {/if}
       </p>
     {/if}
@@ -386,30 +418,49 @@
               <p class="muted small">No matching signed release found.</p>
             {/if}
           </div>
-          <a
-            class="primary"
-            href={`https://zapstore.dev/apps/${encodeURIComponent(zapApp.id)}`}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Open in Zapstore <Icon name="external" size={14} />
-          </a>
+          {#if downloadUrl}
+            <a
+              class="primary"
+              href={downloadUrl}
+              download={downloadName}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <Icon name="download" size={15} />Download APK{#if primaryAsset?.size} · {formatBytes(primaryAsset.size)}{/if}
+            </a>
+          {:else if zapAssetStatus === 'loading'}
+            <span class="muted small" role="status">Preparing download…</span>
+          {/if}
         </div>
 
-        {#if zapReleases.length > 1}
-          <label class="release-picker">
-            <span class="muted small">Version</span>
-            <select bind:value={selectedZapReleaseId}>
-              {#each zapReleases as r (r.event.id)}
-                <option value={r.event.id}>{r.version}{r.channel ? ` · ${r.channel}` : ''}{r.event.pubkey !== publisher ? ' · Zapstore indexer' : ''}</option>
-              {/each}
-            </select>
-          </label>
+        {#if zapReleases.length > 1 || zapAssets.length > 1}
+          <div class="pickers">
+            {#if zapReleases.length > 1}
+              <label class="release-picker">
+                <span class="muted small">Version</span>
+                <select bind:value={selectedZapReleaseId}>
+                  {#each zapReleases as r (r.event.id)}
+                    <option value={r.event.id}>{r.version}{r.channel ? ` · ${r.channel}` : ''}{r.event.pubkey !== publisher ? ' · catalog indexer' : ''}</option>
+                  {/each}
+                </select>
+              </label>
+            {/if}
+            {#if zapAssets.length > 1}
+              <label class="release-picker">
+                <span class="muted small">Build</span>
+                <select bind:value={selectedZapAssetId}>
+                  {#each zapAssets as asset (asset.event.id)}
+                    <option value={asset.event.id}>{assetLabel(asset)}{asset.size ? ` · ${formatBytes(asset.size)}` : ''}</option>
+                  {/each}
+                </select>
+              </label>
+            {/if}
+          </div>
         {/if}
 
         {#if selectedZapRelease}
           <p class="muted small">
-            Release signed by {selectedZapRelease.event.pubkey === INDEXER ? 'the Zapstore indexer' : 'the listing signer'}.
+            Release signed by {selectedZapRelease.event.pubkey === INDEXER ? 'a catalog indexer' : 'the listing signer'}.
           </p>
           {#if selectedZapRelease.notes}
             <div class="notes" class:clamped={!showFullNotes && selectedZapRelease.notes.length > 320}>
@@ -470,15 +521,15 @@
                   <dd><a class="ext-link" href={zapApp.url} target="_blank" rel="noopener noreferrer">{hostOf(zapApp.url)} <Icon name="external" size={12} /></a></dd>
                 </div>
               {/if}
-              {#each zapAssets as asset (asset.event.id)}
+              {#if primaryAsset}
                 <div>
-                  <dt>{zapAssets.length > 1 ? `APK SHA-256 (${asset.filename || asset.platforms[0]})` : 'APK SHA-256'}</dt>
+                  <dt>APK SHA-256</dt>
                   <dd class="copy-val">
-                    <code title={asset.hash}>{shortId(asset.hash)}</code>
-                    <CopyButton text={asset.hash} class="mini-copy" label="Copy" copiedLabel="Copied" ariaLabel="Copy APK SHA-256" />
+                    <code title={primaryAsset.hash}>{shortId(primaryAsset.hash)}</code>
+                    <CopyButton text={primaryAsset.hash} class="mini-copy" label="Copy" copiedLabel="Copied" ariaLabel="Copy APK SHA-256" />
                   </dd>
                 </div>
-                {#each asset.certificates as cert (cert)}
+                {#each primaryAsset.certificates as cert (cert)}
                   <div>
                     <dt>Signing certificate</dt>
                     <dd class="copy-val">
@@ -487,16 +538,26 @@
                     </dd>
                   </div>
                 {/each}
-                {#if asset.commit}
+                {#if primaryAsset.commit}
                   <div>
                     <dt>Source commit</dt>
                     <dd class="copy-val">
-                      <code title={asset.commit}>{shortId(asset.commit)}</code>
-                      <CopyButton text={asset.commit} class="mini-copy" label="Copy" copiedLabel="Copied" ariaLabel="Copy source commit hash" />
+                      <code title={primaryAsset.commit}>{shortId(primaryAsset.commit)}</code>
+                      <CopyButton text={primaryAsset.commit} class="mini-copy" label="Copy" copiedLabel="Copied" ariaLabel="Copy source commit hash" />
                     </dd>
                   </div>
                 {/if}
-              {/each}
+                {#if primaryAsset.urls.length > 1}
+                  <div>
+                    <dt>Download mirrors</dt>
+                    <dd class="mirrors">
+                      {#each primaryAsset.urls as mirrorUrl (mirrorUrl)}
+                        <a class="ext-link" href={mirrorUrl} download={downloadName} target="_blank" rel="noopener noreferrer">{hostOf(mirrorUrl)} <Icon name="external" size={12} /></a>
+                      {/each}
+                    </dd>
+                  </div>
+                {/if}
+              {/if}
             </dl>
             {#if zapAssets.length < selectedZapRelease.assets.length}
               <p class="muted small">Some referenced files have no verified Android metadata available.</p>
@@ -504,23 +565,21 @@
           {/if}
         </div>
 
-        {#if zapAssets.length}
+        {#if primaryAsset}
+          {@const claims = [...(catalog.claims.get(primaryAsset.event.id)?.values() ?? [])]}
           <div class="apk-evidence">
             <p class="section-label">Haps evidence for this APK</p>
-            {#each zapAssets as asset (asset.event.id)}
-              {@const claims = [...(catalog.claims.get(asset.event.id)?.values() ?? [])]}
-              {#if catalog.claimStatus.get(asset.event.id) !== 'ready'}
-                <p class="muted small">Checking signed statements…</p>
-              {:else if claims.length}
-                <div class="claims">
-                  {#each claims as claim (claim.event.id)}
-                    <ClaimCard {claim} kind={classifyClaim(claim, { author: publisher })} />
-                  {/each}
-                </div>
-              {:else if zapAssets.length === 1}
-                <p class="muted small">No signed Haps audit or build evidence found for this APK yet.</p>
-              {/if}
-            {/each}
+            {#if catalog.claimStatus.get(primaryAsset.event.id) !== 'ready'}
+              <p class="muted small">Checking signed statements…</p>
+            {:else if claims.length}
+              <div class="claims">
+                {#each claims as claim (claim.event.id)}
+                  <ClaimCard {claim} kind={classifyClaim(claim, { author: publisher })} />
+                {/each}
+              </div>
+            {:else}
+              <p class="muted small">No signed Haps audit or build evidence found for this APK yet.</p>
+            {/if}
           </div>
         {/if}
       {/if}
@@ -790,10 +849,22 @@
   .release-meta .latest-version {
     margin: 0;
   }
+  .pickers {
+    display: flex;
+    align-items: center;
+    gap: 10px 16px;
+    flex-wrap: wrap;
+  }
   .release-picker {
     display: inline-flex;
     align-items: center;
     gap: 10px;
+  }
+  .mirrors {
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
   }
   select {
     max-width: 100%;

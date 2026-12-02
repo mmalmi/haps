@@ -20,4 +20,6 @@ export const DEFAULT_STARTING_POINT_NAME = 'Sirius Business Ltd'
 export const INSTALL_PATH = '/install/'
 export const CATALOG_ORIGIN = 'https://haps.iris.to'
 export const SOCIAL_ORIGIN = 'https://social.iris.to'
+export const HAPS_SOURCE_URL = 'https://git.iris.to/#/npub1xdhnr9mrv47kkrn95k6cwecearydeh8e895990n3acntwvmgk2dsdeeycm/haps'
+export const HAPS_PUBLISH_URL = `${HAPS_SOURCE_URL}/PUBLISHING.md`
 export const ZAPSTORE_RELAY = 'wss://relay.zapstore.dev'
