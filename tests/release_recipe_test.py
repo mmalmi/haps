@@ -94,7 +94,17 @@ class ReleaseRecipeTest(unittest.TestCase):
             else:
                 if not shutil.which('gio'):
                     self.skipTest('GLib desktop-entry launcher unavailable')
-                command = ['gio', 'launch', str(extracted / 'Hapstore.desktop')]
+                # Exercise a filename-backed desktop entry, as a file manager does.
+                # Older 'gio launch' creates an anonymous GDesktopAppInfo and drops %k.
+                data = root / 'Launcher profile & data'
+                data.mkdir()
+                (data / 'applications').symlink_to(extracted, target_is_directory=True)
+                env.update(XDG_DATA_HOME=str(data), XDG_CONFIG_HOME=str(root / 'config'))
+                subprocess.run(['gio', 'mime', 'text/plain', 'Hapstore.desktop'],
+                               env=env, check=True, stdout=subprocess.DEVNULL, timeout=10)
+                document = root / 'fixture.txt'
+                document.write_text('fixture\n')
+                command = ['gio', 'open', str(document)]
             subprocess.run(command, cwd=root, env=env, check=True, timeout=10)
             deadline = time.monotonic() + 5
             while not result.exists() and time.monotonic() < deadline:

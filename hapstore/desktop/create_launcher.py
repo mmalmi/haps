@@ -107,8 +107,10 @@ fi
 exit 1
 ''')
     elif target.endswith('-unknown-linux-gnu'):
-        # %k is supplied as its own argument by the file manager, including spaces.
-        command = '/bin/sh -c ' + desktop_arg('exec "$(dirname -- "$1")/haps" gui') + ' Hapstore %k'
+        # Anonymous desktop entries have no %k. Keep the sentinel so even a file
+        # argument cannot become the launch directory when the host omits %k.
+        script = 'case "$1" in /*) exec "$(dirname -- "$1")/haps" gui;; esac; exit 1'
+        command = '/bin/sh -c ' + desktop_arg(script) + ' Hapstore %k --'
         linux_entry(output, command, 'system-software-install')
     elif target.endswith('-pc-windows-msvc'):
         script = """@echo off
