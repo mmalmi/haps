@@ -1,12 +1,73 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte'
   import CopyButton from '@iris/svelte-ui/CopyButton.svelte'
   import Icon from './Icon.svelte'
   import { catalog } from '../lib/catalog.svelte'
   import type { Announcement, ReleasePointer } from '../lib/haps/model'
-  import { formatDate, shortId } from '../lib/names.svelte'
+  import { formatBytes, formatDate, shortId } from '../lib/names.svelte'
+  import {
+    downloadSingleFile,
+    loadReleaseManifest,
+    totalManifestBytes,
+    type ManifestFile,
+  } from '../lib/release-files'
 
   let { pointer, announcement }: { pointer: ReleasePointer; announcement: Announcement } = $props()
-  const state = $derived(catalog.releases.get(pointer.id) ?? { status: 'loading' as const })
+  const releaseState = $derived(catalog.releases.get(pointer.id) ?? { status: 'loading' as const })
+  const verifiedRelease = $derived(releaseState.status === 'verified' ? releaseState.release : undefined)
+
+  let files = $state.raw<ManifestFile[] | null>(null)
+  let busyFile = $state<string | null>(null)
+  let fileError = $state('')
+  let controller: AbortController | null = null
+
+  $effect(() => {
+    const payload = announcement.head.payload
+    const rel = verifiedRelease
+    controller?.abort()
+    controller = null
+    busyFile = null
+    fileError = ''
+    if (!rel) {
+      files = null
+      return
+    }
+    let cancelled = false
+    void loadReleaseManifest(payload, rel.manifest)
+      .then((list) => {
+        if (!cancelled) files = list
+      })
+      .catch(() => {
+        if (!cancelled) files = null
+      })
+    return () => {
+      cancelled = true
+    }
+  })
+
+  onDestroy(() => {
+    controller?.abort()
+  })
+
+  const totalSize = $derived(files ? totalManifestBytes(files) : 0)
+
+  async function saveOne(file: ManifestFile) {
+    if (busyFile) return
+    fileError = ''
+    busyFile = file.path
+    const next = new AbortController()
+    controller = next
+    try {
+      await downloadSingleFile(announcement.head.payload, file, next.signal)
+    } catch (e) {
+      if (!(e instanceof DOMException && e.name === 'AbortError')) {
+        fileError = e instanceof Error ? e.message : `Could not download ${file.path}.`
+      }
+    } finally {
+      if (controller === next) controller = null
+      busyFile = null
+    }
+  }
 
   /** Hashtree Git URLs open on git.iris.to; HTTPS URLs open as they are. */
   function sourceLink(git: string) {
@@ -17,17 +78,17 @@
 </script>
 
 <div class="details">
-  {#if state.status === 'loading'}
+  {#if releaseState.status === 'loading'}
     <p class="status muted"><Icon name="info" size={14} />Loading release…</p>
-  {:else if state.status === 'verified'}
+  {:else if releaseState.status === 'verified'}
     <p class="status ok">
       <Icon name="check" size={15} />
       <span>Signature verified</span>
     </p>
-  {:else if state.status === 'invalid'}
+  {:else if releaseState.status === 'invalid'}
     <p class="status bad">
       <Icon name="warning" size={15} />
-      <span>Verification failed: {state.reason}</span>
+      <span>Verification failed: {releaseState.reason}</span>
     </p>
   {:else}
     <p class="status muted">
@@ -45,15 +106,15 @@
       </dd>
     </div>
     <div><dt>Platform</dt><dd><code>{pointer.target}</code></dd></div>
-    {#if state.status === 'verified'}
-      {@const pkg = state.release.package}
-      <div><dt>Signed</dt><dd>{formatDate(state.release.event.created_at)}</dd></div>
+    {#if releaseState.status === 'verified'}
+      {@const pkg = releaseState.release.package}
+      <div><dt>Signed</dt><dd>{formatDate(releaseState.release.event.created_at)}</dd></div>
       {#if pkg.source}
         {@const link = sourceLink(pkg.source.git)}
         <div>
           <dt>Source</dt>
           <dd>
-            {#if link}<a href={link} rel="noopener noreferrer">{pkg.source.git}</a>{:else}<code>{pkg.source.git}</code>{/if}
+            {#if link}<a href={link} target="_blank" rel="noopener noreferrer">{pkg.source.git}</a>{:else}<code>{pkg.source.git}</code>{/if}
             <br /><span class="muted">commit</span> <code title={pkg.source.rev}>{pkg.source.rev}</code>
           </dd>
         </div>
@@ -78,7 +139,43 @@
           </dd>
         </div>
       {/if}
-      <div><dt>Files</dt><dd><code title={state.release.manifest}>{shortId(state.release.manifest)}</code> <span class="muted">signed file manifest</span></dd></div>
+      <div>
+        <dt>Files</dt>
+        <dd class="files-cell">
+          <div>
+            {#if files}
+              <span>{files.length} {files.length === 1 ? 'file' : 'files'} · {formatBytes(totalSize)}</span>
+              <span class="muted"> · </span>
+            {/if}
+            <code title={releaseState.release.manifest}>{shortId(releaseState.release.manifest)}</code>
+          </div>
+          {#if files?.length}
+            <details class="file-browser">
+              <summary>Browse &amp; download individual files</summary>
+              {#if fileError}<p class="file-err" role="alert">{fileError}</p>{/if}
+              <ul class="file-list">
+                {#each files as file (file.path)}
+                  <li>
+                    <span class="file-path mono" title={file.path}>{file.path}</span>
+                    <span class="file-meta">
+                      {#if file.executable}<span class="chip">exec</span>{/if}
+                      <span class="muted">{formatBytes(file.size)}</span>
+                      <button
+                        type="button"
+                        class="mini-dl"
+                        disabled={busyFile !== null}
+                        onclick={() => void saveOne(file)}
+                      >
+                        <Icon name="download" size={12} />{busyFile === file.path ? 'Saving…' : 'Save'}
+                      </button>
+                    </span>
+                  </li>
+                {/each}
+              </ul>
+            </details>
+          {/if}
+        </dd>
+      </div>
     {/if}
     <div><dt>Package head</dt><dd>Signed {formatDate(announcement.event.created_at)} · <code title={announcement.event.id}>{shortId(announcement.event.id)}</code></dd></div>
   </dl>
@@ -143,6 +240,74 @@
     border-radius: 6px;
     padding: 2px 8px;
     font-size: 12px;
+  }
+  .files-cell {
+    display: grid;
+    gap: 8px;
+  }
+  .file-browser summary {
+    cursor: pointer;
+    color: var(--accent);
+    font-size: 12px;
+  }
+  .file-browser summary:hover {
+    text-decoration: underline;
+  }
+  .file-err {
+    margin: 8px 0 0;
+    color: var(--danger-text);
+    font-size: 12px;
+  }
+  .file-list {
+    list-style: none;
+    margin: 8px 0 0;
+    padding: 4px 10px;
+    max-height: 280px;
+    overflow-y: auto;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--surface);
+    display: grid;
+  }
+  .file-list li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--line);
+    font-size: 12px;
+  }
+  .file-list li:last-child {
+    border-bottom: 0;
+  }
+  .file-path {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .file-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex: 0 0 auto;
+  }
+  .mini-dl {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    border: 1px solid var(--line);
+    background: transparent;
+    color: var(--text-muted);
+    border-radius: 6px;
+    padding: 2px 8px;
+    font-size: 11px;
+  }
+  .mini-dl:hover:not(:disabled) {
+    border-color: var(--control-border);
+    color: var(--text);
+    background: var(--control-hover);
   }
   @media (max-width: 560px) {
     dl > div {

@@ -7,7 +7,8 @@ import type { Event } from 'nostr-tools/pure'
 import { BLOB_SERVERS } from '../config'
 import { parseCid } from '../haps/validate'
 
-const MAX_BLOCK = 2 * 1024 * 1024
+const MAX_BLOCK = 4 * 1024 * 1024
+const MAX_CACHE_BLOCK = 256 * 1024
 const MAX_METADATA = 8 * 1024 * 1024
 const CACHE_LIMIT = 2048
 const BLOB_CACHE_NAME = 'haps-blobs-v1'
@@ -44,6 +45,7 @@ async function readCachedBlock(hex: string): Promise<Uint8Array | null> {
 }
 
 function writeCachedBlock(hex: string, data: Uint8Array) {
+  if (data.byteLength > MAX_CACHE_BLOCK) return
   void openBlobCache().then((cache) => {
     if (!cache) return
     const copy = new Uint8Array(data.byteLength)
