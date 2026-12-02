@@ -1042,6 +1042,9 @@ and no identity is created just to download a package.
 a loopback HTTP endpoint; otherwise the configured server port is used.
 `HTREE_PREFER_LOCAL_DAEMON=0` skips the daemon. `HTREE_LOCAL_DAEMON_ONLY=1` disables
 external fallback. `NOSTR_RELAYS` overrides standalone relays (comma-separated).
+When the shared configuration keeps Hashtree's default relays, Haps also uses
+`vault.iris.to`, `relay.primal.net` and `relay.damus.io`, which carry package heads.
+An explicit `NOSTR_RELAYS` or a customized relay list is used as given.
 
 Haps keeps verified download caches and installed/rollback files in its own data
 directory. Daemon cache eviction is safe: Haps retains the bytes it needs and never
@@ -1126,6 +1129,8 @@ use newest timestamp/lowest-event-ID ordering. Connections are shared across
 discovery, trust, and feedback queries. EOSE ends a relay's current response,
 not a mandatory waiting period or proof of global completeness. Unavailable
 sources are reported; a quiet relay cannot establish that a package does not exist.
+After all relays but one have answered, the last relay gets one more second, so a
+relay that never sends EOSE does not hold each lookup until its deadline.
 Index reads share the lookup's short response deadline (three seconds by default),
 including their background reader. A stalled index cannot keep a command waiting
 for the longer package-download timeout; verified results from other sources remain usable.

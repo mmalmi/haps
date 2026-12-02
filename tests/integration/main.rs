@@ -32,6 +32,7 @@ mod publish;
 mod repair_publication;
 mod search_stream;
 mod security_and_perf;
+mod silent_relay;
 mod social_persistence;
 mod social_policy;
 mod source_build;

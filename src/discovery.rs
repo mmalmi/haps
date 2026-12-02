@@ -682,6 +682,35 @@ fn copy_blocks(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Public relays that commonly carry package heads and releases. Hashtree's
+/// shared defaults do not, so a fresh install could not resolve a
+/// publisher-qualified package. Records stay verified against their signers.
+pub const PACKAGE_RELAYS: &[&str] = &[
+    "wss://vault.iris.to",
+    "wss://relay.primal.net",
+    "wss://relay.damus.io",
+];
+
+/// Extend Hashtree's unchanged default relay set with package relays. An
+/// explicit `NOSTR_RELAYS` or a customized relay list is used as given.
+pub fn package_relays(configured: Vec<String>, explicit: bool) -> Vec<String> {
+    if explicit
+        || configured
+            .iter()
+            .map(String::as_str)
+            .ne(hashtree_config::DEFAULT_RELAYS.iter().copied())
+    {
+        return configured;
+    }
+    let mut relays = configured;
+    for relay in PACKAGE_RELAYS {
+        if !relays.iter().any(|known| known == relay) {
+            relays.push((*relay).to_owned());
+        }
+    }
+    relays
+}
+
 /// Reuse the shared daemon when available, respecting its local-only setting.
 pub async fn relay_bus(home: &Path) -> Result<RelayEventBus> {
     let config = hashtree_client::ClientConfig::from_env()?;
@@ -690,7 +719,7 @@ pub async fn relay_bus(home: &Path) -> Result<RelayEventBus> {
         vec![format!("{}/ws", daemon.replacen("http://", "ws://", 1))]
     } else {
         ensure!(!config.local_only, "local Hashtree daemon is unavailable");
-        config.relays
+        package_relays(config.relays, std::env::var_os("NOSTR_RELAYS").is_some())
     };
     // Discovery, social trust, feedback and comments in one command share the
     // same connections. A silent relay must not add another connection wait to
@@ -733,4 +762,26 @@ pub async fn relay_bus(home: &Path) -> Result<RelayEventBus> {
     .await;
     buses.lock().await.insert(relays, bus.clone());
     Ok(bus)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn package_relays_extend_only_unchanged_hashtree_defaults() {
+        let defaults: Vec<String> = hashtree_config::DEFAULT_RELAYS
+            .iter()
+            .map(|relay| relay.to_string())
+            .collect();
+        let relays = package_relays(defaults.clone(), false);
+        assert_eq!(&relays[..defaults.len()], &defaults[..]);
+        for relay in PACKAGE_RELAYS {
+            assert_eq!(relays.iter().filter(|known| known == relay).count(), 1);
+        }
+        // NOSTR_RELAYS and a customized relay list are explicit choices.
+        assert_eq!(package_relays(defaults.clone(), true), defaults);
+        let custom = vec!["wss://relay.example".to_string()];
+        assert_eq!(package_relays(custom.clone(), false), custom);
+    }
 }
