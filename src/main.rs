@@ -1209,7 +1209,7 @@ async fn direct_candidates(
     deadline: tokio::time::Instant,
     selection: Option<PackageSelection<'_>>,
     observed: &ObservedLatest,
-) -> Result<Vec<Candidate>> {
+) -> Result<(Vec<Candidate>, bool)> {
     let discovery = Discovery::open(home)?;
     let announcements = discovery.announcements(None).await?;
     let cached: BTreeMap<_, _> = discovery
@@ -1315,17 +1315,22 @@ async fn direct_candidates(
         })
         .buffer_unordered(8);
     let mut found = Vec::new();
+    let mut available = false;
     while let Ok(Some((identity, result))) =
         tokio::time::timeout_at(deadline, responses.next()).await
     {
         match result {
-            Ok(releases) => found.extend(releases),
+            Ok(releases) => {
+                // A verified, readable head also proves a requested ID/target was absent.
+                available = true;
+                found.extend(releases);
+            }
             Err(error) => eprintln!(
                 "Package {identity} unavailable or invalid; results may be incomplete: {error:#}"
             ),
         }
     }
-    Ok(found)
+    Ok((found, available))
 }
 
 async fn candidates(
@@ -1348,11 +1353,18 @@ async fn candidates_matching(
     // on a cold connection. Allow those round trips to finish without extending
     // browsing's short response budget. Both return as soon as reads complete;
     // one absolute deadline still bounds direct heads and queued catalogs.
-    let budget = if selection.is_some() { 10 } else { 3 };
+    let budget = if selection
+        .is_some_and(|selected| selected.identity.contains('/') || selected.version.is_some())
+    {
+        10
+    } else {
+        3
+    };
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(budget);
     let observed = ObservedLatest::default();
-    let mut found = direct_candidates(home, query, package, deadline, selection, &observed).await?;
-    let mut available = usize::from(!found.is_empty());
+    let (mut found, direct_available) =
+        direct_candidates(home, query, package, deadline, selection, &observed).await?;
+    let mut available = usize::from(direct_available);
     let mut seen: BTreeMap<_, _> = found
         .iter()
         .map(|c| (c.release.coordinate(), c.release.event.id))
