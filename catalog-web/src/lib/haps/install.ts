@@ -3,7 +3,7 @@
 // selects the version, and `--release` requires that exact signed release event,
 // which also fixes the platform. Haps still applies its signature, warning,
 // mute and audit checks locally when the command runs.
-import { npubEncode } from 'nostr-tools/nip19'
+import { noteEncode, npubEncode } from 'nostr-tools/nip19'
 import type { Version } from './semver'
 import { ensure, isCanonicalEventId, safeName } from './validate'
 
@@ -23,7 +23,7 @@ export function installCommand({ publisher, name, version, releaseId }: InstallS
   // Strict SemVer has no shell metacharacters; refuse anything else outright.
   ensure(SAFE_VERSION.test(raw), 'version cannot be used in a command')
   ensure(isCanonicalEventId(releaseId), 'release must be a canonical event ID')
-  return `haps install ${npubEncode(publisher)}/${name} --version ${raw} --release ${releaseId}`
+  return `haps install ${npubEncode(publisher)}/${name} --version ${raw} --release ${noteEncode(releaseId)}`
 }
 
 export function packagePath(publisher: string, name: string) {

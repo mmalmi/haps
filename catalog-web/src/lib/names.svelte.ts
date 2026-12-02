@@ -1,9 +1,10 @@
-import { npubEncode } from 'nostr-tools/nip19'
+import { noteEncode, npubEncode } from 'nostr-tools/nip19'
 import { getProfileDisplayName } from '@iris/svelte-ui/profile'
 import { catalog } from './catalog.svelte'
 import { DEFAULT_STARTING_POINT, DEFAULT_STARTING_POINT_NAME, SOCIAL_ORIGIN } from './config'
 
 const npubCache = new Map<string, string>()
+const noteCache = new Map<string, string>()
 
 export function npub(pubkey: string) {
   let encoded = npubCache.get(pubkey)
@@ -12,6 +13,21 @@ export function npub(pubkey: string) {
     npubCache.set(pubkey, encoded)
   }
   return encoded
+}
+
+export function noteId(eventId: string) {
+  if (!/^[0-9a-f]{64}$/.test(eventId)) return eventId
+  let encoded = noteCache.get(eventId)
+  if (!encoded) {
+    encoded = noteEncode(eventId)
+    noteCache.set(eventId, encoded)
+  }
+  return encoded
+}
+
+export function shortNoteId(eventId: string) {
+  const value = noteId(eventId)
+  return value.length > 20 ? `${value.slice(0, 11)}…${value.slice(-6)}` : value
 }
 
 export function shortNpub(pubkey: string) {

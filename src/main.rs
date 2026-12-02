@@ -1058,7 +1058,7 @@ fn select_discussion(
         c.release.identity() == normalized || c.release.data.package.name == normalized
     };
     if let Some(id) = release {
-        let id = EventId::from_hex(id)?;
+        let id = EventId::parse(id)?;
         return candidates
             .into_iter()
             .find(|c| c.release.event.id == id && matches(c))
@@ -2677,7 +2677,7 @@ async fn execute(mut cli: Cli) -> Result<u8> {
                 !note.trim().is_empty(),
                 "describe your finding or checked work with --note"
             );
-            let release_id = if let Ok(id) = EventId::from_hex(&release) {
+            let release_id = if let Ok(id) = EventId::parse(&release) {
                 ensure!(
                     version.is_none(),
                     "--version is only used with a package name"
@@ -2768,7 +2768,7 @@ async fn execute(mut cli: Cli) -> Result<u8> {
             )
             .await?;
             let mut comments = load_comments(&home)?;
-            let parent = reply_to.as_deref().map(EventId::from_hex).transpose()?;
+            let parent = reply_to.as_deref().map(EventId::parse).transpose()?;
             let parent = parent
                 .map(|id| {
                     comments

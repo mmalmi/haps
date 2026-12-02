@@ -3,7 +3,7 @@
   import Identity from './Identity.svelte'
   import { installCommand } from '../lib/haps/install'
   import { platformName } from '../lib/haps/platforms'
-  import { shortId } from '../lib/names.svelte'
+  import { noteId, shortNoteId } from '../lib/names.svelte'
 
   let {
     publisher,
@@ -24,7 +24,7 @@
   </div>
   <dl class="selects">
     <div><dt>Publisher</dt><dd><Identity pubkey={publisher} size={20} actions /></dd></div>
-    <div><dt>Release</dt><dd><span class="mono" title={releaseId}>{shortId(releaseId)}</span> · {version} · {platformName(target)}</dd></div>
+    <div><dt>Release</dt><dd><span class="mono" title={noteId(releaseId)}>{shortNoteId(releaseId)}</span> · {version} · {platformName(target)}</dd></div>
   </dl>
 </div>
 

@@ -4,7 +4,7 @@
   import Icon from './Icon.svelte'
   import { catalog } from '../lib/catalog.svelte'
   import type { Announcement, ReleasePointer } from '../lib/haps/model'
-  import { formatBytes, formatDate, shortId } from '../lib/names.svelte'
+  import { formatBytes, formatDate, noteId, shortId, shortNoteId } from '../lib/names.svelte'
   import {
     downloadSingleFile,
     loadReleaseManifest,
@@ -101,8 +101,8 @@
     <div>
       <dt>Release event</dt>
       <dd class="id">
-        <code title={pointer.id}>{shortId(pointer.id)}</code>
-        <CopyButton text={pointer.id} class="mini-copy" label="Copy" copiedLabel="Copied" ariaLabel="Copy release event ID" />
+        <code title={noteId(pointer.id)}>{shortNoteId(pointer.id)}</code>
+        <CopyButton text={noteId(pointer.id)} class="mini-copy" label="Copy" copiedLabel="Copied" ariaLabel="Copy release event ID" />
       </dd>
     </div>
     <div><dt>Platform</dt><dd><code>{pointer.target}</code></dd></div>
@@ -134,7 +134,7 @@
           <dt>Dependencies</dt>
           <dd>
             {#each pkg.dependencies as dep (dep.release)}
-              <div><code>{dep.package}</code> <span class="muted">release</span> <code title={dep.release}>{shortId(dep.release)}</code></div>
+              <div><code>{dep.package}</code> <span class="muted">release</span> <code title={noteId(dep.release)}>{shortNoteId(dep.release)}</code></div>
             {/each}
           </dd>
         </div>
@@ -177,7 +177,7 @@
         </dd>
       </div>
     {/if}
-    <div><dt>Package head</dt><dd>Signed {formatDate(announcement.event.created_at)} · <code title={announcement.event.id}>{shortId(announcement.event.id)}</code></dd></div>
+    <div><dt>Package head</dt><dd>Signed {formatDate(announcement.event.created_at)} · <code title={noteId(announcement.event.id)}>{shortNoteId(announcement.event.id)}</code></dd></div>
   </dl>
 </div>
 

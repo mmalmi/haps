@@ -1,4 +1,4 @@
-import { npubEncode } from 'nostr-tools/nip19'
+import { noteEncode, npubEncode } from 'nostr-tools/nip19'
 import { describe, expect, it } from 'vitest'
 import { classifyClaim, type Claim, type Evidence } from '../src/lib/haps/claims'
 import { installCommand, releasePath } from '../src/lib/haps/install'
@@ -39,9 +39,9 @@ describe('validation', () => {
 })
 
 describe('install command', () => {
-  it('selects the publisher, version and exact release', () => {
+  it('selects the publisher, version and exact release in note1 bech32 format', () => {
     expect(installCommand({ publisher: A, name: 'iris-chat', version: '1.2.3', releaseId: ID })).toBe(
-      `haps install ${npubEncode(A)}/iris-chat --version 1.2.3 --release ${ID}`,
+      `haps install ${npubEncode(A)}/iris-chat --version 1.2.3 --release ${noteEncode(ID)}`,
     )
   })
   it('refuses anything that is not a safe selection', () => {
