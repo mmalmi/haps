@@ -18,21 +18,21 @@
 
 <div class="details">
   {#if state.status === 'loading'}
-    <p class="status muted"><Icon name="info" size={14} />Fetching the signed release from Hashtree…</p>
+    <p class="status muted"><Icon name="info" size={14} />Loading release…</p>
   {:else if state.status === 'verified'}
     <p class="status ok">
       <Icon name="check" size={15} />
-      <span>Signature verified. This release event is signed by the publisher and matches their package head.</span>
+      <span>Signature verified</span>
     </p>
   {:else if state.status === 'invalid'}
     <p class="status bad">
       <Icon name="warning" size={15} />
-      <span>This release failed verification: {state.reason}. Do not install it.</span>
+      <span>Verification failed: {state.reason}</span>
     </p>
   {:else}
     <p class="status muted">
       <Icon name="info" size={14} />
-      <span>The signed release could not be fetched right now. The package head still names it, and Haps verifies it before installing.</span>
+      <span>Release unavailable right now</span>
     </p>
   {/if}
 

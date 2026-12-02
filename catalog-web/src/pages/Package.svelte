@@ -82,7 +82,6 @@
           {others.length === 1 ? 'Another publisher also uses' : `${others.length} other publishers also use`} the name
           <code>{name}</code>:
           {#each others as other, i (other.author)}{#if i}, {/if}<a href={packagePath(other.author, name)}>{displayName(other.author)}</a>{/each}.
-          Haps identifies a package by its publisher and name, so install commands here always include the publisher.
         </span>
       </p>
     {/if}
@@ -115,7 +114,6 @@
         </li>
       {/each}
     </ul>
-    <p class="muted small">The package head lists recent releases for each platform, signed {new Date(announcement.event.created_at * 1000).toLocaleDateString()}.</p>
   </section>
 {/if}
 
@@ -207,8 +205,5 @@
     display: inline-flex;
     gap: 6px;
     margin-left: auto;
-  }
-  .small {
-    font-size: 12px;
   }
 </style>

@@ -4,6 +4,7 @@
   import Statements from '../components/Statements.svelte'
   import { catalog } from '../lib/catalog.svelte'
   import { displayName } from '../lib/names.svelte'
+  import { hapsListing } from '../lib/listing'
 
   let { publisher }: { publisher: string } = $props()
   $effect(() => {
@@ -29,7 +30,7 @@
 <section>
   <p class="section-label">Packages</p>
   {#each packages as announcement (announcement.event.id)}
-    <PackageCard {announcement} />
+    <PackageCard item={hapsListing(announcement)} />
   {:else}
     <p class="muted">{loaded ? 'No Haps packages from this publisher were found.' : 'Reading signed package heads…'}</p>
   {/each}

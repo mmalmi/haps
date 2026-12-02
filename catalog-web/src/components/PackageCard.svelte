@@ -2,16 +2,12 @@
   import Identity from './Identity.svelte'
   import PackageTile from './PackageTile.svelte'
   import Platforms from './Platforms.svelte'
-  import { latestGroup } from '../lib/catalog.svelte'
-  import { packagePath } from '../lib/haps/install'
-  import type { Announcement } from '../lib/haps/model'
+  import type { Listing } from '../lib/listing'
   import { social } from '../lib/social.svelte'
   import { DEFAULT_STARTING_POINT_NAME } from '../lib/config'
 
-  let { announcement, sameName = 0 }: { announcement: Announcement; sameName?: number } = $props()
-  const latest = $derived(latestGroup(announcement))
-  const href = $derived(packagePath(announcement.author, announcement.name))
-  const relation = $derived(social.relationship(announcement.author))
+  let { item, sameName = 0 }: { item: Listing; sameName?: number } = $props()
+  const relation = $derived(social.relationship(item.author))
   const chip = $derived.by(() => {
     const viewer = !social.isDefaultRoot
     if (relation.muted) return { tone: 'danger', text: viewer ? 'You muted the publisher' : 'Muted publisher' }
@@ -26,18 +22,19 @@
 </script>
 
 <article class="card">
-  <PackageTile author={announcement.author} name={announcement.name} />
+  <PackageTile author={item.author} name={item.name} src={item.icon} />
   <div class="body">
-    <h3><a class="stretched" {href}>{announcement.name}</a></h3>
-    <p class="description">{announcement.head.description || 'No description.'}</p>
+    <h3><a class="stretched" href={item.href}>{item.name}</a></h3>
+    {#if item.description}<p class="description">{item.description}</p>{/if}
     <div class="meta">
-      <span class="version mono">{latest.version.raw}</span>
-      <Platforms targets={latest.pointers.map((p) => p.target)} />
+      {#if item.version}<span class="version mono">{item.version}</span>{/if}
+      <Platforms targets={item.targets} />
     </div>
     <div class="by">
       <span class="by-label">by</span>
-      <Identity pubkey={announcement.author} size={22} showKey={false} />
+      <Identity pubkey={item.author} size={22} showKey={false} />
       {#if chip}<span class={`chip ${chip.tone}`}>{chip.text}</span>{/if}
+      {#if item.source === 'zapstore'}<span class="chip" title="Listed on Zapstore. Haps does not install it.">Zapstore</span>{/if}
       {#if sameName}<span class="chip" title="Package names belong to publishers. Check the publisher before installing.">{sameName + 1} publishers use this name</span>{/if}
     </div>
   </div>
@@ -73,6 +70,11 @@
     margin: 0 0 10px;
     color: var(--text-muted);
     font-size: 14px;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
   }
   .meta {
     display: flex;

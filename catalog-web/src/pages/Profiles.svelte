@@ -79,10 +79,6 @@
 
 <section class="profiles">
   <h1>Profiles</h1>
-  <p class="muted lead">
-    Sign in to see how publishers, auditors and warnings relate to the people you follow. Haps apps only reads your
-    public key; it signs and publishes nothing.
-  </p>
 
   {#if sorted.length}
     <ul class="list">
@@ -131,7 +127,6 @@
       <form class="secret" onsubmit={addSecret}>
         <label for="nsec">Add profile with secret key</label>
         <input id="nsec" type="password" bind:value={secret} placeholder="nsec1…" autocomplete="off" spellcheck="false" />
-        <p class="muted small">Stored only in this browser. Use a key made for this, not your main one, unless you trust this device.</p>
         {#if secretError}<p class="error" role="alert">{secretError}</p>{/if}
         <div class="secret-actions">
           <button type="button" class="ghost" onclick={() => { showSecret = false; secret = ''; secretError = '' }}>Cancel</button>
@@ -156,11 +151,6 @@
     margin: 0 0 8px;
     font-size: 32px;
     letter-spacing: -1px;
-  }
-  .lead {
-    margin: 0 0 24px;
-    font-size: 14px;
-    line-height: 1.55;
   }
   .list {
     list-style: none;

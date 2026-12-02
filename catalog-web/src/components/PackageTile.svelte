@@ -3,10 +3,12 @@
   // in the publisher key: two publishers' "iris-chat" never look identical.
   import { catalog, packageKey } from '../lib/catalog.svelte'
 
-  let { author, name, size = 52 }: { author: string; name: string; size?: number } = $props()
+  let { author, name, size = 52, src }: { author: string; name: string; size?: number; src?: string } = $props()
   const key = $derived(packageKey(author, name))
-  const icon = $derived(catalog.icons.get(key))
+  let failed = $state(false)
+  const icon = $derived(src && !failed ? src : catalog.icons.get(key))
   $effect(() => {
+    if (src) return
     const announcement = catalog.packages.get(key)
     if (announcement) void catalog.loadIcon(announcement)
   })
@@ -15,11 +17,20 @@
     for (const c of `${author}/${name}`) h = (h * 31 + c.charCodeAt(0)) >>> 0
     return h % 360
   })
-  const letter = $derived(name.replace(/[^a-z0-9]/g, '').charAt(0).toUpperCase() || '?')
+  const letter = $derived(name.replace(/[^a-z0-9]/gi, '').charAt(0).toUpperCase() || '?')
 </script>
 
 {#if icon}
-  <img class="logo" src={icon} alt="" width={size} height={size} style={`width:${size}px;height:${size}px`} />
+  <img
+    class="logo"
+    src={icon}
+    alt=""
+    width={size}
+    height={size}
+    style={`width:${size}px;height:${size}px`}
+    loading="lazy"
+    referrerpolicy="no-referrer"
+    onerror={() => (failed = true)} />
 {:else}
 <span
   class="tile"

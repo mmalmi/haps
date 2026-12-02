@@ -6,17 +6,22 @@ const OS_NAMES: [test: (t: string) => boolean, os: string][] = [
   [(t) => t.endsWith('-apple-darwin'), 'macOS'],
   [(t) => t.includes('-linux-'), 'Linux'],
   [(t) => t.endsWith('-windows-msvc') || t.endsWith('-windows-gnu'), 'Windows'],
+  [(t) => t.startsWith('android-'), 'Android'],
 ]
 
-export type OsFamily = 'macOS' | 'Linux' | 'Windows' | 'Other'
+export type OsFamily = 'macOS' | 'Linux' | 'Windows' | 'Android' | 'Other'
+
+// Android ABIs as Zapstore lists them, such as android-arm64-v8a.
+const ANDROID_ABI: Record<string, string> = { 'arm64-v8a': 'ARM64', 'armeabi-v7a': 'ARM', x86_64: 'x86-64', x86: 'x86' }
 
 export function osFamily(target: string): OsFamily {
   return (OS_NAMES.find(([test]) => test(target))?.[1] as OsFamily | undefined) ?? 'Other'
 }
 
 export function architecture(target: string) {
-  const arch = target.split('-')[0]
   const os = osFamily(target)
+  if (os === 'Android') return ANDROID_ABI[target.slice(8)] ?? target.slice(8)
+  const arch = target.split('-')[0]
   if (arch === 'aarch64') return os === 'macOS' ? 'Apple silicon' : 'ARM64'
   if (arch === 'x86_64') return os === 'macOS' ? 'Intel' : 'x86-64'
   return arch
@@ -29,7 +34,7 @@ export function platformName(target: string) {
   return `${os} · ${architecture(target)}${libc}`
 }
 
-const ORDER: OsFamily[] = ['macOS', 'Linux', 'Windows', 'Other']
+const ORDER: OsFamily[] = ['macOS', 'Linux', 'Windows', 'Android', 'Other']
 export function comparePlatforms(a: string, b: string) {
   return ORDER.indexOf(osFamily(a)) - ORDER.indexOf(osFamily(b)) || a.localeCompare(b)
 }

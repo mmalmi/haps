@@ -1,10 +1,8 @@
 <script lang="ts">
   import CopyButton from '@iris/svelte-ui/CopyButton.svelte'
-  import Icon from './Icon.svelte'
   import { installCommand } from '../lib/haps/install'
   import { platformName } from '../lib/haps/platforms'
   import { npub, shortId } from '../lib/names.svelte'
-  import { INSTALL_PATH } from '../lib/config'
 
   let {
     publisher,
@@ -27,14 +25,6 @@
     <div><dt>Publisher</dt><dd class="mono" title={npub(publisher)}>{npub(publisher)}</dd></div>
     <div><dt>Release</dt><dd><span class="mono" title={releaseId}>{shortId(releaseId)}</span> · {version} · {platformName(target)}</dd></div>
   </dl>
-  <p class="fine">
-    <Icon name="info" size={13} />
-    <span>
-      This command installs only this signed release. Haps checks the signature, file hashes, warnings and audits on
-      your computer first. With no audit from your network, it offers to review the source before installing.
-      <a href={INSTALL_PATH}>Get Haps</a> if you do not have it yet.
-    </span>
-  </p>
 </div>
 
 <style>
@@ -99,19 +89,6 @@
   }
   dd.mono {
     font-size: 12px;
-  }
-  .fine {
-    display: flex;
-    gap: 8px;
-    margin: 0;
-    font-size: 13px;
-    color: var(--text-muted);
-  }
-  .fine :global(.icon) {
-    margin-top: 4px;
-  }
-  .fine a {
-    color: var(--accent);
   }
   @media (max-width: 640px) {
     .command {

@@ -1,29 +1,38 @@
 <script lang="ts">
-  import ZapstoreList from '../components/ZapstoreList.svelte'
+  import { onDestroy, untrack } from 'svelte'
   import Icon from '../components/Icon.svelte'
   import PackageCard from '../components/PackageCard.svelte'
-  import { catalog, latestGroup } from '../lib/catalog.svelte'
+  import { catalog } from '../lib/catalog.svelte'
   import { osFamily, type OsFamily } from '../lib/haps/platforms'
+  import { ListPresentation } from '../lib/list-presentation.svelte'
+  import { hapsListing, zapstoreListing } from '../lib/listing'
   import { inNetwork } from '../lib/relationships'
   import { router } from '../lib/router.svelte'
   import { social } from '../lib/social.svelte'
+  import { ZapstoreListing } from '../lib/zapstore-list.svelte'
 
   void catalog.loadIndex()
+  const zapstore = new ZapstoreListing()
 
   let query = $state(router.url.searchParams.get('q') ?? '')
-  const os = $derived((router.url.searchParams.get('os') ?? '') as OsFamily | 'Android' | '')
+  const os = $derived((router.url.searchParams.get('os') ?? '') as OsFamily | '')
   const FILTERS = ['macOS', 'Linux', 'Windows', 'Android'] as const
+  const android = $derived(!os || os === 'Android')
 
   $effect(() => {
     const value = query.trim()
     if ((router.url.searchParams.get('q') ?? '') !== value) router.setParam('q', value || null)
   })
+  $effect(() => {
+    if (android) zapstore.search(query)
+  })
 
-  const all = $derived([...catalog.packages.values()])
-  const publishers = $derived(new Set(all.map((a) => a.author)))
+  const announcements = $derived([...catalog.packages.values()])
+  const items = $derived([...announcements.map(hapsListing), ...(android ? zapstore.apps.map(zapstoreListing) : [])])
+  const publishers = $derived(new Set(items.map((item) => item.author)))
   const byName = $derived.by(() => {
     const counts = new Map<string, number>()
-    for (const a of all) counts.set(a.name, (counts.get(a.name) ?? 0) + 1)
+    for (const a of announcements) counts.set(a.name, (counts.get(a.name) ?? 0) + 1)
     return counts
   })
 
@@ -32,30 +41,68 @@
     void catalog.loadProfiles(publishers)
   })
 
-  // Same matching as `haps search`: every term appears in the name or description.
-  const results = $derived.by(() => {
+  // Haps packages match as `haps search` does: every term in the name or
+  // description. Zapstore's relay already searched its listings.
+  const ranked = $derived.by(() => {
     const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
     void social.version
-    return all
-      .filter((a) => {
-        const text = `${a.name} ${a.head.description}`.toLowerCase()
-        return terms.every((t) => text.includes(t))
-      })
-      .filter((a) => !os || latestGroup(a).pointers.some((p) => osFamily(p.target) === os))
-      .map((a) => ({ a, near: inNetwork(social.relationship(a.author)) ? 0 : 1 }))
-      .sort((x, y) => x.near - y.near || x.a.name.localeCompare(y.a.name) || y.a.event.created_at - x.a.event.created_at)
-      .map((x) => x.a)
+    return items
+      .filter((item) => item.source === 'zapstore' || terms.every((t) => `${item.name} ${item.description}`.toLowerCase().includes(t)))
+      .filter((item) => !os || item.targets.some((t) => osFamily(t) === os))
+      .map((item) => ({ item, near: inNetwork(social.relationship(item.author)) ? 0 : 1 }))
+      .sort((x, y) => x.near - y.near || y.item.updatedAt - x.item.updatedAt || x.item.key.localeCompare(y.item.key))
+      .map((x) => x.item)
   })
+  const byKey = $derived(new Map(ranked.map((item) => [item.key, item])))
+  const settling = $derived(catalog.indexStatus !== 'ready' || social.status !== 'ready' || (android && zapstore.status === 'loading'))
+
+  let list = $state<HTMLElement>()
+  /** Cards that start above the bottom of the viewport. */
+  function viewportSlots() {
+    if (!list || document.hidden) return 0
+    const cards = list.children
+    let start = 0
+    let end = cards.length
+    while (start < end) {
+      const middle = (start + end) >> 1
+      if (cards[middle].getBoundingClientRect().top < innerHeight) start = middle + 1
+      else end = middle
+    }
+    return start
+  }
+  const presentation = new ListPresentation(viewportSlots)
+  const shown = $derived(presentation.ids.map((key) => byKey.get(key)).filter((item) => item !== undefined))
+
+  $effect(() => {
+    const scope = `${os}\n${query.trim()}`
+    const keys = ranked.map((item) => item.key)
+    const loading = settling
+    untrack(() => presentation.update(scope, keys, loading))
+  })
+  $effect(() => {
+    if (!list) return
+    const observer = new ResizeObserver(presentation.viewportChanged)
+    observer.observe(list)
+    return () => observer.disconnect()
+  })
+  onDestroy(() => {
+    zapstore.destroy()
+    presentation.destroy()
+  })
+
+  function showUpdated() {
+    presentation.reveal()
+    if (list && list.getBoundingClientRect().top < 0) scrollTo({ top: scrollY + list.getBoundingClientRect().top - 100 })
+  }
 </script>
 
+<svelte:window onscroll={presentation.viewportChanged} onresize={presentation.viewportChanged} />
+
+<h1 class="visually-hidden">Apps</h1>
 <section class="hero">
-  <h1>Native apps with<br /> <em>visible</em> trust.</h1>
-  <p class="intro">
-    Browse signed desktop and Android releases. See who listed an app, which files a release includes, and what auditors in your network have reported.
-  </p>
   <label class="search">
     <Icon name="search" size={18} />
-    <span class="visually-hidden">Search packages</span>
+    <span class="visually-hidden">Search apps</span>
     <input type="search" bind:value={query} placeholder="Search apps" autocomplete="off" spellcheck="false" />
   </label>
   <div class="filters" role="group" aria-label="Platform">
@@ -66,52 +113,32 @@
   </div>
 </section>
 
-{#if os !== 'Android'}
-<section aria-live="polite">
-  <p class="summary muted">
-    {#if catalog.indexStatus !== 'ready' && all.length === 0}
-      Reading signed package heads…
-    {:else}
-      {results.length} of {all.length} Haps packages · {publishers.size} publishers
-      {#if catalog.indexStatus !== 'ready'}· still loading{/if}
-    {/if}
+<section>
+  <p class="summary muted" role="status">
+    {#if !presentation.painted || (!shown.length && settling)}Loading…{:else}{shown.length} {shown.length === 1 ? 'app' : 'apps'}{/if}
   </p>
-  {#each results as announcement (announcement.event.id)}
-    <PackageCard {announcement} sameName={(byName.get(announcement.name) ?? 1) - 1} />
-  {:else}
-    {#if catalog.indexStatus === 'ready'}
-      <p class="empty">No Haps packages match. Try another search or platform.</p>
-    {/if}
-  {/each}
-  <p class="note muted">
-    Anyone can publish. Packages from publishers in {social.isDefaultRoot ? "Haps' default network" : 'your network'} are
-    listed first. Check the publisher and audits before installing.
-  </p>
+  {#if presentation.pending}
+    <button class="updated" onclick={showUpdated}>Show updated list</button>
+  {/if}
+  <div class="list" bind:this={list}>
+    {#each shown as item (item.key)}
+      <PackageCard {item} sameName={item.source === 'haps' ? (byName.get(item.name) ?? 1) - 1 : 0} />
+    {/each}
+  </div>
+  {#if presentation.painted && !shown.length && !settling}
+    <p class="empty">No apps match.</p>
+  {/if}
+  {#if android && zapstore.status === 'error'}
+    <p class="muted small">Zapstore is unavailable. <button class="secondary" onclick={() => zapstore.retry()}>Retry</button></p>
+  {:else if android && zapstore.more && presentation.painted}
+    <button class="secondary more" onclick={() => zapstore.showMore()} disabled={zapstore.status === 'loading'}>Show more</button>
+  {/if}
 </section>
-{/if}
-{#if !os || os === 'Android'}<ZapstoreList {query} />{/if}
 
 <style>
   .hero {
-    padding: 36px 0 28px;
+    padding: 28px 0 16px;
     max-width: 720px;
-  }
-  h1 {
-    font-size: clamp(40px, 6vw, 64px);
-    line-height: 1.04;
-    letter-spacing: -2.6px;
-    margin: 0 0 18px;
-    font-weight: 650;
-  }
-  h1 em {
-    font-style: normal;
-    color: var(--accent);
-  }
-  .intro {
-    color: var(--text-muted);
-    font-size: 16px;
-    margin: 0 0 26px;
-    max-width: 600px;
   }
   .search {
     display: flex;
@@ -159,9 +186,26 @@
     padding: 30px 0;
     color: var(--text-muted);
   }
-  .note {
-    border-top: 1px solid var(--line);
-    padding-top: 18px;
+  .updated {
+    position: fixed;
+    z-index: 5;
+    bottom: max(20px, env(safe-area-inset-bottom));
+    left: 50%;
+    transform: translateX(-50%);
+    border: 1px solid var(--accent);
+    background: var(--surface);
+    color: var(--accent);
+    border-radius: 999px;
+    padding: 7px 16px;
+    font-size: 13px;
+    font-weight: 600;
+    box-shadow: 0 6px 24px rgb(0 0 0 / 0.35);
+  }
+  .more {
+    display: block;
+    margin: 8px auto 32px;
+  }
+  .small {
     font-size: 13px;
   }
 </style>

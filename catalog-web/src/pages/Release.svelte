@@ -9,7 +9,7 @@
   import { catalog, latestGroup, packageKey, versionGroups } from '../lib/catalog.svelte'
   import { classifyClaim, type Claim, type ClaimKind } from '../lib/haps/claims'
   import { packagePath, releasePath } from '../lib/haps/install'
-  import { comparePlatforms, guessVisitorPlatform, osFamily, platformName, preferredTarget } from '../lib/haps/platforms'
+  import { comparePlatforms, guessVisitorPlatform, platformName, preferredTarget } from '../lib/haps/platforms'
   import { isStable } from '../lib/haps/semver'
   import { displayName, npub } from '../lib/names.svelte'
   import { inNetwork } from '../lib/relationships'
@@ -31,9 +31,6 @@
   const selected = $derived(
     pointers.find((p) => p.target === requested) ??
       pointers.find((p) => p.target === preferredTarget(pointers.map((x) => x.target), visitor)),
-  )
-  const visitorMismatch = $derived(
-    selected && visitor.os !== 'Other' && osFamily(selected.target) !== visitor.os && !requested,
   )
 
   $effect(() => {
@@ -104,10 +101,7 @@
 {:else if !group}
   <section class="state">
     <h1>{name} {version}</h1>
-    <p class="muted">
-      The publisher's current package head does not list version <code>{version}</code>. Heads list recent releases for
-      each platform.
-    </p>
+    <p class="muted">The current package head does not list this version.</p>
     {#if latest}<a class="primary" href={releasePath(publisher, name, latest.version)}>View {latest.version.raw}</a>{/if}
   </section>
 {:else}
@@ -150,9 +144,6 @@
       {/each}
     </div>
     {#if selected}
-      {#if visitorMismatch}
-        <p class="hint"><Icon name="info" size={13} />This browser looks like {visitor.os}. Pick that platform if you are installing on this computer.</p>
-      {/if}
       <InstallBox {publisher} {name} {version} releaseId={selected.id} target={selected.target} />
     {/if}
   </section>
@@ -167,8 +158,7 @@
         {#if !claimsReady}
           Looking for signed audits and warnings…
         {:else if selectedCount?.warnings}
-          <span class="danger-text"><Icon name="warning" size={14} /> {selectedCount.warnings} {selectedCount.warnings === 1 ? 'warning' : 'warnings'}.</span>
-          Check who signed {selectedCount.warnings === 1 ? 'it' : 'them'} before installing.
+          <span class="danger-text"><Icon name="warning" size={14} /> {selectedCount.warnings} {selectedCount.warnings === 1 ? 'warning' : 'warnings'}</span>
         {:else if selectedCount?.audits}
           {selectedCount.audits} {selectedCount.audits === 1 ? 'audit' : 'audits'} of this exact release,
           {selectedCount.network} from {networkWord}.
@@ -176,18 +166,11 @@
           No signed audits of this exact release yet.
         {/if}
       </p>
-      <p class="policy muted">
-        By default, Haps installs a release only with at least one audit from your network. Without one, it offers to
-        review the source first. Audits are signed claims, not guarantees.
-      </p>
       <div class="claims">
         {#each evidence as entry (entry.claim.event.id)}
           <ClaimCard claim={entry.claim} kind={entry.kind} />
         {/each}
       </div>
-      {#if claimsReady && !evidence.length}
-        <p class="muted small">Nostr may not have every claim yet. Haps searches again when you install.</p>
-      {/if}
     </section>
 
     <section class="block">
@@ -286,14 +269,6 @@
   .badge.danger {
     color: var(--danger-text);
   }
-  .hint {
-    display: flex;
-    gap: 7px;
-    align-items: baseline;
-    font-size: 13px;
-    color: var(--text-muted);
-    margin: -6px 0 12px;
-  }
   .audit-head {
     display: flex;
     align-items: baseline;
@@ -312,10 +287,6 @@
   .danger-text {
     color: var(--danger-text);
     font-weight: 600;
-  }
-  .policy {
-    font-size: 13px;
-    margin: 0 0 16px;
   }
   .claims {
     display: grid;

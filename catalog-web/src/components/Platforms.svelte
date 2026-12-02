@@ -4,7 +4,7 @@
 
   let { targets, compact = false }: { targets: string[]; compact?: boolean } = $props()
   const sorted = $derived([...new Set(targets)].sort(comparePlatforms))
-  const ICON = { macOS: 'apple', Linux: 'linux', Windows: 'windows', Other: 'box' } as const
+  const ICON = { macOS: 'apple', Linux: 'linux', Windows: 'windows', Android: 'android', Other: 'box' } as const
 </script>
 
 <span class="platforms" class:compact>
