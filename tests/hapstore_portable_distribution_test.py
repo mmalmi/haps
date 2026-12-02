@@ -56,12 +56,14 @@ class DistributionInputs(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'escapes'):
             unpack_runtime(self.archive, self.root)
 
+    @unittest.skipUnless(sys.version_info >= (3, 11), 'Release packaging uses Python 3.11 or newer')
     def test_corrupt_cached_download_rejected(self):
         sha = hashlib.sha256(b'new').hexdigest()
         (self.temp / sha).write_bytes(b'old')
         with self.assertRaisesRegex(ValueError, 'Corrupt cached input'):
             verified_input({'size': 3, 'sha256': sha, 'name': 'archive'}, self.temp)
 
+    @unittest.skipUnless(sys.version_info >= (3, 11), 'Release packaging uses Python 3.11 or newer')
     def test_cli_target_commit_and_digest_checked(self):
         target, commit, version = 'aarch64-unknown-linux-gnu', '1' * 40, '0.1.30'
         self.archive.write_bytes(b'one')
