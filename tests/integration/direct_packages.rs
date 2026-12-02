@@ -323,15 +323,25 @@ async fn package_lookup_from_relay_or_index_installs_without_catalog_head() -> a
         "{}",
         String::from_utf8_lossy(&added.stderr)
     );
-    let search = run(&["search", "friendly", "--json"]);
+    // This case verifies the completed discovery chain across two local
+    // indexes. A single interactive snapshot may legitimately finish before
+    // the second index or its attestation has answered.
+    let search = run(&["search", "friendly", "--json", "--stream"]);
     anyhow::ensure!(
         search.status.success(),
         "{} {}",
         String::from_utf8_lossy(&search.stderr),
         String::from_utf8_lossy(&search.stdout)
     );
-    let results: serde_json::Value = serde_json::from_slice(&search.stdout)?;
-    assert_eq!(results.as_array().unwrap().len(), 1);
+    let snapshots = std::str::from_utf8(&search.stdout)?;
+    let final_snapshot = snapshots.lines().last().expect("search emits a snapshot");
+    let results: serde_json::Value = serde_json::from_str(final_snapshot)?;
+    assert_eq!(
+        results.as_array().unwrap().len(),
+        1,
+        "bootstrap search: {} {snapshots}",
+        String::from_utf8_lossy(&search.stderr)
+    );
     assert_eq!(results[0]["attesters"][0], operator.public_key().to_hex());
     let installed = run(&["install", &release.identity(), "--json"]);
     anyhow::ensure!(
