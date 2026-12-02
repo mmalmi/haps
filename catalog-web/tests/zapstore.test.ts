@@ -7,10 +7,19 @@ function sign(kind: number, tags: string[][], key = signer, content = '', create
   return finalizeEvent({ kind, tags, content, created_at }, key)
 }
 const id = 'org.example.notes'
-const appTags = [['d', id], ['name', 'Notes'], ['f', 'android-arm64-v8a']]
+const appTags = [
+  ['d', id],
+  ['name', 'Notes'],
+  ['f', 'android-arm64-v8a'],
+  ['image', 'https://cdn.zapstore.dev/' + 'a'.repeat(64)],
+  ['image', 'https://evil.example/track.png'],
+  ['url', 'https://notes.example'],
+  ['repository', 'javascript:alert(1)'],
+  ['license', 'MIT'],
+]
 const announcement = sign(32267, appTags)
 const app = parseApp(announcement)!
-const fileTags = [['i', id + '.android'], ['version', '35'], ['m', 'application/vnd.android.package-archive'], ['f', 'android-arm64-v8a'], ['x', 'f'.repeat(64)]]
+const fileTags = [['i', id + '.android'], ['version', '35'], ['m', 'application/vnd.android.package-archive'], ['f', 'android-arm64-v8a'], ['x', 'f'.repeat(64)], ['size', '1048576'], ['min_platform_version', '8.0']]
 const asset = sign(3063, fileTags, other)
 const releaseTags = [['i', id], ['version', '2026.1'], ['d', id + '@2026.1'], ['e', asset.id]]
 const release = parseRelease(sign(30063, releaseTags), app)!
@@ -18,8 +27,16 @@ const release = parseRelease(sign(30063, releaseTags), app)!
 describe('Zapstore signed catalog', () => {
   it('resolves a release to the exact APK event, including different asset IDs, versions, and signers', () => {
     expect(app.name).toBe('Notes')
+    expect(app.path).toMatch(/^\/npub1[a-z0-9]+\/org\.example\.notes$/)
+    expect(app.images).toEqual(['https://cdn.zapstore.dev/' + 'a'.repeat(64)])
+    expect(app.url).toBe('https://notes.example/')
+    expect(app.repository).toBeUndefined()
+    expect(app.license).toBe('MIT')
     expect(release.version).toBe('2026.1')
-    expect(parseAsset(asset, release)?.hash).toBe('f'.repeat(64))
+    const parsedAsset = parseAsset(asset, release)
+    expect(parsedAsset?.hash).toBe('f'.repeat(64))
+    expect(parsedAsset?.size).toBe(1048576)
+    expect(parsedAsset?.minPlatform).toBe('8.0')
     expect(parseAsset(sign(3063, fileTags), release)).toBeUndefined()
   })
   it('rejects altered signatures, future dates, ambiguous identifiers, and Haps heads', () => {

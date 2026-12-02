@@ -1,7 +1,7 @@
 // Release attestations, audits and warnings, ported from src/trust.rs and
 // src/audit.rs. Fact snapshots use the shared nostr-social-graph parser, the
 // TypeScript sibling of the nostr-identity crate Haps uses.
-import { verifyEvent, type Event } from 'nostr-tools'
+import { verifyEvent, type Event } from 'nostr-tools/pure'
 import { compareFactSnapshots, FACT_SNAPSHOT_KIND, parseFactSnapshotEvent, type FactSnapshot } from 'nostr-social-graph'
 import { APP_KIND, type Release } from './model'
 import { boolean, byteLength, ensure, hasControl, isCanonicalEventId, object, parseCid, string, tagValue } from './validate'

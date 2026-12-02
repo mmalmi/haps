@@ -3,15 +3,24 @@
 // at blobs/aa/bb/rest inside it (src/store.rs). Every block is checked against
 // its SHA-256 hash, and release events are verified again after decoding.
 import { HashTree, fromHex, nhashDecode, objectKeyFromHex, sha256, toHex, type CID, type Store } from '@hashtree/core'
-import type { Event } from 'nostr-tools'
+import type { Event } from 'nostr-tools/pure'
 import { BLOB_SERVERS } from '../config'
 import { parseCid } from '../haps/validate'
 
 const MAX_BLOCK = 2 * 1024 * 1024
 const MAX_METADATA = 8 * 1024 * 1024
 const CACHE_LIMIT = 2048
+const BLOB_CACHE_NAME = 'haps-blobs-v1'
 
 const blocks = new Map<string, Promise<Uint8Array | null>>()
+let cachePromise: Promise<Cache | null> | null = null
+
+function openBlobCache(): Promise<Cache | null> {
+  if (cachePromise) return cachePromise
+  if (typeof caches === 'undefined') return (cachePromise = Promise.resolve(null))
+  cachePromise = caches.open(BLOB_CACHE_NAME).catch(() => null)
+  return cachePromise
+}
 
 function remember(key: string, value: Promise<Uint8Array | null>) {
   if (blocks.size >= CACHE_LIMIT) blocks.delete(blocks.keys().next().value!)
@@ -19,17 +28,59 @@ function remember(key: string, value: Promise<Uint8Array | null>) {
   return value
 }
 
+async function readCachedBlock(hex: string): Promise<Uint8Array | null> {
+  const cache = await openBlobCache()
+  if (!cache) return null
+  try {
+    const response = await cache.match(`https://haps-blob.invalid/${hex}.bin`)
+    if (!response) return null
+    const data = new Uint8Array(await response.arrayBuffer())
+    if (data.byteLength <= MAX_BLOCK && toHex(await sha256(data)) === hex) return data
+    void cache.delete(`https://haps-blob.invalid/${hex}.bin`)
+  } catch {
+    // Ignore storage read failures.
+  }
+  return null
+}
+
+function writeCachedBlock(hex: string, data: Uint8Array) {
+  void openBlobCache().then((cache) => {
+    if (!cache) return
+    const copy = new Uint8Array(data.byteLength)
+    copy.set(data)
+    return cache.put(
+      `https://haps-blob.invalid/${hex}.bin`,
+      new Response(copy, { headers: { 'Content-Type': 'application/octet-stream' } }),
+    )
+  }).catch(() => {
+    // Cache storage is optional.
+  })
+}
+
 async function fetchBlock(hex: string, servers: string[]): Promise<Uint8Array | null> {
+  const cached = await readCachedBlock(hex)
+  if (cached) return cached
   for (const server of servers) {
-    try {
-      const response = await fetch(`${server}/${hex}`, { credentials: 'omit', referrerPolicy: 'no-referrer' })
-      if (!response.ok) continue
-      const length = Number(response.headers.get('content-length') ?? 0)
-      if (length > MAX_BLOCK) continue
-      const data = new Uint8Array(await response.arrayBuffer())
-      if (data.byteLength <= MAX_BLOCK && toHex(await sha256(data)) === hex) return data
-    } catch {
-      // Try the next server.
+    // `.bin` hits Cloudflare edge cache on cdn.iris.to (cf-cache-status: HIT);
+    // fall back to extensionless only if a mirror returns 404 for `.bin`.
+    for (const suffix of ['.bin', '']) {
+      try {
+        const response = await fetch(`${server}/${hex}${suffix}`, { credentials: 'omit', referrerPolicy: 'no-referrer' })
+        if (!response.ok) {
+          if (suffix === '.bin' && response.status === 404) continue
+          break
+        }
+        const length = Number(response.headers.get('content-length') ?? 0)
+        if (length > MAX_BLOCK) break
+        const data = new Uint8Array(await response.arrayBuffer())
+        if (data.byteLength <= MAX_BLOCK && toHex(await sha256(data)) === hex) {
+          writeCachedBlock(hex, data)
+          return data
+        }
+        break
+      } catch {
+        break
+      }
     }
   }
   return null

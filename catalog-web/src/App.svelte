@@ -1,12 +1,10 @@
 <script lang="ts">
-  import ZapstoreApp from './pages/ZapstoreApp.svelte'
   import Header from './components/Header.svelte'
   import Home from './pages/Home.svelte'
   import Publisher from './pages/Publisher.svelte'
   import Package from './pages/Package.svelte'
   import ReleasePage from './pages/Release.svelte'
   import NotFound from './pages/NotFound.svelte'
-  import Profiles from './pages/Profiles.svelte'
   import { router } from './lib/router.svelte'
   import { accounts } from './lib/accounts.svelte'
   import { INSTALL_PATH } from './lib/config'
@@ -19,12 +17,12 @@
 <main class="wrap">
   {#if route.page === 'home'}
     <Home />
-  {:else if route.page === 'zapstore'}
-    {#key route.signer + '/' + route.id}<ZapstoreApp signer={route.signer} id={route.id} />{/key}
+  {:else if route.page === 'faq'}
+    {#await import('./pages/Faq.svelte') then { default: Faq }}<Faq />{/await}
   {:else if route.page === 'profiles'}
-    <Profiles />
+    {#await import('./pages/Profiles.svelte') then { default: Profiles }}<Profiles />{/await}
   {:else if route.page === 'publisher'}
-    <Publisher publisher={route.publisher} />
+    {#key route.publisher}<Publisher publisher={route.publisher} />{/key}
   {:else if route.page === 'package'}
     {#key `${route.publisher}/${route.name}`}<Package publisher={route.publisher} name={route.name} />{/key}
   {:else if route.page === 'release'}
@@ -39,6 +37,7 @@
   <a href="/" class="foot-brand"><img src="/mark.svg" width="20" height="20" alt="" />haps apps</a>
   <span class="muted">Hashtree Package System</span>
   <div class="foot-links">
+    <a href="/faq">FAQ</a>
     <a href={INSTALL_PATH}>Get Haps</a>
     <a href="https://github.com/mmalmi/haps/blob/master/PUBLISHING.md">Publish</a>
     <a href="https://git.iris.to/#/npub1xdhnr9mrv47kkrn95k6cwecearydeh8e895990n3acntwvmgk2dsdeeycm/haps">Source</a>

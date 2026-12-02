@@ -2,8 +2,9 @@
 // for anonymous visitors, Haps' default starting point) is the graph root. Only
 // public follow and mute lists are read; nothing is signed or published.
 import { SocialGraph } from 'nostr-social-graph'
-import { verifyEvent, type Event } from 'nostr-tools'
+import type { Event } from 'nostr-tools/pure'
 import { DEFAULT_STARTING_POINT } from './config'
+import { verifySigned } from './haps/model'
 import { lookup } from './net/nostr'
 
 /** Haps' nearest-distance overmute rule (src/trust.rs, Iris feeds). */
@@ -37,10 +38,15 @@ function newest(events: Event[]) {
   return [...latest.values()]
 }
 
-const valid = (event: Event) =>
-  (event.kind === 3 || event.kind === 10000) &&
-  event.created_at <= Date.now() / 1000 + 300 &&
-  verifyEvent({ ...event })
+const valid = (event: Event) => {
+  if ((event.kind !== 3 && event.kind !== 10000) || event.created_at > Date.now() / 1000 + 300) return false
+  try {
+    verifySigned(event)
+    return true
+  } catch {
+    return false
+  }
+}
 
 class Social {
   /** Signed-in visitor, or null for an anonymous visitor. */
@@ -53,6 +59,9 @@ class Social {
   private graph = new SocialGraph(DEFAULT_STARTING_POINT)
   private events = new Map<string, Event>()
   private loadedSubjects = new Set<string>()
+  private pendingSubjects = new Set<string>()
+  private subjectTimer: ReturnType<typeof setTimeout> | undefined
+  private relCache = new Map<string, Relationship>()
   private generation = 0
 
   get root() {
@@ -72,9 +81,13 @@ class Social {
 
   private reset() {
     this.generation++
+    clearTimeout(this.subjectTimer)
+    this.subjectTimer = undefined
     this.graph = new SocialGraph(this.root)
     this.events.clear()
     this.loadedSubjects.clear()
+    this.pendingSubjects.clear()
+    this.relCache.clear()
     this.following = new Set()
     this.status = 'idle'
     this.version++
@@ -97,6 +110,7 @@ class Social {
     graph.recalculateFollowDistancesSync()
     this.graph = graph
     this.following = graph.getFollowedByUser(this.root)
+    this.relCache.clear()
     this.version++
   }
 
@@ -104,37 +118,62 @@ class Social {
   private async loadRoot() {
     const generation = this.generation
     this.status = 'loading'
-    const events = await lookup([{ kinds: [3, 10000], authors: [this.root] }], { timeoutMs: 6000 })
+    const events = await lookup([{ kinds: [3, 10000], authors: [this.root] }], {
+      timeoutMs: 5000,
+      settle: { sources: 3, graceMs: 350 },
+    })
     if (generation !== this.generation) return
     this.ingest(events)
     this.status = 'ready'
     const pending = [...this.loadedSubjects]
     this.loadedSubjects.clear()
-    if (pending.length) await this.loadSubjects(pending)
+    if (pending.length) void this.loadSubjects(pending)
   }
 
   /**
    * Follow and mute lists of the root's follows that mention these subjects.
-   * Relays keep only the newest list per author, so a `#p` query is exact.
+   * Coalesced briefly so many mounting cards/claims fire one batched query.
    */
   async loadSubjects(subjects: Iterable<string>) {
-    const wanted = [...new Set(subjects)].filter((key) => !this.loadedSubjects.has(key))
-    if (!wanted.length) return
-    for (const key of wanted) this.loadedSubjects.add(key)
-    if (this.status !== 'ready') return // loadRoot retries pending subjects.
+    let added = false
+    for (const key of subjects) {
+      if (!/^[0-9a-f]{64}$/.test(key) || this.loadedSubjects.has(key)) continue
+      this.loadedSubjects.add(key)
+      if (this.status === 'ready') {
+        this.pendingSubjects.add(key)
+        added = true
+      }
+    }
+    if (!added || this.subjectTimer !== undefined) return
+    this.subjectTimer = setTimeout(() => {
+      this.subjectTimer = undefined
+      void this.flushSubjects()
+    }, 25)
+  }
+
+  private async flushSubjects() {
+    const wanted = [...this.pendingSubjects]
+    this.pendingSubjects.clear()
+    if (!wanted.length || this.status !== 'ready') return
     const generation = this.generation
     const follows = [...this.following].filter((key) => key !== this.root)
+    if (!follows.length) return
     const filters = []
     for (let i = 0; i < follows.length; i += BATCH) {
       filters.push({ kinds: [3, 10000], authors: follows.slice(i, i + BATCH), '#p': wanted })
     }
-    const events = await lookup(filters, { timeoutMs: 7000 })
+    const events = await lookup(filters, {
+      timeoutMs: 6000,
+      settle: { sources: 3, graceMs: 350 },
+    })
     if (generation !== this.generation) return
     this.ingest(events)
   }
 
   relationship(subject: string): Relationship {
     void this.version
+    const cached = this.relCache.get(subject)
+    if (cached) return cached
     const graph = this.graph
     const root = this.root
     const usable = (key: string) => key !== root && !graph.isMuting(root, key) && !graph.isOvermuted(key, OVERMUTE_THRESHOLD)
@@ -142,7 +181,7 @@ class Social {
     const friendMuters = [...this.following]
       .filter((key) => usable(key) && graph.isMuting(key, subject))
       .sort()
-    return {
+    const rel: Relationship = {
       self: subject === root,
       follows: subject !== root && graph.isFollowing(root, subject),
       muted: graph.isMuting(root, subject),
@@ -150,6 +189,8 @@ class Social {
       friendMuters,
       overmuted: subject !== root && graph.isOvermuted(subject, OVERMUTE_THRESHOLD),
     }
+    this.relCache.set(subject, rel)
+    return rel
   }
 }
 

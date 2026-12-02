@@ -1,5 +1,7 @@
-//! NIP-22 comments. Package threads use stable addresses; release threads use
+//! NIP-22 comments. Package threads use stable addresses (32267 NIP-82/Zapstore
+//! coordinates as well as legacy 30078 package cards); release threads use
 //! exact signed event IDs, so discussion never silently moves to newer bytes.
+use crate::discovery::SOFTWARE_KIND;
 use crate::model::{APP_KIND, Release, safe_name, tag_value, verify_event};
 use anyhow::{Context, Result, ensure};
 use nostr::nips::nip22::{CommentTarget, extract_parent, extract_root};
@@ -38,14 +40,16 @@ impl Scope {
 fn scope_of_target(target: &CommentTarget<'_>) -> Result<Scope> {
     match target {
         CommentTarget::Coordinate { address, .. } => {
-            ensure!(
-                address.kind == APP_KIND,
-                "comment targets another application"
-            );
-            let name = address
-                .identifier
-                .strip_prefix("haps/package/")
-                .context("not a Haps package thread")?;
+            let name = if address.kind == APP_KIND {
+                address
+                    .identifier
+                    .strip_prefix("haps/package/")
+                    .context("not a Haps package thread")?
+            } else if address.kind == SOFTWARE_KIND {
+                address.identifier.as_str()
+            } else {
+                anyhow::bail!("comment targets another application");
+            };
             safe_name(name)?;
             Ok(Scope::Package {
                 publisher: address.public_key.to_hex(),
@@ -116,15 +120,43 @@ pub fn verify(event: &Event) -> Result<Scope> {
     ensure!(address_parents.len() <= 1, "ambiguous comment a tag");
     if let Some(address) = address_parents.first() {
         let coordinate = nostr::nips::nip01::Coordinate::parse(address)?;
+        let expected_parent_kind = coordinate.kind.as_u16().to_string();
         let parent = CommentTarget::coordinate(std::borrow::Cow::Owned(coordinate), None);
         ensure!(
             scope_of_target(&parent)? == root,
             "package comment parent differs from root"
         );
         ensure!(
-            tag_value(event, "k")? == "30078",
+            tag_value(event, "k")? == expected_parent_kind,
             "invalid package comment parent kind"
         );
+        return Ok(root);
+    }
+    // Zapstore replies also include an informational `i` tag with the app ID,
+    // which nip22::extract_parent may match ahead of `e`/`k=1111`/`p`.
+    if tag_value(event, "k")? == Kind::Comment.as_u16().to_string() {
+        let e_tags: Vec<_> = event
+            .tags
+            .iter()
+            .filter(|t| t.as_slice().first().is_some_and(|v| v == "e"))
+            .collect();
+        ensure!(
+            e_tags.len() == 1 && e_tags[0].as_slice().len() >= 2,
+            "reply parent event is missing"
+        );
+        EventId::parse(&e_tags[0].as_slice()[1])?;
+        let p_tags: Vec<_> = event
+            .tags
+            .iter()
+            .filter(|t| t.as_slice().first().is_some_and(|v| v == "p"))
+            .collect();
+        ensure!(
+            !p_tags.is_empty() && p_tags.iter().all(|t| t.as_slice().len() >= 2),
+            "reply parent author is missing"
+        );
+        for tag in p_tags {
+            nostr::PublicKey::parse(&tag.as_slice()[1])?;
+        }
         return Ok(root);
     }
     let parent = extract_parent(event).context("comment parent is missing")?;
@@ -218,5 +250,58 @@ impl Comments {
             .collect();
         events.sort_by_key(|e| (e.created_at, e.id));
         events
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nostr::Tag;
+
+    #[test]
+    fn verifies_zapstore_format_32267_comments_and_replies() {
+        let publisher = Keys::generate();
+        let commenter = Keys::generate();
+        let coord = format!("32267:{}:iris-chat", publisher.public_key().to_hex());
+        let top = EventBuilder::new(Kind::Comment, "Works cleanly on macOS")
+            .tags([
+                Tag::parse(["A", &coord]).unwrap(),
+                Tag::parse(["K", "32267"]).unwrap(),
+                Tag::parse(["P", &publisher.public_key().to_hex()]).unwrap(),
+                Tag::parse(["a", &coord]).unwrap(),
+                Tag::parse(["k", "32267"]).unwrap(),
+                Tag::parse(["p", &publisher.public_key().to_hex()]).unwrap(),
+                Tag::parse(["i", "iris-chat"]).unwrap(),
+                Tag::parse(["v", "1.2.3"]).unwrap(),
+            ])
+            .sign_with_keys(&commenter)
+            .unwrap();
+        assert_eq!(
+            verify(&top).unwrap(),
+            Scope::Package {
+                publisher: publisher.public_key().to_hex(),
+                name: "iris-chat".into(),
+            }
+        );
+
+        let reply = EventBuilder::new(Kind::Comment, "Thanks for testing")
+            .tags([
+                Tag::parse(["A", &coord]).unwrap(),
+                Tag::parse(["K", "32267"]).unwrap(),
+                Tag::parse(["P", &publisher.public_key().to_hex()]).unwrap(),
+                Tag::parse(["e", &top.id.to_hex()]).unwrap(),
+                Tag::parse(["k", "1111"]).unwrap(),
+                Tag::parse(["p", &commenter.public_key().to_hex()]).unwrap(),
+                Tag::parse(["i", "iris-chat"]).unwrap(),
+            ])
+            .sign_with_keys(&publisher)
+            .unwrap();
+        assert_eq!(
+            verify(&reply).unwrap(),
+            Scope::Package {
+                publisher: publisher.public_key().to_hex(),
+                name: "iris-chat".into(),
+            }
+        );
     }
 }

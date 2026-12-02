@@ -1,11 +1,10 @@
 // Saved Nostr profiles, as in Iris Git: create a profile, or sign in with an
-// extension (NIP-07), a remote signer (NIP-46) or a secret key. The catalog only
-// reads the active profile's public key to explain social context. It signs and
-// publishes nothing.
-import { generateSecretKey, getPublicKey } from 'nostr-tools/pure'
+// extension (NIP-07), a remote signer (NIP-46) or a secret key. Reading the
+// catalog never signs; signing is only invoked explicitly (e.g. posting comments).
+import { finalizeEvent, generateSecretKey, getPublicKey, type Event, type EventTemplate } from 'nostr-tools/pure'
 import { decode, nsecEncode } from 'nostr-tools/nip19'
-import { createNostrIdentitySignerFromNip07, type Nip07LikeSigner } from '@iris/identity/signers'
-import { isBrowserSignerSession, requestBrowserSigner, type BrowserSignerSession } from '@iris/identity/browserSigner'
+import type { BrowserSignerSession } from '@iris/identity/browserSigner'
+import { verifySigned } from './haps/model'
 import { social } from './social.svelte'
 
 const STORAGE_KEY = 'haps-catalog:accounts:v1'
@@ -22,12 +21,36 @@ export interface Account {
   remoteSigner?: BrowserSignerSession
 }
 
+interface Nip07WindowSigner {
+  getPublicKey(): Promise<string>
+  signEvent(draft: EventTemplate): Promise<Event>
+}
+
+function validRemoteSignerSession(value: unknown, pubkey: string): value is BrowserSignerSession {
+  if (!value || typeof value !== 'object') return false
+  const session = value as Partial<BrowserSignerSession>
+  if (
+    typeof session.connection !== 'string' ||
+    typeof session.clientKey !== 'string' ||
+    session.pubkey !== pubkey ||
+    !HEX_KEY.test(session.clientKey)
+  ) {
+    return false
+  }
+  try {
+    const parsed = new URL(session.connection)
+    return parsed.protocol === 'bunker:' && !parsed.searchParams.get('secret')
+  } catch {
+    return false
+  }
+}
+
 function validAccount(value: unknown): value is Account {
   if (!value || typeof value !== 'object') return false
   const account = value as Partial<Account>
   if (typeof account.pubkey !== 'string' || !HEX_KEY.test(account.pubkey) || typeof account.addedAt !== 'number') return false
   if (account.type === 'extension') return true
-  if (account.type === 'nip46') return isBrowserSignerSession(account.remoteSigner) && account.remoteSigner.pubkey === account.pubkey
+  if (account.type === 'nip46') return validRemoteSignerSession(account.remoteSigner, account.pubkey)
   if (account.type === 'nsec') {
     try {
       const decoded = decode(account.nsec ?? '')
@@ -40,7 +63,7 @@ function validAccount(value: unknown): value is Account {
 }
 
 function nip07() {
-  return (window as unknown as { nostr?: Nip07LikeSigner }).nostr
+  return (window as unknown as { nostr?: Nip07WindowSigner }).nostr
 }
 
 class Accounts {
@@ -97,16 +120,48 @@ class Accounts {
   async loginWithExtension() {
     const nostr = nip07()
     if (!nostr) throw new Error('No Nostr extension was found in this browser.')
-    const pubkey = await createNostrIdentitySignerFromNip07(nostr).getPublicKey()
-    this.add({ pubkey, type: 'extension', addedAt: Date.now() })
+    const raw = (await nostr.getPublicKey())?.trim().toLowerCase()
+    if (!HEX_KEY.test(raw)) throw new Error('Extension returned an invalid public key.')
+    this.add({ pubkey: raw, type: 'extension', addedAt: Date.now() })
   }
 
   /** Returns false when the visitor cancels the signer dialog. */
   async loginWithRemoteSigner() {
+    const { requestBrowserSigner } = await import('@iris/identity/browserSigner')
     const session = await requestBrowserSigner({ name: 'Haps apps' })
     if (!session) return false
     this.add({ pubkey: session.pubkey, type: 'nip46', addedAt: Date.now(), remoteSigner: session })
     return true
+  }
+
+  /** Sign an explicit user action (such as a NIP-22 comment) with the active profile. */
+  async signEvent(draft: EventTemplate): Promise<Event> {
+    const account = this.current
+    if (!account) throw new Error('Sign in first to post.')
+    let signed: Event
+    if (account.type === 'nsec') {
+      const decoded = decode(account.nsec ?? '')
+      if (decoded.type !== 'nsec') throw new Error('Saved secret key is invalid.')
+      signed = finalizeEvent(draft, decoded.data)
+    } else if (account.type === 'extension') {
+      const nostr = nip07()
+      if (!nostr) throw new Error('Nostr extension is unavailable. Check your extension and try again.')
+      signed = await nostr.signEvent(draft)
+    } else {
+      if (!account.remoteSigner) throw new Error('Remote signer session is missing. Sign in again.')
+      const { restoreBrowserSigner } = await import('@iris/identity/browserSigner')
+      const signer = restoreBrowserSigner(account.remoteSigner, { name: 'Haps apps' })
+      signed = await signer.signEvent(draft)
+    }
+    try {
+      verifySigned(signed)
+    } catch {
+      throw new Error('Signer returned an invalid signature.')
+    }
+    if (signed.pubkey !== account.pubkey) {
+      throw new Error('Signer returned a mismatched account.')
+    }
+    return signed
   }
 
   addSecretKey(input: string) {

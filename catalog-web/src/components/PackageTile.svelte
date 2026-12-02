@@ -29,6 +29,7 @@
     height={size}
     style={`width:${size}px;height:${size}px`}
     loading="lazy"
+    decoding="async"
     referrerpolicy="no-referrer"
     onerror={() => (failed = true)} />
 {:else}

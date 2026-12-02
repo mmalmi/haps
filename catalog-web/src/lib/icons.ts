@@ -7,6 +7,7 @@ import { payloadRepository, toCid } from './net/hashtree'
 
 const MAX_ICON = 1024 * 1024
 const MAX_MANIFEST = 8 * 1024 * 1024
+const manifestCache = new Map<string, Promise<Map<string, { cid: string; size: number }> | null>>()
 
 const TYPES: [suffix: string, type: string, sniff: (bytes: Uint8Array) => boolean][] = [
   ['.png', 'image/png', (b) => b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47],
@@ -14,21 +15,34 @@ const TYPES: [suffix: string, type: string, sniff: (bytes: Uint8Array) => boolea
   ['.svg', 'image/svg+xml', (b) => /<svg[\s>]/i.test(new TextDecoder().decode(b.subarray(0, 4096)))],
 ]
 
-/** Path, CID and size of one file in a `haps.files.v1` manifest. */
-async function manifestEntry(payload: string, manifest: string, path: string) {
+async function loadManifest(payload: string, manifest: string): Promise<Map<string, { cid: string; size: number }> | null> {
   const bytes = await payloadRepository(payload).readFile(toCid(manifest), { maxBytes: MAX_MANIFEST })
   if (!bytes) return null
   const record = object(JSON.parse(new TextDecoder().decode(bytes)), ['schema', 'files'], ['schema', 'files'], 'manifest')
   if (record.schema !== 'haps.files.v1' || !Array.isArray(record.files)) return null
+  const entries = new Map<string, { cid: string; size: number }>()
   for (const entry of record.files) {
     const file = object(entry, ['path', 'cid', 'size', 'executable'], ['path', 'cid', 'size', 'executable'], 'file')
-    if (string(file.path, 'path') !== path) continue
-    safePath(path)
+    const p = string(file.path, 'path')
+    safePath(p)
     parseCid(string(file.cid, 'cid'))
     if (typeof file.size !== 'number' || !Number.isSafeInteger(file.size) || file.size < 0) return null
-    return { cid: file.cid as string, size: file.size }
+    entries.set(p, { cid: file.cid as string, size: file.size })
   }
-  return null
+  return entries
+}
+
+/** Path, CID and size of one file in a `haps.files.v1` manifest. */
+async function manifestEntry(payload: string, manifest: string, path: string) {
+  const key = `${payload}:${manifest}`
+  let promise = manifestCache.get(key)
+  if (!promise) {
+    promise = loadManifest(payload, manifest)
+    manifestCache.set(key, promise)
+    promise.then((value) => { if (!value) manifestCache.delete(key) }, () => manifestCache.delete(key))
+  }
+  const entries = await promise
+  return entries?.get(path) ?? null
 }
 
 /** An object URL for the release's desktop icon, or null when it has none. */

@@ -1,9 +1,10 @@
 <script lang="ts">
   import Avatar from '@iris/svelte-ui/Avatar.svelte'
+  import CopyButton from '@iris/svelte-ui/CopyButton.svelte'
   import Icon from '../components/Icon.svelte'
   import { accounts, type Account } from '../lib/accounts.svelte'
   import { catalog } from '../lib/catalog.svelte'
-  import { displayName, shortNpub } from '../lib/names.svelte'
+  import { displayName, npub } from '../lib/names.svelte'
   import { router } from '../lib/router.svelte'
 
   let showSecret = $state(false)
@@ -89,10 +90,11 @@
             <Avatar pubkey={account.pubkey} profile={catalog.profiles.get(account.pubkey) ?? null} size={40} />
             <span class="who">
               <span class="name">{displayName(account.pubkey)}</span>
-              <span class="meta">{shortNpub(account.pubkey)} · {METHOD[account.type]}</span>
+              <span class="meta">{METHOD[account.type]}</span>
             </span>
             {#if active}<span class="current"><Icon name="check" size={18} /></span>{/if}
           </button>
+          <CopyButton text={npub(account.pubkey)} class="ghost small" label="Copy ID" copiedLabel="Copied" ariaLabel={`Copy Nostr ID for ${displayName(account.pubkey)}`} />
           {#if confirming === account.pubkey}
             <button class="danger small" onclick={() => { accounts.remove(account.pubkey); confirming = null }}>Remove</button>
             <button class="ghost small" onclick={() => (confirming = null)}>Cancel</button>

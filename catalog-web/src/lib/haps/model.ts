@@ -1,6 +1,6 @@
 // Signed package heads (kind 32267) and releases (kind 30078), ported from
 // src/model.rs, src/model/desktop_tag.rs, src/package_head.rs and src/discovery.rs.
-import { verifyEvent, type Event } from 'nostr-tools'
+import { verifyEvent, type Event } from 'nostr-tools/pure'
 import { parseVersion, type Version } from './semver'
 import {
   byteLength,

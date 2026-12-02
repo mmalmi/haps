@@ -2,7 +2,7 @@
 // Relays and CDNs are untrusted transport; nothing enters this state without
 // passing the Haps verifiers in ./haps.
 import { SvelteMap } from 'svelte/reactivity'
-import { verifyEvent, type Event } from 'nostr-tools'
+import type { Event } from 'nostr-tools/pure'
 import { latestClaims, parseClaim, FACT_SNAPSHOT_KIND, type Claim } from './haps/claims'
 import {
   APP_KIND,
@@ -12,6 +12,7 @@ import {
   SOFTWARE_KIND,
   verifyAnnouncement,
   verifyRelease,
+  verifySigned,
   type Announcement,
   type Release,
   type ReleasePointer,
@@ -76,7 +77,10 @@ class Catalog {
   icons = new SvelteMap<string, string | null>()
 
   private profileRequests = new Set<string>()
+  private pendingProfiles = new Set<string>()
+  private profileTimer: ReturnType<typeof setTimeout> | undefined
   private iconRequests = new Set<string>()
+  private collisionRequests = new Set<string>()
 
   /** The newest version's signed desktop icon: Linux PNG/SVG first, then Windows ICO. */
   async loadIcon(announcement: Announcement) {
@@ -121,10 +125,22 @@ class Catalog {
     if (this.indexStatus !== 'idle') return
     this.indexStatus = 'loading'
     await lookup([{ kinds: [SOFTWARE_KIND], '#t': ['haps'], limit: 1000 }], {
-      timeoutMs: 15000,
+      timeoutMs: 10000,
+      settle: { sources: 3, graceMs: 400 },
       onEvent: (event) => this.ingestHead(event),
     })
     this.indexStatus = 'ready'
+  }
+
+  /** Targeted check for other publishers using the same Haps package name. */
+  async loadNameCollisions(name: string) {
+    if (this.indexStatus === 'ready' || this.collisionRequests.has(name)) return
+    this.collisionRequests.add(name)
+    await lookup([{ kinds: [SOFTWARE_KIND], '#d': [name], '#t': ['haps'], limit: 20 }], {
+      timeoutMs: 5000,
+      settle: { sources: 3, graceMs: 350 },
+      onEvent: (event) => this.ingestHead(event),
+    })
   }
 
   /** A shared link must work without the global listing. */
@@ -133,6 +149,8 @@ class Catalog {
     if (this.packageStatus.get(key)) return
     this.packageStatus.set(key, 'loading')
     await lookup([{ kinds: [SOFTWARE_KIND], authors: [author], ...(name ? { '#d': [name] } : {}), limit: 200 }], {
+      timeoutMs: 6000,
+      settle: { sources: 3, graceMs: 350 },
       onEvent: (event) => this.ingestHead(event),
     })
     this.packageStatus.set(key, 'ready')
@@ -161,7 +179,10 @@ class Catalog {
       }
       // Fall back to relays below; the Hashtree mirror may be incomplete.
     }
-    const [event] = await lookup([{ ids: [pointer.id], kinds: [APP_KIND] }], { timeoutMs: 5000 })
+    const [event] = await lookup([{ ids: [pointer.id], kinds: [APP_KIND] }], {
+      timeoutMs: 5000,
+      settle: { ids: true, sources: 2, graceMs: 250 },
+    })
     try {
       if (accept(event, 'nostr')) return
       this.releases.set(pointer.id, { status: 'unavailable' })
@@ -180,7 +201,7 @@ class Catalog {
         { kinds: [FACT_SNAPSHOT_KIND], '#d': wanted },
         { kinds: [APP_KIND], '#d': wanted.map((id) => `haps/attestation/${id}`) },
       ],
-      { timeoutMs: 7000 },
+      { timeoutMs: 6000, settle: { sources: 3, graceMs: 400 } },
     )
     const parsed: Claim[] = []
     for (const event of events) {
@@ -198,37 +219,62 @@ class Catalog {
     }
   }
 
-  async loadProfiles(pubkeys: Iterable<string>) {
-    const wanted = [...new Set(pubkeys)].filter((key) => /^[0-9a-f]{64}$/.test(key) && !this.profileRequests.has(key))
-    if (!wanted.length) return
-    for (const key of wanted) this.profileRequests.add(key)
-    for (let i = 0; i < wanted.length; i += 100) {
-      await lookup([{ kinds: [0], authors: wanted.slice(i, i + 100) }], {
-        timeoutMs: 5000,
-        onEvent: (event) => {
-          if (event.kind !== 0 || !verifyEvent({ ...event })) return
-          const old = this.profiles.get(event.pubkey)
-          if (old && old.created_at >= event.created_at) return
-          try {
-            const content = JSON.parse(event.content)
-            if (!content || typeof content !== 'object') return
-            const text = (value: unknown, max: number) =>
-              typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : undefined
-            const picture = text(content.picture, 2048)
-            this.profiles.set(event.pubkey, {
-              name: text(content.name, 100),
-              display_name: text(content.display_name ?? content.displayName, 100),
-              picture: picture && /^https:\/\//.test(picture) ? picture : undefined,
-              nip05: text(content.nip05, 200),
-              about: text(content.about, 500),
-              created_at: event.created_at,
-            })
-          } catch {
-            // Ignore malformed profiles.
-          }
-        },
-      })
+  loadProfiles(pubkeys: Iterable<string>) {
+    let added = false
+    for (const key of pubkeys) {
+      if (!/^[0-9a-f]{64}$/.test(key) || this.profileRequests.has(key)) continue
+      this.profileRequests.add(key)
+      this.pendingProfiles.add(key)
+      added = true
     }
+    if (!added || this.profileTimer !== undefined) return
+    this.profileTimer = setTimeout(() => {
+      this.profileTimer = undefined
+      void this.flushProfiles()
+    }, 25)
+  }
+
+  private async flushProfiles() {
+    const wanted = [...this.pendingProfiles]
+    this.pendingProfiles.clear()
+    if (!wanted.length) return
+    const chunks: string[][] = []
+    for (let i = 0; i < wanted.length; i += 100) chunks.push(wanted.slice(i, i + 100))
+    await Promise.all(
+      chunks.map((authors) =>
+        lookup([{ kinds: [0], authors }], {
+          timeoutMs: 5000,
+          settle: { sources: 3, graceMs: 350 },
+          onEvent: (event) => {
+            if (event.kind !== 0) return
+            try {
+              verifySigned(event)
+            } catch {
+              return
+            }
+            const old = this.profiles.get(event.pubkey)
+            if (old && old.created_at >= event.created_at) return
+            try {
+              const content = JSON.parse(event.content)
+              if (!content || typeof content !== 'object') return
+              const text = (value: unknown, max: number) =>
+                typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : undefined
+              const picture = text(content.picture, 2048)
+              this.profiles.set(event.pubkey, {
+                name: text(content.name, 100),
+                display_name: text(content.display_name ?? content.displayName, 100),
+                picture: picture && /^https:\/\//.test(picture) ? picture : undefined,
+                nip05: text(content.nip05, 200),
+                about: text(content.about, 500),
+                created_at: event.created_at,
+              })
+            } catch {
+              // Ignore malformed profiles.
+            }
+          },
+        }),
+      ),
+    )
   }
 }
 

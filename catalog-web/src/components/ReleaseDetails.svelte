@@ -40,8 +40,8 @@
     <div>
       <dt>Release event</dt>
       <dd class="id">
-        <code title={pointer.id}>{pointer.id}</code>
-        <CopyButton text={pointer.id} class="mini-copy" label="Copy" ariaLabel="Copy release event ID" />
+        <code title={pointer.id}>{shortId(pointer.id)}</code>
+        <CopyButton text={pointer.id} class="mini-copy" label="Copy" copiedLabel="Copied" ariaLabel="Copy release event ID" />
       </dd>
     </div>
     <div><dt>Platform</dt><dd><code>{pointer.target}</code></dd></div>

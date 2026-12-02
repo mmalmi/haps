@@ -1,15 +1,26 @@
 import { npubEncode } from 'nostr-tools/nip19'
 import { getProfileDisplayName } from '@iris/svelte-ui/profile'
 import { catalog } from './catalog.svelte'
-import { DEFAULT_STARTING_POINT, DEFAULT_STARTING_POINT_NAME } from './config'
+import { DEFAULT_STARTING_POINT, DEFAULT_STARTING_POINT_NAME, SOCIAL_ORIGIN } from './config'
+
+const npubCache = new Map<string, string>()
 
 export function npub(pubkey: string) {
-  return npubEncode(pubkey)
+  let encoded = npubCache.get(pubkey)
+  if (!encoded) {
+    encoded = npubEncode(pubkey)
+    npubCache.set(pubkey, encoded)
+  }
+  return encoded
 }
 
 export function shortNpub(pubkey: string) {
-  const value = npubEncode(pubkey)
+  const value = npub(pubkey)
   return `${value.slice(0, 10)}…${value.slice(-6)}`
+}
+
+export function socialProfileUrl(pubkey: string) {
+  return `${SOCIAL_ORIGIN}/${npub(pubkey)}`
 }
 
 /** Profile name if published; otherwise the shared Iris generated name. */
@@ -25,4 +36,32 @@ export function shortId(id: string) {
 
 export function formatDate(seconds: number) {
   return new Date(seconds * 1000).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
+}
+
+export function formatRelative(seconds: number, nowSeconds = Math.floor(Date.now() / 1000)) {
+  const diff = nowSeconds - seconds
+  if (diff < 60) return 'just now'
+  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`
+  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`
+  if (diff < 86400 * 30) return `${Math.floor(diff / 86400)}d ago`
+  return formatDate(seconds)
+}
+
+export function formatBytes(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`
+}
+
+/** Strip markdown noise so listing cards stay readable plain text. */
+export function plainSummary(raw: string, max = 240) {
+  const cleaned = raw
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/[*_`~>]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return cleaned.length > max ? `${cleaned.slice(0, max - 1).trimEnd()}…` : cleaned
 }

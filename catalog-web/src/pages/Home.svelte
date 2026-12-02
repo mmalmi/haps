@@ -3,21 +3,23 @@
   import Icon from '../components/Icon.svelte'
   import PackageCard from '../components/PackageCard.svelte'
   import { catalog } from '../lib/catalog.svelte'
+  import { INSTALL_PATH } from '../lib/config'
   import { osFamily, type OsFamily } from '../lib/haps/platforms'
   import { ListPresentation } from '../lib/list-presentation.svelte'
   import { hapsListing, zapstoreListing } from '../lib/listing'
   import { inNetwork } from '../lib/relationships'
   import { router } from '../lib/router.svelte'
   import { social } from '../lib/social.svelte'
-  import { ZapstoreListing } from '../lib/zapstore-list.svelte'
+  import { zapstore } from '../lib/zapstore-list.svelte'
 
   void catalog.loadIndex()
-  const zapstore = new ZapstoreListing()
 
   let query = $state(router.url.searchParams.get('q') ?? '')
+  let searchInput = $state<HTMLInputElement>()
   const os = $derived((router.url.searchParams.get('os') ?? '') as OsFamily | '')
   const FILTERS = ['macOS', 'Linux', 'Windows', 'Android'] as const
   const android = $derived(!os || os === 'Android')
+  const filtering = $derived(Boolean(query.trim() || os))
 
   $effect(() => {
     const value = query.trim()
@@ -38,7 +40,7 @@
 
   $effect(() => {
     void social.loadSubjects(publishers)
-    void catalog.loadProfiles(publishers)
+    catalog.loadProfiles(publishers)
   })
 
   // Haps packages match as `haps search` does: every term in the name or
@@ -86,7 +88,6 @@
     return () => observer.disconnect()
   })
   onDestroy(() => {
-    zapstore.destroy()
     presentation.destroy()
   })
 
@@ -94,16 +95,66 @@
     presentation.reveal()
     if (list && list.getBoundingClientRect().top < 0) scrollTo({ top: scrollY + list.getBoundingClientRect().top - 100 })
   }
+
+  let focusSearchOnKeyup = false
+
+  function onKeydown(event: KeyboardEvent) {
+    const target = event.target as HTMLElement | null
+    const typing = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+    if (event.key === 'k' && (event.metaKey || event.ctrlKey)) {
+      event.preventDefault()
+      searchInput?.focus()
+      searchInput?.select()
+    } else if (event.key === '/' && !typing && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      event.preventDefault()
+      focusSearchOnKeyup = true
+    }
+  }
+
+  function onKeyup(event: KeyboardEvent) {
+    if (focusSearchOnKeyup && event.key === '/') {
+      focusSearchOnKeyup = false
+      searchInput?.focus()
+      searchInput?.select()
+    }
+  }
 </script>
 
-<svelte:window onscroll={presentation.viewportChanged} onresize={presentation.viewportChanged} />
+<svelte:head>
+  <title>Haps apps — software without gatekeepers</title>
+</svelte:head>
 
-<h1 class="visually-hidden">Apps</h1>
-<section class="hero">
+<svelte:window onscroll={presentation.viewportChanged} onresize={presentation.viewportChanged} onkeydown={onKeydown} onkeyup={onKeyup} />
+
+{#if !filtering}
+  <section class="intro">
+    <h1>Apps without <em>gatekeepers.</em></h1>
+    <p class="lead">
+      Signed by publishers, distributed on Hashtree, and verified against audits from people you trust.
+    </p>
+    <div class="intro-actions">
+      <a class="primary" href={INSTALL_PATH}><Icon name="download" size={15} />Install Haps</a>
+      <a class="secondary" href="/faq"><Icon name="help" size={15} />How it works &amp; FAQ</a>
+      <a class="text-link" href="https://github.com/mmalmi/haps/blob/master/PUBLISHING.md" target="_blank" rel="noopener noreferrer">Publish <Icon name="external" size={12} /></a>
+    </div>
+  </section>
+{:else}
+  <h1 class="visually-hidden">Apps</h1>
+{/if}
+
+<section class="controls">
   <label class="search">
     <Icon name="search" size={18} />
     <span class="visually-hidden">Search apps</span>
-    <input type="search" bind:value={query} placeholder="Search apps" autocomplete="off" spellcheck="false" />
+    <input
+      bind:this={searchInput}
+      type="search"
+      bind:value={query}
+      placeholder="Search apps"
+      autocomplete="off"
+      spellcheck="false"
+    />
+    <kbd class="kbd" aria-hidden="true">⌘K</kbd>
   </label>
   <div class="filters" role="group" aria-label="Platform">
     <button class="filter" aria-pressed={!os} onclick={() => router.setParam('os', null)}>All</button>
@@ -136,8 +187,47 @@
 </section>
 
 <style>
-  .hero {
-    padding: 28px 0 16px;
+  .intro {
+    padding: 20px 0 10px;
+    max-width: 720px;
+  }
+  .intro h1 {
+    margin: 0 0 10px;
+    font-size: clamp(32px, 5vw, 48px);
+    letter-spacing: -1.5px;
+    line-height: 1.06;
+    font-weight: 700;
+  }
+  .intro h1 em {
+    font-style: italic;
+    font-weight: 500;
+    color: var(--accent);
+  }
+  .lead {
+    margin: 0 0 18px;
+    font-size: 16px;
+    color: var(--text-muted);
+    max-width: 58ch;
+  }
+  .intro-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .text-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 8px 6px;
+    font-size: 13px;
+    color: var(--text-muted);
+  }
+  .text-link:hover {
+    color: var(--accent);
+  }
+  .controls {
+    padding: 20px 0 14px;
     max-width: 720px;
   }
   .search {
@@ -147,7 +237,7 @@
     border: 1px solid var(--control-border);
     background: var(--control-bg);
     border-radius: 10px;
-    padding: 0 14px;
+    padding: 0 12px 0 14px;
     color: var(--text-muted);
   }
   .search:focus-within {
@@ -156,9 +246,17 @@
   .search input {
     border: 0;
     background: transparent;
-    padding: 13px 0;
+    padding: 12px 0;
     outline: none;
     font-size: 16px;
+  }
+  .kbd {
+    flex: 0 0 auto;
+    font: 11px var(--mono);
+    color: var(--text-muted);
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    padding: 2px 6px;
   }
   .filters {
     display: flex;
@@ -207,5 +305,10 @@
   }
   .small {
     font-size: 13px;
+  }
+  @media (max-width: 640px) {
+    .kbd {
+      display: none;
+    }
   }
 </style>

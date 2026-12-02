@@ -22,6 +22,7 @@
     <span>haps</span><span class="brand-sub">apps</span>
   </a>
   <nav aria-label="Main">
+    <a class="get" href="/faq">FAQ</a>
     <a class="get" href={INSTALL_PATH}>Get Haps</a>
     {#if accounts.active}
       <a class="me" href={profilesHref} title={`${displayName(accounts.active)} · switch profiles`} aria-label="Your profiles">

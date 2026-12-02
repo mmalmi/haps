@@ -1,8 +1,9 @@
 <script lang="ts">
   import CopyButton from '@iris/svelte-ui/CopyButton.svelte'
+  import Identity from './Identity.svelte'
   import { installCommand } from '../lib/haps/install'
   import { platformName } from '../lib/haps/platforms'
-  import { npub, shortId } from '../lib/names.svelte'
+  import { shortId } from '../lib/names.svelte'
 
   let {
     publisher,
@@ -22,7 +23,7 @@
     <CopyButton text={command} class="copy" label="Copy" copiedLabel="Copied" ariaLabel="Copy install command" />
   </div>
   <dl class="selects">
-    <div><dt>Publisher</dt><dd class="mono" title={npub(publisher)}>{npub(publisher)}</dd></div>
+    <div><dt>Publisher</dt><dd><Identity pubkey={publisher} size={20} actions /></dd></div>
     <div><dt>Release</dt><dd><span class="mono" title={releaseId}>{shortId(releaseId)}</span> · {version} · {platformName(target)}</dd></div>
   </dl>
 </div>
@@ -86,9 +87,6 @@
     margin: 0;
     min-width: 0;
     overflow-wrap: anywhere;
-  }
-  dd.mono {
-    font-size: 12px;
   }
   @media (max-width: 640px) {
     .command {

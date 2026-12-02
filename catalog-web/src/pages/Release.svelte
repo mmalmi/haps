@@ -1,5 +1,6 @@
 <script lang="ts">
   import ClaimCard from '../components/ClaimCard.svelte'
+  import Comments from '../components/Comments.svelte'
   import Icon from '../components/Icon.svelte'
   import Identity from '../components/Identity.svelte'
   import InstallBox from '../components/InstallBox.svelte'
@@ -120,7 +121,7 @@
 
   <section class="publisher block">
     <p class="section-label">Publisher</p>
-    <Identity pubkey={publisher} size={40} />
+    <Identity pubkey={publisher} size={40} actions />
     <Statements pubkey={publisher} role="publisher" />
   </section>
 
@@ -176,6 +177,16 @@
     <section class="block">
       <p class="section-label">Signed release</p>
       <ReleaseDetails pointer={selected} announcement={announcement} />
+    </section>
+
+    <section class="block">
+      <Comments
+        pubkey={publisher}
+        appId={name}
+        {version}
+        includeLegacyHaps
+        releaseIds={[selected.id]}
+      />
     </section>
   {/if}
 

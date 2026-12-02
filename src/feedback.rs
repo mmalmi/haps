@@ -21,7 +21,14 @@ pub async fn refresh(lookup: &crate::lookup::Lookup, releases: &[Release]) -> Re
     let ids: Vec<_> = releases.iter().map(|r| r.event.id.to_hex()).collect();
     let packages: Vec<_> = releases
         .iter()
-        .map(|r| format!("30078:{}:haps/package/{}", r.author(), r.data.package.name))
+        .flat_map(|r| {
+            [
+                format!("30078:{}:haps/package/{}", r.author(), r.data.package.name),
+                format!("32267:{}:{}", r.author(), r.data.package.name),
+            ]
+        })
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
         .collect();
     let filters = vec![
         Filter::new()

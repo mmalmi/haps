@@ -1,9 +1,9 @@
 import { createNostrRuntime, type NostrRuntime } from '@hashtree/nostr-pubsub'
 import type { Event, Filter } from 'nostr-tools'
-import { DEFAULT_STARTING_POINT, RELAYS } from '../config'
+import { DEFAULT_STARTING_POINT, RELAYS, ZAPSTORE_RELAY } from '../config'
 import { cdnStore } from './hashtree'
 
-const SETTLE = { sources: RELAYS.length, graceMs: 1200 }
+const DEFAULT_SETTLE = { sources: 3, graceMs: 400 }
 
 let runtime: NostrRuntime | null = null
 
@@ -21,10 +21,12 @@ export interface LookupOptions {
   /** Receive events as they arrive, before every source has finished. */
   onEvent?: (event: Event) => void
   signal?: AbortSignal
+  /** Override early-settle thresholds for this lookup. */
+  settle?: { sources?: number; graceMs?: number; ids?: boolean }
 }
 
 /** Find events matching the filters on every relay and event index. */
-export function lookup(filters: Filter[], { timeoutMs = 8000, onEvent, signal }: LookupOptions = {}) {
+export function lookup(filters: Filter[], { timeoutMs = 8000, onEvent, signal, settle = DEFAULT_SETTLE }: LookupOptions = {}) {
   return new Promise<Event[]>((resolve) => {
     const events = new Map<string, Event>()
     if (!filters.length || signal?.aborted) return resolve([])
@@ -46,16 +48,27 @@ export function lookup(filters: Filter[], { timeoutMs = 8000, onEvent, signal }:
         },
         onEose: finish,
       },
-      { deadline: Date.now() + timeoutMs, signal, settle: SETTLE },
+      { deadline: Date.now() + timeoutMs, signal, settle },
     )
     if (done) subscription.close()
     signal?.addEventListener('abort', finish, { once: true })
   })
 }
 
+/** Publish a signed Nostr event to our relays (plus optional extra relays like Zapstore). */
+export async function publishEvent(event: Event, extraRelays: string[] = []) {
+  const relays = [...new Set([...RELAYS, ...extraRelays])]
+  const result = await nostr().publish(event, { relays, requireAck: true })
+  if (!result.remoteAccepted) {
+    const reason = result.sources.find((s) => s.error)?.error
+    throw new Error(reason ? `No relay accepted the event: ${reason}` : 'No relay accepted the event. Try again in a moment.')
+  }
+  return result
+}
+
 /** A catalog query stays on the relay which applies Zapstore's admission policy. */
 export async function readZapstore(filter: Filter, signal?: AbortSignal) {
-  const result = await nostr().queryTransientRelay('wss://relay.zapstore.dev', [filter], {
+  const result = await nostr().queryTransientRelay(ZAPSTORE_RELAY, [filter], {
     limit: filter.limit ?? 64,
     deadline: Date.now() + 8000,
     signal,

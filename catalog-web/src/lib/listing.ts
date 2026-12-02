@@ -2,6 +2,7 @@
 import { latestGroup, packageKey } from './catalog.svelte'
 import { packagePath } from './haps/install'
 import type { Announcement } from './haps/model'
+import { plainSummary } from './names.svelte'
 import type { ZapApp } from './zapstore'
 
 export interface Listing {
@@ -25,7 +26,7 @@ export function hapsListing(a: Announcement): Listing {
     source: 'haps',
     href: packagePath(a.author, a.name),
     name: a.name,
-    description: a.head.description,
+    description: plainSummary(a.head.description),
     version: latest.version.raw,
     targets: latest.pointers.map((p) => p.target),
     author: a.author,
@@ -40,7 +41,7 @@ export function zapstoreListing(app: ZapApp): Listing {
     source: 'zapstore',
     href: app.path,
     name: app.name,
-    description: app.summary,
+    description: plainSummary(app.summary),
     targets: [...new Set(targets)],
     author: app.event.pubkey,
     icon: app.icon,

@@ -28,7 +28,8 @@ export default defineConfig({
   build: {
     target: 'es2022',
     outDir: 'dist',
-    modulePreload: false,
+    modulePreload: { polyfill: false },
+    cssCodeSplit: false,
     sourcemap: false,
   },
   server: { port: 5178, strictPort: true },

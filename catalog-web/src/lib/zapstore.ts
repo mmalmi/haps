@@ -1,4 +1,4 @@
-import type { Event } from 'nostr-tools'
+import type { Event } from 'nostr-tools/pure'
 import { npubEncode } from 'nostr-tools/nip19'
 import { newerEvent, SOFTWARE_KIND, verifySigned } from './haps/model'
 import { isCanonicalEventId } from './haps/validate'
@@ -8,10 +8,22 @@ export const ASSET_KIND = 3063
 // The catalog operator's NIP-11 key at https://relay.zapstore.dev.
 export const INDEXER = '44dc0ab0606436c14454d7ecf3581b7b4f1b48857fd9851896a07dcf2b72b2bb'
 
+const CDN_IMAGE = /^https:\/\/cdn\.zapstore\.dev\/[a-f0-9]{64}(?:\.[a-z0-9]+)?$/
+
 const values = (event: Event, name: string) => event.tags.filter(t => t[0] === name && typeof t[1] === 'string').map(t => t[1])
 function field(event: Event, name: string) {
   const matches = values(event, name)
   return matches.length === 1 && typeof matches[0] === 'string' ? matches[0] : ''
+}
+
+function safeHttps(raw: string): string | undefined {
+  if (!raw || raw.length > 2048) return undefined
+  try {
+    const parsed = new URL(raw)
+    return parsed.protocol === 'https:' && parsed.hostname ? parsed.toString() : undefined
+  } catch {
+    return undefined
+  }
 }
 
 function valid(event: Event, kind: number) {
@@ -26,10 +38,23 @@ export function parseApp(event: Event) {
   if (!/^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,254}$/.test(id) || !name.trim() || name.length > 200) return
   if (!values(event, 'f').some(f => f?.startsWith('android-'))) return
   const icon = field(event, 'icon')
+  const images = [...new Set(values(event, 'image').filter(u => CDN_IMAGE.test(u)))].slice(0, 8)
+  const license = field(event, 'license').trim().slice(0, 100) || undefined
+  const tags = [...new Set(values(event, 't').map(t => t.trim()).filter(t => t && t.length <= 40))].slice(0, 8)
   return {
-    event, id, name, summary: (field(event, 'summary') || event.content).slice(0, 360),
-    icon: /^https:\/\/cdn\.zapstore\.dev\/[a-f0-9]{64}(?:\.[a-z0-9]+)?$/.test(icon) ? icon : undefined,
-    path: '/zapstore/' + npubEncode(event.pubkey) + '/' + encodeURIComponent(id),
+    event,
+    id,
+    name,
+    summary: (field(event, 'summary') || event.content).slice(0, 360),
+    description: event.content.trim().slice(0, 4096),
+    icon: CDN_IMAGE.test(icon) ? icon : undefined,
+    images,
+    license,
+    url: safeHttps(field(event, 'url')),
+    repository: safeHttps(field(event, 'repository')),
+    tags,
+    // Unified canonical URL: /<npub>/<id>, same structure as Haps packages.
+    path: '/' + npubEncode(event.pubkey) + '/' + encodeURIComponent(id),
   }
 }
 export type ZapApp = NonNullable<ReturnType<typeof parseApp>>
@@ -44,7 +69,7 @@ export function parseRelease(event: Event, app: ZapApp) {
   if (!version || version.length > 160 || field(event, 'd') !== app.id + '@' + version) return
   const assets = [...new Set(values(event, 'e').filter(isCanonicalEventId))]
   if (!assets.length || assets.length > 64) return
-  return { event, version, channel: field(event, 'c'), assets }
+  return { event, version, channel: field(event, 'c'), notes: event.content.trim().slice(0, 4096), assets }
 }
 export type ZapRelease = NonNullable<ReturnType<typeof parseRelease>>
 
@@ -55,8 +80,21 @@ export function parseAsset(event: Event, release: ZapRelease) {
   const platforms = [...new Set(values(event, 'f').filter(f => /^android-[a-zA-Z0-9_-]+$/.test(f)))]
   if (!platforms.length) return
   const certificates = [...new Set(values(event, 'apk_certificate_hash').filter(isCanonicalEventId))]
-  return { event, hash, platforms, certificates, filename: field(event, 'filename'), commit: field(event, 'commit') }
+  const rawSize = Number(field(event, 'size'))
+  const size = Number.isSafeInteger(rawSize) && rawSize > 0 ? rawSize : undefined
+  return {
+    event,
+    hash,
+    platforms,
+    certificates,
+    filename: field(event, 'filename'),
+    commit: field(event, 'commit'),
+    size,
+    versionCode: field(event, 'version_code').slice(0, 40),
+    minPlatform: field(event, 'min_platform_version').slice(0, 40),
+  }
 }
+export type ZapAsset = NonNullable<ReturnType<typeof parseAsset>>
 
 /** Addressable events sharing a version or identifier retain their signer. */
 export function latestByAddress<T extends { event: Event }>(items: (T | undefined)[]) {

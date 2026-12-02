@@ -4,14 +4,27 @@
   import Statements from '../components/Statements.svelte'
   import { catalog } from '../lib/catalog.svelte'
   import { displayName } from '../lib/names.svelte'
-  import { hapsListing } from '../lib/listing'
+  import { hapsListing, zapstoreListing } from '../lib/listing'
+  import { INDEXER } from '../lib/zapstore'
+  import { zapstore } from '../lib/zapstore-list.svelte'
 
   let { publisher }: { publisher: string } = $props()
   $effect(() => {
     void catalog.loadPackage(publisher)
+    void zapstore.loadAuthor(publisher)
   })
-  const packages = $derived([...catalog.packages.values()].filter((a) => a.author === publisher).sort((a, b) => a.name.localeCompare(b.name)))
-  const loaded = $derived(catalog.packageStatus.get(publisher) === 'ready')
+  const hapsItems = $derived(
+    [...catalog.packages.values()]
+      .filter((a) => a.author === publisher)
+      .map(hapsListing),
+  )
+  const zapItems = $derived((zapstore.authorApps.get(publisher) ?? []).map(zapstoreListing))
+  const items = $derived(
+    [...hapsItems, ...zapItems].sort((a, b) => b.updatedAt - a.updatedAt || a.name.localeCompare(b.name)),
+  )
+  const loading = $derived(
+    catalog.packageStatus.get(publisher) !== 'ready' || zapstore.authorStatus.get(publisher) === 'loading',
+  )
   const about = $derived(catalog.profiles.get(publisher)?.about)
 </script>
 
@@ -22,17 +35,20 @@
 <nav class="crumbs" aria-label="Breadcrumb"><a href="/">Apps</a><span>/</span><span aria-current="page">{displayName(publisher)}</span></nav>
 
 <section class="who">
-  <Identity pubkey={publisher} size={64} link={false} />
+  <Identity pubkey={publisher} size={64} link={false} actions />
+  {#if publisher === INDEXER}
+    <p class="muted small">Zapstore catalog indexer — signs listings mirrored from upstream repositories when developers have not claimed them directly.</p>
+  {/if}
   {#if about}<p class="about">{about}</p>{/if}
   <Statements pubkey={publisher} role="publisher" />
 </section>
 
 <section>
-  <p class="section-label">Packages</p>
-  {#each packages as announcement (announcement.event.id)}
-    <PackageCard item={hapsListing(announcement)} />
+  <p class="section-label">Apps {#if items.length}({items.length}){/if}</p>
+  {#each items as item (item.key)}
+    <PackageCard {item} />
   {:else}
-    <p class="muted">{loaded ? 'No Haps packages from this publisher were found.' : 'Reading signed package heads…'}</p>
+    <p class="muted">{loading ? 'Reading signed apps…' : 'No signed apps from this account were found.'}</p>
   {/each}
 </section>
 
@@ -59,5 +75,8 @@
     color: var(--text-muted);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+  }
+  .small {
+    font-size: 13px;
   }
 </style>

@@ -1,15 +1,17 @@
 // Path routes so shared links are plain URLs:
 //   /                      catalog (?q= search, ?os= platform filter)
+//   /faq                   how Haps works, trust, publishers vs signers, comments
 //   /profiles              sign in and switch saved profiles
-//   /<npub>                publisher
-//   /<npub>/<name>         package
-//   /<npub>/<name>/<ver>   release (?platform=<target> selects a platform)
-import { decode } from 'nostr-tools/nip19'
+//   /<npub>                publisher / listing signer (Haps + Zapstore apps)
+//   /<npub>/<name>         unified app page (Haps package and/or Zapstore Android app)
+//   /<npub>/<name>/<ver>   Haps release (?platform=<target> selects a platform)
+//   /zapstore/<npub>/<id>  legacy alias redirected to /<npub>/<id>
+import { decode, npubEncode } from 'nostr-tools/nip19'
 
 export type Route =
   | { page: 'home' }
+  | { page: 'faq' }
   | { page: 'profiles' }
-  | { page: 'zapstore'; signer: string; id: string }
   | { page: 'publisher'; publisher: string }
   | { page: 'package'; publisher: string; name: string }
   | { page: 'release'; publisher: string; name: string; version: string }
@@ -27,11 +29,13 @@ export function parseRoute(pathname: string): Route {
       }
     })
   if (parts.length === 0) return { page: 'home' }
+  if (parts.length === 1 && parts[0] === 'faq') return { page: 'faq' }
   if (parts.length === 1 && parts[0] === 'profiles') return { page: 'profiles' }
+  // Legacy /zapstore/<npub>/<id> links map directly to the unified /<npub>/<id> item route.
   if (parts.length === 3 && parts[0] === 'zapstore') {
     try {
       const key = decode(parts[1])
-      if (key.type === 'npub') return { page: 'zapstore', signer: key.data, id: parts[2] }
+      if (key.type === 'npub') return { page: 'package', publisher: key.data, name: parts[2] }
     } catch { /* Invalid pubkey falls through to the missing-page route. */ }
     return { page: 'not-found' }
   }
@@ -50,14 +54,24 @@ export function parseRoute(pathname: string): Route {
 }
 
 class Router {
-  url = $state(new URL(window.location.href))
+  url = $state(new URL(typeof window !== 'undefined' ? window.location.href : 'https://haps.iris.to/'))
   route = $derived(parseRoute(this.url.pathname))
 
   constructor() {
+    if (typeof window === 'undefined') return
     // Older release notes linked to the installation section of the landing page.
     if (this.url.pathname === '/' && ['#install', '#downloads'].includes(this.url.hash)) {
       window.location.replace('/install/' + this.url.search)
       return
+    }
+    // Canonicalize legacy /zapstore/<npub>/<id> URLs to /<npub>/<id>.
+    if (this.url.pathname.startsWith('/zapstore/')) {
+      const parsed = parseRoute(this.url.pathname)
+      if (parsed.page === 'package') {
+        const canonical = `/${npubEncode(parsed.publisher)}/${encodeURIComponent(parsed.name)}${this.url.search}`
+        history.replaceState(null, '', canonical)
+        this.url = new URL(window.location.href)
+      }
     }
     window.addEventListener('popstate', () => this.sync())
     document.addEventListener('click', (event) => this.intercept(event))
