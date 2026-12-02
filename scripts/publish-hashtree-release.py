@@ -50,10 +50,13 @@ parser = argparse.ArgumentParser()
 parser.add_argument('--tag', required=True)
 parser.add_argument('--expected-root', required=True,
                     help='Previously verified immutable releases/haps directory CID; preserves release history')
+parser.add_argument('--expect-listing-head', help='Current signed Haps package head (64 hex digits)')
 args = parser.parse_args()
 tag = args.tag
 if not re.fullmatch(r'v\d+\.\d+\.\d+', tag):
     parser.error('expected a stable vX.Y.Z tag')
+if args.expect_listing_head and not re.fullmatch('[0-9a-f]{64}', args.expect_listing_head):
+    parser.error('expected a 64-digit lowercase hex listing event ID')
 verify_release_write_route()
 help_text = subprocess.check_output(['htree', 'release', 'publish', '--help'], text=True)
 if '--expected-root' not in help_text:
@@ -62,6 +65,8 @@ if '--expected-root' not in help_text:
 haps_help = subprocess.check_output(['haps', 'import-release', '--help'], text=True)
 if '--publish-source' not in haps_help:
     raise SystemExit('Update haps to support import-release --publish-source before publishing release assets.')
+if '--expect-listing-head' not in haps_help:
+    raise SystemExit('Update the Haps publisher to preserve the current signed package listing.')
 commit = subprocess.check_output(['git', 'rev-parse', f'{tag}^{{commit}}'], text=True).strip()
 with tempfile.TemporaryDirectory(prefix='haps-release-') as temp:
     root = Path(temp)
@@ -105,4 +110,5 @@ with tempfile.TemporaryDirectory(prefix='haps-release-') as temp:
                     '--expected-root', args.expected_root], check=True)
     # Local storage acknowledgements do not establish public discovery.
     verify_release_write_route()
-    subprocess.run([*haps_args, '--publish'], check=True, env=public_env)
+    pin = ['--expect-listing-head', args.expect_listing_head] if args.expect_listing_head else []
+    subprocess.run([*haps_args, *pin, '--publish'], check=True, env=public_env)

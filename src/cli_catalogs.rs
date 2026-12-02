@@ -95,10 +95,28 @@ pub(super) async fn run(
                 .filter_map(|e| Release::verify(e.clone()).ok().map(|r| r.identity()))
                 .collect();
             let mut package_events = Vec::new();
-            if path.join("packages/catalog.json").exists() {
-                package_events =
-                    haps::event_catalog::package_events(home, &path.join("packages"), &keys, None)
-                        .await?;
+            let discovery = if path.join("packages/catalog.json").exists() {
+                let discovery = refresh_publisher_listings(home, config, &keys).await?;
+                discovery
+                    .ingest(
+                        selected_events
+                            .iter()
+                            .filter(|e| {
+                                e.kind == haps::discovery::SOFTWARE_KIND
+                                    && e.pubkey == keys.public_key()
+                            })
+                            .cloned(),
+                    )
+                    .await?;
+                package_events = haps::event_catalog::package_events_from_discovery(
+                    &discovery,
+                    home,
+                    &path.join("packages"),
+                    &keys,
+                    None,
+                    &std::env::current_dir()?,
+                )
+                .await?;
                 package_events.retain(|event| {
                     if let Ok(a) = Announcement::verify(event.clone()) {
                         selected_ids.contains(&format!("{}/{}", a.author(), a.name))
@@ -108,13 +126,15 @@ pub(super) async fn run(
                     }
                 });
                 selected.ingest(package_events.clone()).await?;
-            }
+                discovery
+            } else {
+                Discovery::open(home)?
+            };
             let location = haps::event_catalog::upload_index(
                 home,
                 &selected.events(vec![nostr::Filter::new()]).await?,
             )?;
             drop(selected);
-            let discovery = Discovery::open(home)?;
             let previous = discovery.events(vec![nostr::Filter::new()]).await?;
             let announcement = haps::event_catalog::advance(
                 &keys,

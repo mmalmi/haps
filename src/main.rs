@@ -2288,7 +2288,20 @@ async fn execute(mut cli: Cli) -> Result<u8> {
                     packages,
                 } = prepared;
                 if args.publish {
-                    let mut events = haps::event_catalog::package_events_from(
+                    let discovery = refresh_publisher_listings(&home, &config, &keys).await?;
+                    if !args.expect_listing_head.is_empty() {
+                        let heads = discovery.announcements(Some(keys.public_key())).await?;
+                        for expected in &args.expect_listing_head {
+                            ensure!(
+                                heads.iter().any(|a| a.head.is_some()
+                                    && packages.contains(&a.name)
+                                    && a.event.id == *expected),
+                                "expected listing head {expected} is not current for an imported package"
+                            );
+                        }
+                    }
+                    let mut events = haps::event_catalog::package_events_from_discovery(
+                        &discovery,
                         &home,
                         &path,
                         &keys,
@@ -2300,7 +2313,6 @@ async fn execute(mut cli: Cli) -> Result<u8> {
                     )
                     .await?;
                     let location = haps::event_catalog::upload_index(&home, &events)?;
-                    let discovery = Discovery::open(&home)?;
                     let previous = discovery.events(vec![nostr::Filter::new()]).await?;
                     events.push(haps::event_catalog::advance(
                         &keys,
@@ -2344,9 +2356,16 @@ async fn execute(mut cli: Cli) -> Result<u8> {
                 .canonicalize()
                 .context("catalog directory is missing")?;
             let keys = load_keys(&key_file.unwrap_or_else(|| home.join("identity.key")))?;
-            let events =
-                haps::event_catalog::package_events(&home, &path, &keys, Some(&name)).await?;
-            let discovery = Discovery::open(&home)?;
+            let discovery = refresh_publisher_listings(&home, &config, &keys).await?;
+            let events = haps::event_catalog::package_events_from_discovery(
+                &discovery,
+                &home,
+                &path,
+                &keys,
+                Some(&name),
+                &std::env::current_dir()?,
+            )
+            .await?;
             discovery.queue(&events)?;
             discovery.ingest(events.clone()).await?;
             flush_discovery(&home, &discovery, &events).await?;
@@ -3017,6 +3036,28 @@ fn configured_indexes(config: &Config) -> Vec<(String, String)> {
         .values()
         .map(|source| (source.location.clone(), source.author.clone()))
         .collect()
+}
+
+/// Listing edits can come from another publisher process after the last release.
+/// Read only signed software heads here; package payloads are already prepared.
+async fn refresh_publisher_listings(
+    home: &Path,
+    config: &Config,
+    keys: &Keys,
+) -> Result<Discovery> {
+    let discovery = Discovery::open(home)?;
+    let relay = optional_relay_bus(home, config, "publisher listings").await;
+    let indexes = configured_indexes(config);
+    if relay.is_some() || !indexes.is_empty() {
+        let lookup = discovery
+            .event_lookup(relay, &indexes, std::time::Duration::from_secs(3))
+            .await?;
+        let filter = nostr::Filter::new()
+            .kind(haps::discovery::SOFTWARE_KIND)
+            .author(keys.public_key());
+        discovery.ingest(lookup.query(vec![filter]).await?).await?;
+    }
+    Ok(discovery)
 }
 
 async fn refresh_feedback(

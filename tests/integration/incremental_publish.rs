@@ -48,7 +48,7 @@ async fn no_op_and_failed_upload_retry_keep_server_scoped_successful_checkpoints
     let app = axum::Router::new()
         .route("/", axum::routing::get(network::relay))
         .route("/catalog/*path", axum::routing::get(network::catalog_file))
-        .with_state(state);
+        .with_state(state.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let relay = format!("ws://{}/", listener.local_addr()?);
     let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -160,6 +160,35 @@ fn main() {
         2,
         "a warm unchanged retry must not upload catalog or event index again"
     );
+    // A separate listing publisher edits the public head. The package publisher's
+    // own cache and selected catalog still contain the original, undecorated head.
+    let old = haps::discovery::Discovery::open(&home)?
+        .announcements(Some(keys.public_key()))
+        .await?
+        .remove(0)
+        .event;
+    let display = [
+        ["name", "Hello app"],
+        ["summary", "Short copy"],
+        ["description", "Long copy"],
+        ["icon", "https://example.test/icon.png"],
+        ["image", "https://example.test/first.png"],
+        ["image", "https://example.test/second.png"],
+    ]
+    .into_iter()
+    .map(nostr::Tag::parse)
+    .collect::<Result<Vec<_>, _>>()?;
+    let edited = nostr::EventBuilder::new(old.kind, old.content.clone())
+        .tags(
+            old.tags
+                .iter()
+                .filter(|t| t.as_slice()[0] != "name")
+                .cloned()
+                .chain(display.clone()),
+        )
+        .custom_created_at(nostr::Timestamp::from(old.created_at.as_secs() + 1))
+        .sign_with_keys(&keys)?;
+    state.events.lock().await.push(edited);
     fs::write(payload.join("hello"), b"second immutable release")?;
     let second = repository.publish(&keys, spec("2.0.0"), &payload).await?;
     haps::discovery::Discovery::open(&home.join("catalogs/default"))?
@@ -173,6 +202,37 @@ fn main() {
         retry.status.success(),
         "{}",
         String::from_utf8_lossy(&retry.stderr)
+    );
+    let updated = haps::discovery::Discovery::open(&home)?
+        .announcements(Some(keys.public_key()))
+        .await?
+        .remove(0);
+    assert_eq!(updated.head.as_ref().unwrap().releases.len(), 2);
+    assert_eq!(
+        updated
+            .event
+            .tags
+            .iter()
+            .filter(|t| matches!(
+                t.as_slice()[0].as_str(),
+                "name" | "summary" | "description" | "icon" | "image"
+            ))
+            .cloned()
+            .collect::<Vec<_>>(),
+        display
+    );
+    let indexed = haps::discovery::Discovery::open(&home.join("catalogs/default"))?
+        .announcements(Some(keys.public_key()))
+        .await?
+        .remove(0);
+    assert_eq!(indexed.event.id, updated.event.id);
+    assert!(
+        state
+            .events
+            .lock()
+            .await
+            .iter()
+            .any(|e| e.id == updated.event.id)
     );
     assert_eq!(
         pushes()?[3],

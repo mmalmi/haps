@@ -30,6 +30,9 @@ pub struct ReleaseArgs {
     /// Upload and announce the signed packages after preparation.
     #[arg(long)]
     pub publish: bool,
+    /// Require this signed listing head to be current for a package in the import (repeatable).
+    #[arg(long, requires = "publish", value_name = "EVENT_ID")]
+    pub expect_listing_head: Vec<nostr::EventId>,
 }
 
 #[derive(Deserialize)]

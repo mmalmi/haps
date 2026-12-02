@@ -176,10 +176,17 @@ pub(super) async fn run(
                 trust.warnings(release).is_empty(),
                 "repair has an active trusted warning; resolve it before publishing"
             );
-            let mut events =
-                haps::event_catalog::package_events(home, &path, &keys, Some(&name)).await?;
+            let discovery = refresh_publisher_listings(home, config, &keys).await?;
+            let mut events = haps::event_catalog::package_events_from_discovery(
+                &discovery,
+                home,
+                &path,
+                &keys,
+                Some(&name),
+                &std::env::current_dir()?,
+            )
+            .await?;
             events.push(audit);
-            let discovery = Discovery::open(home)?;
             discovery.queue(&events)?;
             discovery.ingest(events.clone()).await?;
             flush_discovery(home, &discovery, &events).await?;

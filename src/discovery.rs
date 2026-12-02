@@ -79,6 +79,17 @@ impl Announcement {
         name: &str,
         payload: &str,
     ) -> Result<Event> {
+        Self::sign_direct_with_listing(keys, repo, snapshot, name, payload, None).await
+    }
+
+    pub(crate) async fn sign_direct_with_listing(
+        keys: &Keys,
+        repo: &Repository,
+        snapshot: &crate::repository::Snapshot,
+        name: &str,
+        payload: &str,
+        previous: Option<&Announcement>,
+    ) -> Result<Event> {
         safe_name(name)?;
         let head = crate::package_head::PackageHead::from_catalog(
             repo,
@@ -88,15 +99,43 @@ impl Announcement {
             payload,
         )
         .await?;
-        let event = EventBuilder::new(SOFTWARE_KIND, serde_json::to_string(&head)?)
-            .tags([
-                Tag::identifier(name),
-                Tag::parse(["name", name])?,
-                Tag::hashtag("haps"),
-                Tag::parse(["haps_head", "1"])?,
-            ])
+        let content = serde_json::to_string(&head)?;
+        let mut tags = vec![
+            Tag::identifier(name),
+            Tag::parse(["name", name])?,
+            Tag::hashtag("haps"),
+            Tag::parse(["haps_head", "1"])?,
+        ];
+        if let Some(listing) = previous.filter(|a| a.head.is_some()) {
+            ensure!(
+                listing.name == name && listing.event.pubkey == keys.public_key(),
+                "listing predecessor belongs to a different package"
+            );
+            if listing.event.content == content {
+                return Ok(listing.event.clone());
+            }
+            tags[1] = Tag::parse(["name", tag_value(&listing.event, "name")?])?;
+            tags.extend(
+                listing
+                    .event
+                    .tags
+                    .iter()
+                    .filter(|tag| {
+                        matches!(
+                            tag.as_slice()[0].as_str(),
+                            "summary" | "description" | "icon" | "image"
+                        )
+                    })
+                    .cloned(),
+            );
+        }
+        let event = EventBuilder::new(SOFTWARE_KIND, content)
+            .tags(tags)
             .sign_with_keys(keys)?;
-        Self::verify(event.clone())?;
+        ensure!(
+            retained(&event),
+            "generated package listing exceeds discovery limits or is invalid"
+        );
         Ok(event)
     }
     pub fn sign(keys: &Keys, package: &PackageSpec, location: &str) -> Result<Event> {

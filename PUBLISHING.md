@@ -434,5 +434,10 @@ the public catalog in a fresh browser. Check the icon on its search card and det
 gallery displays the reviewed screenshots. For Android check both Haps and Zapstore. When a catalog
 uses an image proxy, compare its source URL with the signed URL and confirm the browser decoded the image.
 A partial relay write can
-be retried with the identical signed event. A later normal release may regenerate the listing, so retain
-the reviewed source for the next release.
+be retried with the identical signed event. Keep the reviewed source for later edits.
+
+When publishing a new native release, Haps reads signed software listings from the configured sources
+and its cache. It carries the current display name, summary, description, icon and ordered screenshots
+into the new package head before building the index and relay announcements. For a coordinated release,
+pass `--expect-listing-head EVENT_ID` to `haps import-release … --publish` for each reviewed predecessor.
+Publication stops if an expected ID differs from the current verified listing for the imported package.

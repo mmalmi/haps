@@ -1388,7 +1388,7 @@ PATH="$PWD/work/release-helpers/libexec:$PATH" git push origin master
 git push github vX.Y.Z
 gh workflow run release.yml --repo mmalmi/haps -f tag=vX.Y.Z
 # Once the workflow succeeds, mirror its exact assets using the maintainer's htree identity:
-python3 scripts/publish-hashtree-release.py --tag vX.Y.Z --expected-root VERIFIED_RELEASES_ROOT_CID
+python3 scripts/publish-hashtree-release.py --tag vX.Y.Z --expected-root VERIFIED_RELEASES_ROOT_CID --expect-listing-head CURRENT_HAPS_LISTING_EVENT_ID
 ```
 
 To pin bulk uploads to a specific origin, put its URL in a JSON array in

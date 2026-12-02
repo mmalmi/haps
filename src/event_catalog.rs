@@ -158,7 +158,7 @@ pub fn advance(keys: &Keys, event: Event, previous: &[Event]) -> Result<Event> {
                 && old.kind == event.kind
                 && tag_value(old, "d").ok() == Some(identifier)
         })
-        .max_by_key(|old| old.created_at);
+        .max_by_key(|old| (old.created_at, std::cmp::Reverse(old.id)));
     if let Some(latest) = latest {
         if latest.content == event.content && latest.tags == event.tags {
             return Ok(latest.clone());
@@ -289,6 +289,19 @@ pub async fn package_events_from(
     legacy_name: Option<&str>,
     source_repository: &Path,
 ) -> Result<Vec<Event>> {
+    let discovery = Discovery::open(home)?;
+    package_events_from_discovery(&discovery, home, path, keys, legacy_name, source_repository)
+        .await
+}
+
+pub async fn package_events_from_discovery(
+    discovery: &Discovery,
+    home: &Path,
+    path: &Path,
+    keys: &Keys,
+    legacy_name: Option<&str>,
+    source_repository: &Path,
+) -> Result<Vec<Event>> {
     let repo = crate::repository::Repository::local(path.to_path_buf())?;
     let snapshot = repo.catalog(&keys.public_key().to_hex()).await?;
     let releases = repo.releases(&snapshot).await?;
@@ -300,9 +313,7 @@ pub async fn package_events_from(
         source_repository,
     )?;
     let location = upload(home, path, legacy_name)?;
-    let previous = Discovery::open(home)?
-        .events(vec![nostr::Filter::new()])
-        .await?;
+    let listings = discovery.announcements(Some(keys.public_key())).await?;
     let mut events: Vec<_> = releases.iter().map(|r| r.event.clone()).collect();
     let names: BTreeSet<_> = releases
         .iter()
@@ -310,8 +321,15 @@ pub async fn package_events_from(
         .map(|r| r.data.package.name.as_str())
         .collect();
     for name in names {
-        let event = Announcement::sign_direct(keys, &repo, &snapshot, name, &location).await?;
-        events.push(advance(keys, event, &previous)?);
+        let listing = listings.iter().find(|a| a.name == name);
+        let event = Announcement::sign_direct_with_listing(
+            keys, &repo, &snapshot, name, &location, listing,
+        )
+        .await?;
+        events.push(match listing {
+            Some(prior) => advance(keys, event, std::slice::from_ref(&prior.event))?,
+            None => event,
+        });
     }
     Ok(events)
 }

@@ -294,8 +294,9 @@ with tarfile.open(archive,'w:gz') as output:
         &std::env::var_os("PATH").unwrap_or_default(),
     ));
     let path = std::env::join_paths(path)?;
-    let run = || {
-        Command::new(env!("CARGO_BIN_EXE_haps"))
+    let run = |expected: Option<nostr::EventId>| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_haps"));
+        command
             .env("PATH", &path)
             .env("NOSTR_RELAYS", &url)
             .env("HTREE_CONFIG_DIR", temp.path().join("htree"))
@@ -308,10 +309,18 @@ with tarfile.open(archive,'w:gz') as output:
             .arg(&release)
             .arg("--config")
             .arg(&mapping)
-            .args(["--tag", "v1.0.0", "--publish"])
-            .output()
+            .args(["--tag", "v1.0.0", "--publish"]);
+        if let Some(id) = expected {
+            command.arg("--expect-listing-head").arg(id.to_hex());
+        }
+        command.output()
     };
-    let first = run()?;
+    let mismatch = run(Some(historical[0].event.id))?;
+    assert!(!mismatch.status.success());
+    assert!(String::from_utf8_lossy(&mismatch.stderr).contains("expected listing head"));
+    assert!(!events_file.exists());
+    assert!(state.received.lock().await.is_empty());
+    let first = run(None)?;
     assert!(
         first.status.success(),
         "{}",
@@ -336,6 +345,11 @@ with tarfile.open(archive,'w:gz') as output:
         "1.0.0"
     );
     let indexed: Vec<nostr::Event> = serde_json::from_slice(&fs::read(&events_file)?)?;
+    let head = first_wire
+        .iter()
+        .find(|e| e.kind == haps::discovery::SOFTWARE_KIND)
+        .unwrap();
+    assert!(indexed.contains(head));
     for release in &historical {
         assert!(indexed.contains(&release.event));
     }
@@ -347,13 +361,13 @@ with tarfile.open(archive,'w:gz') as output:
         assert!(retained.iter().any(|value| value.event == release.event));
     }
     state.rejected_names.lock().await.insert("hello".into());
-    let failed = run()?;
+    let failed = run(Some(head.id))?;
     assert!(
         !failed.status.success(),
         "a rejected current package head must fail the import"
     );
     state.rejected_names.lock().await.remove("hello");
-    let retry = run()?;
+    let retry = run(Some(head.id))?;
     assert!(
         retry.status.success(),
         "{}",

@@ -46,9 +46,9 @@ class ReleaseHistoryGuard(unittest.TestCase):
                 read.assert_not_called()
                 mutate.assert_not_called()
 
-    def run_mirror(self):
+    def run_mirror(self, *extra):
         with patch.object(sys, 'argv', ['publish-hashtree-release.py', '--tag', 'v0.1.11',
-                                       '--expected-root', 'a' * 64 + ':' + 'b' * 64]), \
+                                       '--expected-root', 'a' * 64 + ':' + 'b' * 64, *extra]), \
                 contextlib.redirect_stdout(io.StringIO()):
             runpy.run_path(str(ROOT / 'scripts/publish-hashtree-release.py'))
 
@@ -77,7 +77,7 @@ class ReleaseHistoryGuard(unittest.TestCase):
             if args == ['htree', 'release', 'publish', '--help']:
                 return 'Options: --expected-root <CID>'
             if args == ['haps', 'import-release', '--help']:
-                return 'Options: --publish-source'
+                return 'Options: --publish-source --expect-listing-head'
             if args[:2] == ['git', 'rev-parse']:
                 return commit + '\n'
             if args[:2] == ['git', 'show']:
@@ -113,6 +113,7 @@ class ReleaseHistoryGuard(unittest.TestCase):
                     self.assertFalse(published)
                 else:
                     self.assertTrue(published)
+                    self.assertEqual(args[-3:-1], ['--expect-listing-head', 'd' * 64])
                     self.assertEqual(kwargs['env']['HTREE_PREFER_LOCAL_DAEMON'], 'false')
                     self.assertEqual(kwargs['env']['HTREE_LOCAL_DAEMON_ONLY'], 'false')
                     self.assertNotIn('NOSTR_RELAYS', kwargs['env'])
@@ -126,7 +127,7 @@ class ReleaseHistoryGuard(unittest.TestCase):
                 patch('subprocess.run', side_effect=run), \
                 patch.dict(os.environ, HTREE_LOCAL_DAEMON_ONLY='true',
                            HTREE_PREFER_LOCAL_DAEMON='true', NOSTR_RELAYS='ws://127.0.0.1:9999'):
-            self.run_mirror()
+            self.run_mirror('--expect-listing-head', 'd' * 64)
         self.assertEqual(haps, ['--check', '--publish-source', '--publish'])
         self.assertEqual(published, [['htree', 'release', 'publish', 'releases/haps',
                                      'v0.1.11', 'nhash1verified', '--expected-root',
@@ -137,6 +138,14 @@ class ReleaseHistoryGuard(unittest.TestCase):
                 'Options: --expected-root <CID>', 'Options: --check --publish']), \
                 patch('subprocess.run') as mutate:
             with self.assertRaisesRegex(SystemExit, '--publish-source'):
+                self.run_mirror()
+        mutate.assert_not_called()
+
+    def test_publisher_that_drops_listing_metadata_is_rejected_before_download(self):
+        with patch('subprocess.check_output', side_effect=[
+                'Options: --expected-root <CID>', 'Options: --publish-source']), \
+                patch('subprocess.run') as mutate:
+            with self.assertRaisesRegex(SystemExit, 'preserve the current signed package listing'):
                 self.run_mirror()
         mutate.assert_not_called()
 
