@@ -87,10 +87,11 @@ def linux(output, haps, python):
 def portable(output, target):
     """Stage a file-manager launcher beside the CLI in a movable release directory."""
     if target.endswith('-apple-darwin'):
-        macos_bundle(output, '''#!/bin/sh
-root=$(CDPATH= cd -- "$(dirname "$0")/../../.." && pwd -P) || exit 1
+        script = output / 'Hapstore.command'
+        script.write_bytes(b'''#!/bin/sh
+root=$(CDPATH= cd -- "$(dirname "$0")" && pwd -P) || exit 1
 if [ ! -x "$root/haps" ]; then
-    /usr/bin/osascript -e 'display alert "Keep Hapstore with its files" message "Extract the whole download and open Hapstore from that folder."'
+    echo 'Extract the whole Haps archive and open Hapstore.command from that folder.' >&2
     exit 1
 fi
 # Finder omits common Python installation directories from its PATH.
@@ -102,10 +103,9 @@ if [ -z "${HAPS_PYTHON:-}" ]; then
         fi
     done
 fi
-"$root/haps" gui && exit 0
-/usr/bin/osascript -e 'display alert "Hapstore could not open" message "Hapstore requires Python 3 with Tk 8.6 or newer. The macOS installer from python.org includes Tk."'
-exit 1
+exec "$root/haps" gui
 ''')
+        script.chmod(0o755)
     elif target.endswith('-unknown-linux-gnu'):
         # Anonymous desktop entries have no %k. Keep the sentinel so even a file
         # argument cannot become the launch directory when the host omits %k.

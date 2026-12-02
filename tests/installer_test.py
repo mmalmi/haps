@@ -141,11 +141,9 @@ shutil.copyfile(source, output)
         self.assertEqual(os.readlink(self.bin/'haps'), '.haps/v0.1.2.fixture/haps')
 
     def test_installs_exact_desktop_bundle_for_each_unix_platform(self):
-        mac = 'Hapstore.app/Contents/'
         for system, arch, target, launcher, metadata in (
             ('Linux', 'x86_64', 'x86_64-unknown-linux-gnu', 'Hapstore.desktop', {}),
-            ('Darwin', 'arm64', 'aarch64-apple-darwin', mac + 'MacOS/Hapstore',
-             {mac + 'Info.plist': b'plist', mac + 'Resources/Hapstore.icns': b'icon'}),
+            ('Darwin', 'arm64', 'aarch64-apple-darwin', 'Hapstore.command', {}),
         ):
             with self.subTest(target=target):
                 self.env.update(HAPS_TEST_OS=system, HAPS_TEST_ARCH=arch)

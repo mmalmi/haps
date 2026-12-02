@@ -14,8 +14,8 @@ requires a valid OS-recognized lineage.
 
 ## Desktop
 
-Haps 0.1.30 and later desktop archives include a portable Hapstore launcher.
-Extract the entire archive into one folder, then open `Hapstore.app` on macOS,
+Haps 0.1.30 CLI archives include a portable Hapstore launcher.
+Extract the entire archive into one folder, then open `Hapstore.command` on macOS,
 `Hapstore.desktop` on Linux, or `Hapstore.cmd` on Windows. Move the entire
 folder when relocating it. Some Linux file managers require enabling
 “Allow Launching” for a downloaded desktop entry.

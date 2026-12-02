@@ -58,8 +58,7 @@ class ReleaseRecipeTest(unittest.TestCase):
                 bundle.stage_desktop(target, audit)
                 expected = ({'Hapstore.cmd'} if 'windows' in target else
                             {'Hapstore.desktop'} if 'linux' in target else
-                            {'Hapstore.app/Contents/MacOS/Hapstore', 'Hapstore.app/Contents/Info.plist',
-                             'Hapstore.app/Contents/Resources/Hapstore.icns'})
+                            {'Hapstore.command'})
                 self.assertEqual({p.relative_to(archive).as_posix() for p in archive.rglob('*') if p.is_file()}, expected)
                 for name in expected:
                     self.assertEqual((audit / name).read_bytes(), (archive / name).read_bytes())
@@ -90,7 +89,7 @@ class ReleaseRecipeTest(unittest.TestCase):
             stub.chmod(0o755)
             env = dict(os.environ, HAPS_PYTHON=sys.executable, HAPSTORE_TEST_RESULT=str(result))
             if sys.platform == 'darwin':
-                command = [str(extracted / 'Hapstore.app/Contents/MacOS/Hapstore')]
+                command = [str(extracted / 'Hapstore.command')]
             else:
                 if not shutil.which('gio'):
                     self.skipTest('GLib desktop-entry launcher unavailable')

@@ -110,7 +110,7 @@ def package(tag, target, output):
         assert run(extracted, home, 'run', 'haps-smoke', '--', '--version') == f'haps {version}'
         installed = Path(run(extracted, home, 'path', f'{author}/haps-smoke'))
         launcher = ('Hapstore.cmd' if 'windows' in target else
-                    'Hapstore.app/Contents/MacOS/Hapstore' if 'apple' in target else 'Hapstore.desktop')
+                    'Hapstore.command' if 'apple' in target else 'Hapstore.desktop')
         assert (installed / launcher).read_bytes() == (payload / launcher).read_bytes()
         assert 'gui' in subprocess.check_output([str(installed / name), '--help'], text=True).split()
     print(f'Packaged and installed {archive.name}')

@@ -120,8 +120,7 @@ main() {
     expected_entries=$(printf '%s\n' bundle.json haps libexec/git-remote-htree libexec/hashtree-LICENSE libexec/htree)
     case "$platform" in
         apple-darwin)
-            launcher=Hapstore.app/Contents/MacOS/Hapstore
-            desktop_entries=$(printf '%s\n' Hapstore.app/Contents/Info.plist "$launcher" Hapstore.app/Contents/Resources/Hapstore.icns)
+            launcher=Hapstore.command; desktop_entries=$launcher
             ;;
         unknown-linux-gnu) launcher=Hapstore.desktop; desktop_entries=$launcher ;;
     esac
