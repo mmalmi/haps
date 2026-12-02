@@ -3,7 +3,11 @@
   "title": "Haps listing source",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema", "channel", "publisher", "id", "name", "summary", "description"],
+  "required": ["schema", "channel", "publisher", "id"],
+  "anyOf": [
+    {"required": ["name"]}, {"required": ["summary"]}, {"required": ["description"]},
+    {"required": ["icon"]}, {"required": ["images"]}
+  ],
   "properties": {
     "schema": {"const": "haps.listing.v1"},
     "channel": {"enum": ["haps", "zapstore"]},
@@ -19,7 +23,10 @@
     "if": {"properties": {"channel": {"const": "zapstore"}}},
     "then": {"properties": {
       "icon": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/androidArtwork"}]},
-      "images": {"items": {"$ref": "#/$defs/androidArtwork"}}
+      "images": {"items": {"anyOf": [
+        {"$ref": "#/$defs/androidArtwork"},
+        {"properties": {"url": {"pattern": "^https://cdn[.]iris[.]to/[a-f0-9]{64}[.]png$"}}}
+      ]}}
     }}
   }],
   "$defs": {

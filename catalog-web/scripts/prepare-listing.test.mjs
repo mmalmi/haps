@@ -45,7 +45,26 @@ test('verified media is optional, ordered and content-addressed', () => {
     writeFileSync(join(dir,'image.png'),bytes)
     const hash=createHash('sha256').update(bytes).digest('hex')
     const asset={file:'image.png',url:'https://cdn.zapstore.dev/'+hash+'.png'}
+    const iris={...asset,url:'https://cdn.iris.to/'+hash+'.png'}
+    for (const channel of ['haps','zapstore']) {
+      const {source,previous} = input(channel)
+      const {name,summary,description,...coordinate} = source
+      assert.throws(() => prepareListing(coordinate,previous,previous.id,dir,20), /at least one/)
+      const icon = channel === 'haps' ? iris : asset
+      const draft = prepareListing({...coordinate,icon},previous,previous.id,dir,20)
+      assert.deepEqual(draft.tags,[...previous.tags,['icon',icon.url]])
+      assert.equal(draft.content,previous.content)
+      const signed = finalizeEvent(draft,secret)
+      assert.equal(prepareListing({...coordinate,icon},signed,signed.id,dir,22),null)
+      const gallery = prepareListing({...coordinate,images:[iris]},signed,signed.id,dir,22)
+      assert.deepEqual(gallery.tags,[...signed.tags,['image',iris.url]])
+      assert.equal(gallery.content,signed.content)
+    }
     const {source,previous}=input('zapstore')
+    assert.throws(()=>prepareListing({...source,icon:iris},previous,previous.id,dir,20))
+    for (const url of [iris.url.replace('/cdn.', '/upload.'), iris.url+'?track=1', iris.url.slice(0,-4), iris.url+'\n']) {
+      assert.throws(()=>prepareListing({...source,images:[{...iris,url}]},previous,previous.id,dir,20))
+    }
     const updated=finalizeEvent(prepareListing({...source,icon:asset,images:[asset]},previous,previous.id,dir,20),secret)
     assert.equal(prepareListing(source,updated,updated.id,dir,22),null)
     const clear=prepareListing({...source,icon:null,images:[]},updated,updated.id,dir,22)

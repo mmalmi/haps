@@ -2,6 +2,7 @@ import type { Event } from 'nostr-tools/pure'
 import { npubEncode } from 'nostr-tools/nip19'
 import { newerEvent, SOFTWARE_KIND, verifySigned } from './haps/model'
 import { isCanonicalEventId } from './haps/validate'
+import { isIrisScreenshot } from './listing-metadata'
 
 export const RELEASE_KIND = 30063
 export const ASSET_KIND = 3063
@@ -40,7 +41,7 @@ export function parseApp(event: Event) {
   if (!/^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,254}$/.test(id) || !name.trim() || name.length > 200) return
   if (!values(event, 'f').some(f => f?.startsWith('android-'))) return
   const icon = field(event, 'icon')
-  const images = [...new Set(values(event, 'image').filter(u => CDN_IMAGE.test(u)))].slice(0, 8)
+  const images = [...new Set(values(event, 'image').filter(u => CDN_IMAGE.test(u) || isIrisScreenshot(u)))].slice(0, 8)
   const license = field(event, 'license').trim().slice(0, 100) || undefined
   const tags = [...new Set(values(event, 't').map(t => t.trim()).filter(t => t && t.length <= 40))].slice(0, 8)
   return {

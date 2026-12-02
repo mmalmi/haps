@@ -5,7 +5,7 @@ import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { parseArgs } from 'node:util'
 import { pathToFileURL } from 'node:url'
 import { verifyEvent } from 'nostr-tools/pure'
-import { listingImage } from '../src/lib/listing-metadata.ts'
+import { isIrisScreenshot, listingImage } from '../src/lib/listing-metadata.ts'
 
 function requireThat(value, message) {
   if (!value) throw new Error(message)
@@ -18,10 +18,10 @@ function text(value, max, label) {
   requireThat(typeof value === 'string' && value.trim() && value.length <= max, 'Invalid ' + label)
   return value
 }
-function media(asset, dir, android) {
+function media(asset, dir, androidField) {
   fields(asset, ['file', 'url'], 'artwork')
   requireThat(typeof asset.file === 'string' && !isAbsolute(asset.file) &&
-    typeof asset.url === 'string' && listingImage(asset.url, android), 'Expected a relative artwork file and immutable raster image URL')
+    typeof asset.url === 'string' && listingImage(asset.url, androidField), 'Expected a relative artwork file and immutable raster image URL')
   const root = realpathSync(dir)
   const file = realpathSync(resolve(root, asset.file))
   const rel = relative(root, file)
@@ -30,6 +30,7 @@ function media(asset, dir, android) {
   const hash = createHash('sha256').update(bytes).digest('hex')
   requireThat(new URL(asset.url).pathname.split('/')[1].split('.')[0] === hash, 'Artwork SHA-256 differs from URL')
   const isPng = bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))
+  if (androidField === 'image' && isIrisScreenshot(asset.url)) requireThat(isPng, 'Expected PNG screenshot bytes')
   const isJpeg = bytes.subarray(0, 3).equals(Buffer.from('ffd8ff', 'hex'))
   const isWebp = bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP'
   requireThat(isPng || isJpeg || isWebp, 'Artwork must be PNG, JPEG or WebP')
@@ -50,20 +51,22 @@ export function prepareListing(source, previous, expectedHead, dir, now = Math.f
   } else {
     requireThat(marker.length === 1 && marker[0][1] === '1' && JSON.parse(previous.content).schema === 'haps.package-head.v1', 'Expected a Haps v1 package head')
   }
-  const replacements = new Map([
-    ['name', [text(source.name, 200, 'name')]],
-    ['summary', [text(source.summary, 360, 'summary')]],
-  ])
-  const description = text(source.description, 4096, 'description')
-  if (!android) replacements.set('description', [description])
-  if ('icon' in source) replacements.set('icon', source.icon === null ? [] : [media(source.icon, dir, android)])
+  requireThat(['name', 'summary', 'description', 'icon', 'images'].some(key => Object.hasOwn(source, key)), 'Expected at least one listing change')
+  const replacements = new Map()
+  let content = previous.content
+  for (const [key, limit] of [['name', 200], ['summary', 360], ['description', 4096]]) {
+    if (!Object.hasOwn(source, key)) continue
+    const value = text(source[key], limit, key)
+    if (android && key === 'description') content = value
+    else replacements.set(key, [value])
+  }
+  if ('icon' in source) replacements.set('icon', source.icon === null ? [] : [media(source.icon, dir, android ? 'icon' : undefined)])
   if ('images' in source) {
     requireThat(Array.isArray(source.images) && source.images.length <= 8, 'Expected up to eight screenshots')
-    const urls = source.images.map(asset => media(asset, dir, android))
+    const urls = source.images.map(asset => media(asset, dir, android ? 'image' : undefined))
     requireThat(new Set(urls).size === urls.length, 'Duplicate screenshot')
     replacements.set('image', urls)
   }
-  const content = android ? description : previous.content
   const changed = content !== previous.content || [...replacements].some(([key, values]) =>
     JSON.stringify(previous.tags.filter(t => t[0] === key)) !== JSON.stringify(values.map(v => [key, v])))
   if (!changed) return null

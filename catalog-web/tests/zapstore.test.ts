@@ -36,6 +36,15 @@ const releaseTags = [['i', id], ['version', '2026.1'], ['d', id + '@2026.1'], ['
 const release = parseRelease(sign(30063, releaseTags), app)!
 
 describe('Zapstore signed catalog', () => {
+  it('displays verified-origin Iris screenshot links only at immutable PNG paths', () => {
+    const hash = 'b'.repeat(64)
+    const url = 'https://cdn.iris.to/' + hash + '.png'
+    const urls = [url, url, url + '?tracking=1', url + '#x', url.replace('cdn.', 'upload.'),
+      url.replace('cdn.iris.to', 'cdn.iris.to.example'), url.replace(hash, hash.toUpperCase()), url.slice(0, -4)]
+    const event = sign(32267, [...appTags, ['icon', url], ...urls.map(u => ['image', u])])
+    expect(parseApp(event)?.images).toEqual(['https://cdn.zapstore.dev/' + 'a'.repeat(64), url])
+    expect(parseApp(event)?.icon).toBeUndefined()
+  })
   it('resolves a release to the exact APK event, including different asset IDs, versions, and signers', () => {
     expect(app.name).toBe('Notes')
     expect(app.path).toMatch(/^\/npub1[a-z0-9]+\/org\.example\.notes$/)

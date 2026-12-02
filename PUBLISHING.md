@@ -396,12 +396,14 @@ Keep one reviewed JSON file per publisher and app identifier in the product repo
 `listings/<id>.json` with artwork in `listings/media/`. The
 [listing source schema](catalog-web/scripts/listing.schema.json) applies to both Haps and Android Zapstore.
 Use `channel: "haps"` for a native package and `channel: "zapstore"` for its Android app identifier.
-Each coordinate has its own display name, summary, full description and ordered screenshots.
+Each coordinate can have its own display name, summary, full description, official icon and ordered screenshots.
+Supply only the fields you intend to change. An icon-only edit needs the four coordinate fields and `icon`.
 The native package name and Android identifier still determine URLs, installs and release selection.
 For desktop-specific instructions within one coordinate, use labelled paragraphs in the description.
 
 Each artwork entry supplies a relative `file` and an immutable `url` whose filename starts with the
-SHA-256 of those exact reviewed PNG, JPEG or WebP bytes. Android uses the Zapstore CDN. Native listings also
+SHA-256 of those exact reviewed PNG, JPEG or WebP bytes. Android icons use the Zapstore CDN. Android
+screenshots can also use `https://cdn.iris.to/<sha256>.png` for publicly served PNGs. Native listings
 accept the established Iris upload and CDN origins. Omit an artwork field to retain it. Set `icon` to
 `null` or `images` to `[]` to clear it. Upload and check the approved images separately before signing.
 
@@ -427,6 +429,10 @@ fresh draft and review its diff. Sign only the reviewed draft with the existing 
 verify the signed body against the draft, and publish just that event to the established product relays.
 For example, `iris-nostr events sign --signer "$PUBLISHER" --unsigned draft.json` signs a single draft.
 Read back the exact new head from a fresh connection, check the website and current release selection,
-and compare every pinned release and file ID before handing the slot back. A partial relay write can
+and compare every pinned release and file ID before handing the slot back. For an artwork change, open
+the public catalog in a fresh browser. Check the icon on its search card and detail page and confirm the
+gallery displays the reviewed screenshots. For Android check both Haps and Zapstore. When a catalog
+uses an image proxy, compare its source URL with the signed URL and confirm the browser decoded the image.
+A partial relay write can
 be retried with the identical signed event. A later normal release may regenerate the listing, so retain
 the reviewed source for the next release.

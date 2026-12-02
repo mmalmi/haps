@@ -1,7 +1,12 @@
 /** Display fields on signed kind-32267 events. Package and release identity comes from the original coordinate. */
-export function listingImage(url: string, android = false): boolean {
+export function isIrisScreenshot(url: string): boolean {
+  return typeof url === 'string' && /^https:\/\/cdn\.iris\.to\/[a-f0-9]{64}\.png$/.exec(url)?.[0] === url
+}
+
+export function listingImage(url: string, androidField?: 'icon' | 'image'): boolean {
   const match = /^https:\/\/(cdn\.zapstore\.dev|cdn\.iris\.to|upload\.iris\.to)\/[a-f0-9]{64}(?:\.(?:png|webp|jpg|jpeg))?$/.exec(url)
-  return !!match && match[0] === url && (!android || match[1] === 'cdn.zapstore.dev')
+  return !!match && match[0] === url &&
+    (!androidField || match[1] === 'cdn.zapstore.dev' || (androidField === 'image' && isIrisScreenshot(url)))
 }
 
 export function nativeListingMetadata(tags: string[][]) {
