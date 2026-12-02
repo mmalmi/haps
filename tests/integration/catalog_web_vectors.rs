@@ -60,7 +60,8 @@ fn pointer_matches(case: &PointerCase) -> bool {
 
 #[test]
 fn catalog_web_vectors_match_haps_verifiers() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("catalog-web/tests/vectors/haps-conformance.json");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("catalog-web/tests/vectors/haps-conformance.json");
     // Published crates do not ship the web catalog.
     let Ok(text) = std::fs::read_to_string(&path) else {
         eprintln!("skipping: {} is not present", path.display());
@@ -91,13 +92,23 @@ fn catalog_web_vectors_match_haps_verifiers() {
             parsed.is_ok(),
             parsed.as_ref().ok().map(|c| c.approved),
             parsed.as_ref().ok().map(|c| c.warning),
-            parsed.as_ref().ok().map(|_| trust::parse_audit(&case.event).is_ok()),
+            parsed
+                .as_ref()
+                .ok()
+                .map(|_| trust::parse_audit(&case.event).is_ok()),
         );
         if actual != (case.ok, case.approved, case.warning, case.audit) {
             failures.push(format!("claim: {} (haps: {actual:?})", case.name));
         }
     }
-    let total = vectors.releases.len() + vectors.heads.len() + vectors.pointers.len() + vectors.claims.len();
+    let total = vectors.releases.len()
+        + vectors.heads.len()
+        + vectors.pointers.len()
+        + vectors.claims.len();
     assert!(total >= 40, "too few vectors: {total}");
-    assert!(failures.is_empty(), "verdicts differ from Haps:\n{}", failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "verdicts differ from Haps:\n{}",
+        failures.join("\n")
+    );
 }
