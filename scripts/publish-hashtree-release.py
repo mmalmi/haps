@@ -15,6 +15,37 @@ import tempfile
 
 from release import TARGETS, digest
 
+
+def verify_release_write_route():
+    policy = Path.home() / '.config/haps/release-write-servers.json'
+    try:
+        expected = json.loads(policy.read_text())
+    except FileNotFoundError:
+        if policy.is_symlink():
+            raise SystemExit('Release write route policy points to a missing file')
+        return
+    except (OSError, ValueError) as error:
+        raise SystemExit(f'Cannot read release write route policy: {error}') from error
+    try:
+        import tomllib
+    except ImportError:
+        raise SystemExit('The release write route check requires Python 3.11 or newer')
+
+    profile = Path(os.environ.get('HTREE_CONFIG_DIR', Path.home() / '.hashtree'))
+    try:
+        with (profile / 'config.toml').open('rb') as stream:
+            blossom = tomllib.load(stream).get('blossom', {})
+    except (OSError, ValueError) as error:
+        raise SystemExit(f'Cannot verify release write route: {error}') from error
+    if not isinstance(expected, list) or not expected or not all(isinstance(s, str) and s for s in expected):
+        raise SystemExit('Release write route policy must list the approved write servers')
+    # htree adds legacy servers to the writer set and falls back to public defaults
+    # when write_servers is omitted or the effective writer set is empty.
+    if (not isinstance(blossom, dict) or blossom.get('enabled', True) is not True
+            or blossom.get('servers', []) != [] or blossom.get('write_servers') != expected):
+        raise SystemExit('Release write route differs from the approved write servers')
+
+
 parser = argparse.ArgumentParser()
 parser.add_argument('--tag', required=True)
 parser.add_argument('--expected-root', required=True,
@@ -23,6 +54,7 @@ args = parser.parse_args()
 tag = args.tag
 if not re.fullmatch(r'v\d+\.\d+\.\d+', tag):
     parser.error('expected a stable vX.Y.Z tag')
+verify_release_write_route()
 help_text = subprocess.check_output(['htree', 'release', 'publish', '--help'], text=True)
 if '--expected-root' not in help_text:
     raise SystemExit('Update htree to a build supporting release publish --expected-root. '
@@ -61,13 +93,16 @@ with tempfile.TemporaryDirectory(prefix='haps-release-') as temp:
     subprocess.run([*haps_args, '--check'], check=True)
     public_env = dict(os.environ, HTREE_PREFER_LOCAL_DAEMON='false', HTREE_LOCAL_DAEMON_ONLY='false')
     public_env.pop('NOSTR_RELAYS', None)
+    verify_release_write_route()
     subprocess.run([*haps_args, '--publish-source'], check=True, env=public_env)
     output = subprocess.check_output(['htree', 'add', str(root), '--no-ignore'], text=True)
     match = re.search(r'^\s*url:\s*(nhash1\w+)\s*$', output, re.M)
     if not match:
         raise SystemExit('htree did not return a release directory hash')
     print('Verified all five platform archives; publishing the same bytes to Hashtree.', flush=True)
+    verify_release_write_route()
     subprocess.run(['htree', 'release', 'publish', 'releases/haps', tag, match[1],
                     '--expected-root', args.expected_root], check=True)
     # Local storage acknowledgements do not establish public discovery.
+    verify_release_write_route()
     subprocess.run([*haps_args, '--publish'], check=True, env=public_env)

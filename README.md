@@ -1387,6 +1387,13 @@ gh workflow run release.yml --repo mmalmi/haps -f tag=vX.Y.Z
 python3 scripts/publish-hashtree-release.py --tag vX.Y.Z --expected-root VERIFIED_RELEASES_ROOT_CID
 ```
 
+To pin bulk uploads to a specific origin, put its URL in a JSON array in
+`~/.config/haps/release-write-servers.json` on the publishing machine. The
+mirror checks the selected htree profile before downloading or uploading. Its
+`[blossom].write_servers` must match that array and its legacy `servers`
+list must be empty. Configure public readback endpoints in `read_servers`.
+This optional check uses Python 3.11 or newer.
+
 GitHub release workflow first cold-fetches the tagged commit from the configured
 Hashtree source and refuses to publish binaries if its history is incomplete.
 The `origin` push above uses the checksum-pinned Git helper to upload source

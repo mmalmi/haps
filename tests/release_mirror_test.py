@@ -7,6 +7,7 @@ from pathlib import Path
 import runpy
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -17,6 +18,34 @@ from release import TARGETS
 
 
 class ReleaseHistoryGuard(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.home = Path(temporary.name)
+        self.profile = self.home / 'publisher'
+        self.profile.mkdir()
+        env = patch.dict(os.environ, {'HOME': str(self.home), 'USERPROFILE': str(self.home),
+                                      'HTREE_CONFIG_DIR': str(self.profile)})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_pinned_writer_refuses_implicit_empty_or_public_routes_before_network(self):
+        policy = self.home / '.config/haps/release-write-servers.json'
+        policy.parent.mkdir(parents=True)
+        policy.write_text('["http://127.0.0.1:8080"]')
+        for config in (None, '', '[blossom]\nwrite_servers = []',
+                       '[blossom]\nwrite_servers = ["https://public.example"]',
+                       '[blossom]\nservers = ["https://public.example"]\n'
+                       'write_servers = ["http://127.0.0.1:8080"]'):
+            with self.subTest(config=config), patch('subprocess.check_output') as read, \
+                    patch('subprocess.run') as mutate:
+                if config is not None:
+                    (self.profile / 'config.toml').write_text(config)
+                with self.assertRaisesRegex(SystemExit, 'write route'):
+                    self.run_mirror()
+                read.assert_not_called()
+                mutate.assert_not_called()
+
     def run_mirror(self):
         with patch.object(sys, 'argv', ['publish-hashtree-release.py', '--tag', 'v0.1.11',
                                        '--expected-root', 'a' * 64 + ':' + 'b' * 64]), \
@@ -32,6 +61,13 @@ class ReleaseHistoryGuard(unittest.TestCase):
         mutate.assert_not_called()
 
     def test_verified_archive_publication_carries_the_expected_root(self):
+        if sys.version_info >= (3, 11):
+            policy = self.home / '.config/haps/release-write-servers.json'
+            policy.parent.mkdir(parents=True)
+            policy.write_text('["http://127.0.0.1:8080"]')
+            (self.profile / 'config.toml').write_text(
+                '[blossom]\nservers = []\nread_servers = ["https://reader.example"]\n'
+                'write_servers = ["http://127.0.0.1:8080"]\n')
         commit = 'c' * 40
         installer = b'#!/bin/sh\n'
         published = []
