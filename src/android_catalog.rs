@@ -1,8 +1,9 @@
 //! Signed Zapstore app, release and APK projections for an Android device.
 //! The Nostr signer identifies the listing. Android independently authenticates the APK signer.
-use nostr::{Event, Timestamp, Url};
+use nostr::{Event, Timestamp};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
+use std::net::{Ipv4Addr, Ipv6Addr};
 
 pub const INDEXER: &str = "44dc0ab0606436c14454d7ecf3581b7b4f1b48857fd9851896a07dcf2b72b2bb";
 
@@ -240,18 +241,68 @@ pub fn asset_ids(events: &[Event], package: &str, publisher: &str) -> Vec<String
         .collect()
 }
 
+fn valid_host(host: &str) -> bool {
+    let trimmed = host.strip_suffix('.').unwrap_or(host);
+    if trimmed.is_empty() || trimmed.len() > 253 {
+        return false;
+    }
+    let mut last_label = "";
+    for label in trimmed.split('.') {
+        if label.is_empty()
+            || label.len() > 63
+            || label.starts_with('-')
+            || label.ends_with('-')
+            || !label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        {
+            return false;
+        }
+        last_label = label;
+    }
+    if last_label.bytes().all(|b| b.is_ascii_digit()) {
+        return host.parse::<Ipv4Addr>().is_ok();
+    }
+    true
+}
+
+fn valid_port(port: &str) -> bool {
+    !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok()
+}
+
 fn https(raw: &str) -> bool {
-    raw.len() <= 2048
-        && !raw
+    if raw.len() > 2048
+        || raw
             .chars()
-            .any(|c| c.is_control() || c.is_whitespace() || c == '\\')
-        && Url::parse(raw).is_ok_and(|url| {
-            url.scheme() == "https"
-                && url.host_str().is_some()
-                && url.username().is_empty()
-                && url.password().is_none()
-                && url.fragment().is_none()
-        })
+            .any(|c| c.is_control() || c.is_whitespace() || c == '\\' || c == '#')
+    {
+        return false;
+    }
+    let Some(scheme) = raw.get(..8) else {
+        return false;
+    };
+    if !scheme.eq_ignore_ascii_case("https://") {
+        return false;
+    }
+    let after_scheme = &raw[8..];
+    let authority_end = after_scheme.find(['/', '?']).unwrap_or(after_scheme.len());
+    let authority = &after_scheme[..authority_end];
+    if authority.is_empty() || authority.contains('@') {
+        return false;
+    }
+    if let Some(rest) = authority.strip_prefix('[') {
+        let Some((addr, trailing)) = rest.split_once(']') else {
+            return false;
+        };
+        if addr.parse::<Ipv6Addr>().is_err() {
+            return false;
+        }
+        trailing.is_empty() || trailing.strip_prefix(':').is_some_and(valid_port)
+    } else if let Some((host, port)) = authority.split_once(':') {
+        !port.contains(':') && valid_host(host) && valid_port(port)
+    } else {
+        valid_host(authority)
+    }
 }
 
 fn apk(release: &Release, event: &Event, abis: &[String], sdk: i32) -> Option<Apk> {
@@ -592,5 +643,37 @@ mod tests {
         .unwrap();
         assert_eq!(result.version_code, 2);
         assert_eq!(result.certificates, BTreeSet::from(["cd".repeat(32)]));
+    }
+
+    #[test]
+    fn https_url_validation_rejects_insecure_or_malformed_links() {
+        for valid in [
+            "https://cdn.example/app.apk",
+            "HTTPS://localhost:18448/1.apk",
+            "https://127.0.0.1:8443/app.apk?v=1",
+            "https://[::1]:8443/app.apk",
+            "https://cdn.example./app.apk",
+        ] {
+            assert!(https(valid), "expected valid URL: {valid}");
+        }
+        for invalid in [
+            "http://cdn.example/app.apk",
+            "https://",
+            "https:///app.apk",
+            "https://:443/app.apk",
+            "https://user@cdn.example/app.apk",
+            "https://u:p@cdn.example/app.apk",
+            "https://cdn.example/app.apk#frag",
+            "https://cdn.example/app apk",
+            "https://cdn.example\\app.apk",
+            "https://cdn.example:99999/app.apk",
+            "https://cdn.example:/app.apk",
+            "https://-bad.example/app.apk",
+            "https://bad..example/app.apk",
+            "https://999.999.999.999/app.apk",
+            "https://[not-ipv6]/app.apk",
+        ] {
+            assert!(!https(invalid), "expected invalid URL: {invalid}");
+        }
     }
 }

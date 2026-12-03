@@ -7,9 +7,10 @@ the pinned runtime, native CLI archive and disk image. Its release target is
 
 Use the native archive and its matching `release.json` from the official Haps
 release or an accepted local native build of the exact source. Record its full
-source commit and keep the build and verification evidence. The builder checks
-the manifest, archive hash, platform, executable version and pinned helpers.
-It packages its own Python, Tk, Haps and helpers inside Hapstore.app. The CLI
+source commit and keep the build and verification evidence. The builder checks the manifest, archive hash, platform, executable version and
+archive layout. It packages a trimmed private Python/Tk runtime and the Haps
+executable inside Hapstore.app (omitting unused CLI publishing helpers) and
+compresses the release disk image with LZMA (`ULMO`, macOS 11+). The CLI
 archive, Python dependencies and their licenses are verified before signing.
 
 ```sh

@@ -39,9 +39,7 @@ def digest(path):
 
 def cli_members(target):
     ext = '.exe' if 'windows' in target else ''
-    return {'haps' + ext: 0o755, 'libexec/htree' + ext: 0o755,
-            'libexec/git-remote-htree' + ext: 0o755,
-            'bundle.json': 0o644, 'libexec/hashtree-LICENSE': 0o644}
+    return {'haps' + ext: 0o755}
 
 
 def cli_release(archive, manifest, target, version, commit):
@@ -127,7 +125,7 @@ def linux_launcher(stage):
 def archive_app(stage, destination, windows):
     paths = sorted(stage.rglob('*'), key=lambda p: p.relative_to(stage).as_posix())
     if windows:
-        with zipfile.ZipFile(destination, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+        with zipfile.ZipFile(destination, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
             for path in paths:
                 if path.is_dir():
                     continue
@@ -139,7 +137,7 @@ def archive_app(stage, destination, windows):
                     shutil.copyfileobj(original, stored)
     else:
         with destination.open('wb') as file, gzip.GzipFile(filename='', fileobj=file, mode='wb',
-                                                           compresslevel=6, mtime=0) as compressed:
+                                                           compresslevel=9, mtime=0) as compressed:
             with tarfile.open(fileobj=compressed, mode='w|', format=tarfile.PAX_FORMAT) as archive:
                 for path in [stage, *paths]:
                     info = archive.gettarinfo(str(path), arcname=str(path.relative_to(stage.parent)))
@@ -165,11 +163,6 @@ def build(args):
         raise FileExistsError(destination)
     with tempfile.TemporaryDirectory(dir=args.work) as temp, tempfile.TemporaryDirectory(dir=args.output) as out:
         work = Path(temp).resolve()
-        if not windows:
-            probe = work / 'case-probe'
-            probe.touch()
-            if (work / 'CASE-PROBE').exists():
-                raise ValueError('The GNU/Linux runtime requires case-sensitive staging. Use --work on a Linux filesystem.')
         stage = work / 'Hapstore'
         stage.mkdir()
         copy_cli(args.input, args.target, stage)

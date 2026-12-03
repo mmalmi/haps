@@ -9,8 +9,8 @@ import tarfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'hapstore' / 'desktop' / 'distribution'))
-from portable import cli_release
-from runtime import unpack_runtime, verified_input
+from portable import cli_members, cli_release
+from runtime import keep_runtime_path, unpack_runtime, verified_input
 
 
 class DistributionInputs(unittest.TestCase):
@@ -79,6 +79,43 @@ class DistributionInputs(unittest.TestCase):
         self.archive.write_bytes(b'two')
         with self.assertRaisesRegex(ValueError, 'does not match'):
             cli_release(self.archive, manifest, target, version, commit)
+
+    def test_runtime_pruning_drops_unused_components_and_keeps_tk_and_encodings(self):
+        for target, kept, dropped in [
+            (
+                'aarch64-apple-darwin',
+                ['bin/python3.13', 'lib/libtcl9.0.dylib', 'lib/python3.13/tkinter/__init__.py',
+                 'lib/python3.13/lib-dynload/_tkinter.cpython-313-darwin.so',
+                 'lib/python3.13/encodings/cp932.py', 'lib/tcl9.0/encoding/cp932.enc'],
+                ['lib/libpython3.13.dylib', 'include/python3.13/Python.h', 'bin/pip3',
+                 'lib/python3.13/site-packages/pip/__init__.py', 'lib/python3.13/ensurepip/__init__.py',
+                 'lib/python3.13/idlelib/idle.py', 'lib/python3.13/lib-dynload/_dbm.cpython-313-darwin.so',
+                 'lib/tk9.0/demos/widget', 'lib/itcl4.3.8/libitcl4.3.8.dylib'],
+            ),
+            (
+                'x86_64-unknown-linux-gnu',
+                ['bin/python3.13', 'lib/libtcl9tk9.0.so', 'lib/python3.13/lib-dynload/_tkinter.cpython-313-x86_64-linux-gnu.so'],
+                ['lib/libpython3.13.so.1.0', 'lib/libpython3.13.so', 'share/terminfo/x/xterm',
+                 'lib/python3.13/lib-dynload/_dbm.cpython-313-x86_64-linux-gnu.so'],
+            ),
+            (
+                'x86_64-pc-windows-msvc',
+                ['pythonw.exe', 'python.exe', 'python313.dll', 'DLLs/_tkinter.pyd', 'DLLs/tcl86t.dll',
+                 'DLLs/tk86t.dll', 'DLLs/zlib1.dll', 'DLLs/_ctypes.pyd', 'DLLs/libffi-8.dll',
+                 'Lib/encodings/utf_16_le.py', 'tcl/tcl8.6/encoding/cp1252.enc'],
+                ['DLLs/libcrypto-3-x64.dll', 'DLLs/libssl-3-x64.dll', 'DLLs/sqlite3.dll',
+                 'DLLs/_testcapi.pyd', 'Lib/__pycache__/os.cpython-313.pyc',
+                 'Lib/site-packages/pip/__init__.py', 'libs/python313.lib', 'tcl/tix8.4.3/tix84.dll'],
+            ),
+        ]:
+            for path in kept:
+                self.assertTrue(keep_runtime_path(Path(path), target), (target, path))
+            for path in dropped:
+                self.assertFalse(keep_runtime_path(Path(path), target), (target, path))
+
+    def test_portable_cli_members_omit_publishing_helpers(self):
+        self.assertEqual(set(cli_members('x86_64-unknown-linux-gnu')), {'haps'})
+        self.assertEqual(set(cli_members('x86_64-pc-windows-msvc')), {'haps.exe'})
 
 
 if __name__ == '__main__':

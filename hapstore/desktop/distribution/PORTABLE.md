@@ -13,9 +13,8 @@ Use Python 3.11 or newer on the packager host. Python 3.11–3.13 also require
 the zstd command. The source of trust for the CLI archive is the accepted Haps
 release manifest, commit and version. Pass the original archive. The alternative
 directory input is for development smoke tests and is marked in the provenance.
-Use a case-sensitive filesystem to stage GNU/Linux because the original
-terminfo data contains case-distinct names. The output and shared cache may be
-on another filesystem.
+The output, temporary staging directory and shared cache may live on separate
+filesystems.
 
 ```sh
 python3 hapstore/desktop/distribution/portable.py \
@@ -26,12 +25,15 @@ python3 hapstore/desktop/distribution/portable.py \
 
 The Python/Tk inputs are Astral python-build-standalone CPython 3.13.16,
 release 20261013, pinned in `runtime-lock.json`. Both downloads are hashed
-before extraction. Runtime files retain their original modes and in-tree
-symlinks. Each package includes upstream runtime notices, all the matching full
-archive's component license texts, its PYTHON.json and the original zlib-ng
-notice referenced in that metadata. Haps and Hashtree notices accompany the
-programs. Use an approved runtime release when updating these inputs, review
-component notices, and repeat the native GUI checks.
+before extraction. The packager prunes unused runtime libraries, developer
+headers, pip, demos and extensions not used by Hapstore while keeping runtime
+encodings, original modes and in-tree symlinks. Standalone desktop archives
+package the Haps executable without the CLI publishing helpers (`htree`,
+`git-remote-htree`) and use level-9 archive compression. Each package includes
+upstream runtime notices, all the matching full archive's component license
+texts, its PYTHON.json, the original zlib-ng notice referenced in that metadata,
+and the Haps license. Use an approved runtime release when updating these
+inputs, review component notices, and repeat the native GUI checks.
 
 The Windows launcher is a freestanding Win32 GUI program calling KERNEL32 and
 USER32. It embeds the project icon and needs no redistributable compiler

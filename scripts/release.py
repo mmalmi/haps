@@ -73,11 +73,11 @@ def package(tag, target, output):
         portable(stage, target)
         files = sorted(p for p in stage.rglob('*') if p.is_file())
         if 'windows' in target:
-            with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as bundle:
+            with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as bundle:
                 for path in files:
                     bundle.write(path, path.relative_to(stage).as_posix())
         else:
-            with tarfile.open(archive, 'w:gz', compresslevel=6) as bundle:
+            with tarfile.open(archive, 'w:gz', compresslevel=9) as bundle:
                 for path in files:
                     bundle.add(path, arcname=path.relative_to(stage).as_posix())
     # Exercise the archive's bytes through the production signed package flow.

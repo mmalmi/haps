@@ -20,7 +20,7 @@ class MacDistributionTest(unittest.TestCase):
     def fixture(self, root, extra=None):
         archive = root / f'haps-v0.1.30-{self.target}.tar.gz'
         with tarfile.open(archive, 'w:gz') as stream:
-            for name in sorted(macos.HELPERS | macos.AUXILIARY | {'Hapstore.command'}):
+            for name in sorted(macos.EXPECTED_CLI_ARCHIVE):
                 data = name.encode()
                 item = tarfile.TarInfo(name)
                 item.size = len(data)
@@ -41,9 +41,10 @@ class MacDistributionTest(unittest.TestCase):
             archive, manifest = self.fixture(root)
             helpers = root / 'Hapstore.app/Contents/Helpers'
             macos.verified_cli(archive, manifest, self.target, '0.1.30', self.commit, helpers)
-            for path in macos.HELPERS | macos.AUXILIARY:
+            for path in macos.APP_CLI:
                 self.assertEqual((helpers / path).read_bytes(), path.encode())
-            self.assertFalse((helpers / 'Hapstore.command').exists())
+            for omitted in macos.EXPECTED_CLI_ARCHIVE - macos.APP_CLI:
+                self.assertFalse((helpers / omitted).exists())
 
     def test_rejects_mismatched_metadata_or_undeclared_archive_members_before_extracting(self):
         with tempfile.TemporaryDirectory() as temp:

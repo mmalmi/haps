@@ -19,8 +19,9 @@ from macos_smoke import smoke
 
 HERE = Path(__file__).resolve().parent
 TARGET = 'aarch64-apple-darwin'
-HELPERS = {'haps', 'libexec/htree', 'libexec/git-remote-htree'}
-AUXILIARY = {'bundle.json', 'libexec/hashtree-LICENSE'}
+APP_CLI = {'haps'}
+EXPECTED_CLI_ARCHIVE = {'haps', 'libexec/htree', 'libexec/git-remote-htree',
+                        'bundle.json', 'libexec/hashtree-LICENSE', 'Hapstore.command'}
 MACHO = {bytes.fromhex(m) for m in ('cffaedfe', 'cefaedfe', 'feedfacf', 'feedface',
                                     'cafebabe', 'bebafeca', 'cafebabf', 'bfbafeca')}
 
@@ -33,8 +34,7 @@ def digest(path):
 def build_input_hashes():
     files = [HERE / name for name in ('macos.py', 'macos_launcher.m', 'macos_smoke.py', 'runtime.py', 'runtime-lock.json',
                                        'LICENSE.zlib-ng.txt')]
-    files.extend([HERE.parent / 'hapstore.png', HERE.parents[2] / 'LICENSE',
-                  HERE.parents[2] / 'scripts/hashtree-bundle.json'])
+    files.extend([HERE.parent / 'hapstore.png', HERE.parents[2] / 'LICENSE'])
     return {path.name: digest(path) for path in files}
 
 
@@ -47,15 +47,14 @@ def verified_cli(archive, manifest, target, version, commit, dest):
     matches = [a for a in head['assets'] if a['name'] == name and a['target'] == target]
     if len(matches) != 1 or archive.stat().st_size != matches[0]['size'] or digest(archive) != matches[0]['sha256']:
         raise ValueError('CLI archive does not match the selected platform in the manifest')
-    required = HELPERS | AUXILIARY
     with tarfile.open(archive, 'r:gz') as tar:
         members = tar.getmembers()
         names = {m.name for m in members}
-        if (len(names) != len(members) or names != required | {'Hapstore.command'}
+        if (len(names) != len(members) or names != EXPECTED_CLI_ARCHIVE
                 or any(not m.isfile() for m in members)):
             raise ValueError('Unexpected CLI archive layout')
         for item in members:
-            if item.name not in required:
+            if item.name not in APP_CLI:
                 continue
             if item.size <= 0 or item.size > 200 * 1024**2:
                 raise ValueError('Unexpected CLI member size')
@@ -63,7 +62,7 @@ def verified_cli(archive, manifest, target, version, commit, dest):
             path.parent.mkdir(parents=True, exist_ok=True)
             with tar.extractfile(item) as source, path.open('xb') as out:
                 shutil.copyfileobj(source, out)
-            path.chmod(0o755 if item.name in HELPERS else 0o644)
+            path.chmod(0o755)
     return matches[0]['sha256']
 
 
@@ -86,22 +85,9 @@ def build_app(app, args):
     arch = 'arm64'
     input_hash = verified_cli(args.archive, args.manifest, args.target, args.haps_version,
                               args.source_commit, helpers)
-    for path in HELPERS:
-        check_arch(helpers / path, arch)
+    check_arch(helpers / 'haps', arch)
     if capture([helpers / 'haps', '--version']) != f'haps {args.haps_version}' or capture([helpers / 'haps', 'target']) != args.target:
         raise ValueError('CLI version or platform differs from its manifest')
-    lock = json.loads((HERE.parents[2] / 'scripts/hashtree-bundle.json').read_bytes())
-    asset = lock['assets'][args.target]
-    if (json.loads((helpers / 'bundle.json').read_bytes()) != {'hashtree': lock['tag'], 'archive_sha256': asset['sha256']}
-            or digest(helpers / 'libexec/git-remote-htree') != asset['git_remote_htree_sha256']):
-        raise ValueError('CLI helpers differ from the tagged companion pins')
-    # Apple treats entries inside Contents/Helpers as nested code. Keep only
-    # signed executables there and put their accompanying data in Resources.
-    for tool in ('htree', 'git-remote-htree'):
-        (helpers / 'libexec' / tool).rename(helpers / tool)
-    (helpers / 'libexec/hashtree-LICENSE').rename(resources / 'hashtree-LICENSE')
-    (helpers / 'bundle.json').rename(resources / 'bundle.json')
-    (helpers / 'libexec').rmdir()
     runtime = install_runtime(args.target, resources / 'python', args.cache)
     python = runtime / 'bin/python3.13'
     check_arch(python, arch)
@@ -130,7 +116,8 @@ def build_app(app, args):
         env = dict(os.environ, HOME=isolated, HAPS_HOME=isolated, HAPS_NO_DEFAULTS='true')
         env.pop('TCL_LIBRARY', None)
         env.pop('TK_LIBRARY', None)
-        probe = ('import pathlib,platform,sys,tkinter as t; r=t.Tk(); r.withdraw(); '
+        probe = ('import argparse,concurrent.futures,hashlib,json,pathlib,platform,re,subprocess,sys,tempfile,tkinter as t; '
+                 'hashlib.sha256(b"hapstore").digest(); r=t.Tk(); r.withdraw(); '
                  'assert platform.machine()==sys.argv[1]; assert t.TkVersion>=8.6; '
                  'assert pathlib.Path(sys.prefix).resolve()==pathlib.Path(sys.argv[2]).resolve(); '
                  'print(platform.machine(),r.tk.call("info","patchlevel")); r.destroy()')
@@ -248,7 +235,7 @@ def main():
             smoke(staged)
             sign_app(staged, identity, team)
             (folder / 'Applications').symlink_to('/Applications', target_is_directory=True)
-            subprocess.run(['hdiutil', 'create', '-volname', 'Hapstore', '-fs', 'HFS+', '-format', 'UDZO',
+            subprocess.run(['hdiutil', 'create', '-volname', 'Hapstore', '-fs', 'HFS+', '-format', 'ULMO',
                             '-srcfolder', folder, image], check=True)
         subprocess.run(['codesign', '--force', '--timestamp', '--sign', identity, image], check=True)
         state = {'inputs': inputs, 'submission_sha256': digest(image),

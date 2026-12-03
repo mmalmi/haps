@@ -976,6 +976,7 @@ dependencies = [
  "nostr-social-graph",
  "reqwest",
  "rustix",
+ "secp256k1",
  "semver",
  "serde",
  "serde_json",

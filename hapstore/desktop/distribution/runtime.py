@@ -17,6 +17,83 @@ HERE = Path(__file__).resolve().parent
 LOCK = json.loads((HERE / 'runtime-lock.json').read_text(encoding='utf-8'))
 RELEASE = 'https://github.com/astral-sh/python-build-standalone/releases/download/'
 
+# Unused standard-library packages and tools omitted from Hapstore's private runtime.
+# Encodings, core I/O, Tkinter, ctypes, hashlib, platform and concurrency stay intact.
+PRUNE_STDLIB = frozenset({
+    'site-packages', 'ensurepip', 'idlelib', 'pydoc_data', 'pydoc.py',
+    'turtledemo', 'turtle.py', 'unittest', 'venv', 'test', 'curses',
+    'sqlite3', 'xml', 'xmlrpc', 'http', 'urllib', 'email', 'html',
+    'asyncio', 'multiprocessing', 'wsgiref', 'zoneinfo', '_pyrepl',
+    'doctest.py', 'pdb.py', 'dbm', '_pydecimal.py', 'decimal.py',
+    'ftplib.py', 'imaplib.py', 'poplib.py', 'smtplib.py', 'mailbox.py',
+    'pickletools.py', 'cProfile.py', 'profile.py', 'pstats.py', 'trace.py',
+    'tracemalloc.py', 'tabnanny.py', 'modulefinder.py', 'zipapp.py',
+    'compileall.py', 'code.py', 'codeop.py', 'cmd.py', 'difflib.py',
+    'webbrowser.py', 'statistics.py', 'fractions.py', 'colorsys.py',
+    'wave.py', 'plistlib.py', 'tomllib', 'csv.py', 'configparser.py',
+    'mimetypes.py', 'socketserver.py', 'ssl.py',
+})
+
+# Windows runtime extensions required by Hapstore (Tk, built-in _sha2, threading) and acceptance tests (ctypes).
+WINDOWS_KEEP_DLLS = frozenset({
+    '_tkinter.pyd', 'tcl86t.dll', 'tk86t.dll', 'zlib1.dll',
+    '_ctypes.pyd', 'libffi-8.dll', '_queue.pyd', '_socket.pyd', 'select.pyd',
+})
+
+
+def keep_runtime_path(relative, target):
+    """Retain only files needed by Hapstore's private Tk interpreter."""
+    parts = relative.parts
+    if not parts:
+        return True
+    if '__pycache__' in parts or parts[-1].endswith(('.pyc', '.pyo')):
+        return False
+    top = parts[0]
+    if top in ('include', 'share', 'libs', 'Scripts'):
+        return False
+    if 'windows' in target:
+        if top == 'DLLs' and len(parts) > 1:
+            return parts[1] in WINDOWS_KEEP_DLLS
+        if top == 'Lib' and len(parts) > 1:
+            if parts[1] in PRUNE_STDLIB:
+                return False
+            if parts[1] == 'tkinter' and len(parts) > 2 and parts[2] in ('tix.py', 'test'):
+                return False
+        if top == 'tcl' and len(parts) > 1:
+            sub = parts[1]
+            if sub.startswith(('tix', 'dde', 'reg')) or sub == 'nmake' or sub.endswith('.lib'):
+                return False
+            if sub == 'tcl8.6' and len(parts) > 2 and parts[2] in ('tzdata', 'msgs', 'opt0.4'):
+                return False
+            if sub == 'tk8.6' and len(parts) > 2 and parts[2] in ('demos', 'msgs', 'images'):
+                return False
+            if sub == 'tcl8' and len(parts) > 3 and parts[3].startswith(('http-', 'tcltest-')):
+                return False
+        return True
+    if top == 'bin' and len(parts) > 1:
+        return parts[1] in ('python', 'python3', 'python3.13')
+    if top == 'lib' and len(parts) > 1:
+        sub = parts[1]
+        # python-build-standalone links bin/python3.13 statically; libpython is unused.
+        if sub.startswith(('libpython', 'itcl', 'thread')) or sub == 'pkgconfig':
+            return False
+        if sub == 'python3.13' and len(parts) > 2:
+            item = parts[2]
+            if item in PRUNE_STDLIB or item.startswith('config-3.13-'):
+                return False
+            if item == 'lib-dynload' and len(parts) > 3 and parts[3].startswith('_dbm'):
+                return False
+            if item == 'tkinter' and len(parts) > 3 and parts[3] in ('tix.py', 'test'):
+                return False
+        if sub.startswith('tcl9') and len(parts) > 2:
+            if parts[2] in ('tzdata', 'msgs', 'demos', 'opt0.4') or parts[2].startswith('cookiejar'):
+                return False
+            if sub == 'tcl9' and len(parts) > 3 and parts[3].startswith(('http-', 'tcltest-')):
+                return False
+        if sub.startswith('tk9') and len(parts) > 2 and parts[2] in ('demos', 'msgs', 'images'):
+            return False
+    return True
+
 
 def verified_input(asset, cache):
     cache.mkdir(parents=True, exist_ok=True)
@@ -53,7 +130,7 @@ def relative_name(name):
     return Path(*parts)
 
 
-def unpack_runtime(archive, root):
+def unpack_runtime(archive, root, should_keep=None):
     """Write regular files before symlinks so a link cannot redirect extraction."""
     links, seen = [], set()
     with tarfile.open(archive, 'r:gz') as bundle:
@@ -61,17 +138,22 @@ def unpack_runtime(archive, root):
             relative = relative_name(member.name)
             if relative.parts[0] != 'python':
                 raise ValueError(f'Unexpected runtime root: {relative}')
+            inner = Path(*relative.parts[1:]) if len(relative.parts) > 1 else Path()
             path = root.joinpath(*relative.parts[1:])
             if path in seen:
                 raise ValueError(f'Duplicate runtime path: {relative}')
             seen.add(path)
             if member.isdir():
-                path.mkdir(parents=True, exist_ok=True)
+                if should_keep is None or should_keep(inner):
+                    path.mkdir(parents=True, exist_ok=True)
             elif member.issym():
                 if PurePosixPath(member.linkname).is_absolute() or '\\' in member.linkname or ':' in member.linkname:
                     raise ValueError(f'Invalid runtime link: {relative}')
-                links.append((path, member.linkname))
+                if should_keep is None or should_keep(inner):
+                    links.append((path, member.linkname))
             elif member.isfile():
+                if should_keep is not None and not should_keep(inner):
+                    continue
                 path.parent.mkdir(parents=True, exist_ok=True)
                 with bundle.extractfile(member) as source, path.open('xb') as dest:
                     shutil.copyfileobj(source, dest)
@@ -169,7 +251,7 @@ def install_runtime(target, destination, cache):
     with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
         stage = Path(temp) / 'runtime'
         stage.mkdir()
-        unpack_runtime(runtime, stage)
+        unpack_runtime(runtime, stage, should_keep=lambda rel: keep_runtime_path(rel, target))
         install_notices(full, stage, target)
         stage.rename(destination)
     return destination

@@ -1,8 +1,10 @@
 # Desktop downloads
 
-Hapstore ships a private Python/Tk runtime alongside the Haps executable and its
-helpers. The running store uses the user's regular Haps profile. Moving the app
-does not move the user's packages, receipts or trust settings.
+Hapstore ships a trimmed private Python/Tk runtime alongside the Haps
+executable. CLI publishing helpers (`htree`, `git-remote-htree`) remain in the
+separate Haps CLI archives. The running store uses the user's regular Haps
+profile. Moving the app does not move the user's packages, receipts or trust
+settings.
 
 Start with Haps archives qualified on their native targets. Local builds use the
 same pinned Rust, locked Cargo build, bundled-helper checks and signed

@@ -23,13 +23,39 @@ android {
         ndk { abiFilters += "arm64-v8a" }
         buildConfigField("String", "CATALOG_RELAY", "\"wss://relay.zapstore.dev\"")
     }
+    androidResources {
+        localeFilters += listOf("en")
+    }
     buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+            vcsInfo { include = false }
+        }
         debug {
             applicationIdSuffix = ".debug"
             // This loopback relay is for acceptance with a task-owned emulator.
             if (providers.gradleProperty("fixture").orNull == "true") {
                 buildConfigField("String", "CATALOG_RELAY", "\"wss://localhost:18448\"")
             }
+        }
+    }
+    packaging {
+        dex { useLegacyPackaging = true }
+        jniLibs { useLegacyPackaging = true }
+        resources {
+            excludes += setOf(
+                "DebugProbesKt.bin",
+                "kotlin/*.kotlin_builtins",
+                "kotlin/**/*.kotlin_builtins",
+                "META-INF/*.version",
+                "META-INF/kotlin-project-structure-metadata.json",
+                "META-INF/native-image/**",
+            )
         }
     }
     sourceSets.named("main") { jniLibs.srcDir(nativeLibraries.get().asFile) }
