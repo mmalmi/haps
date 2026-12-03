@@ -86,3 +86,5 @@ the app, which routes shared links in the browser. `public/_headers` sets the
 content security policy. The build serves the release-owned `website/public/install.sh`
 at `/install.sh` and the installation guide at `/install/`. Deploy the catalog
 first and verify the installer bytes before deploying the legacy redirect in `website/`.
+The legacy worker reads `/install.sh` from the live catalog, so existing install
+commands pick up each installer update when the catalog deploys.
