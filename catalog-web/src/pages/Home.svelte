@@ -293,6 +293,10 @@
     border-color: var(--accent);
     color: var(--accent);
   }
+  @media (max-width: 440px) {
+    .filters { gap: 6px; }
+    .filter { padding-inline: 8px; }
+  }
   .summary {
     font-size: 13px;
     margin: 10px 0 6px;
