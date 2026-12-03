@@ -50,7 +50,7 @@ while Date() < deadline {
     let rows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as! [[String:Any]]
     for row in rows where row[kCGWindowOwnerPID as String] as? Int == pid &&
             row[kCGWindowLayer as String] as? Int == 0 &&
-            row[kCGWindowName as String] as? String == "Hapstore" {
+            row[kCGWindowName as String] as? String == "Iris App Store" {
         print(row[kCGWindowNumber as String] as! Int)
         exit(0)
     }
@@ -61,7 +61,7 @@ exit(1)
             window = subprocess.check_output(['swift', '-e', probe, str(pid)], text=True, timeout=30).strip()
             if screenshot:
                 subprocess.run(['screencapture', '-x', '-o', '-l', window, screenshot], check=True)
-            print('PASS Launch Services opened the relocated Hapstore window using its private Python and Haps.')
+            print('PASS Launch Services opened the relocated Iris App Store window using its private Python and Haps.')
         finally:
             if pid:
                 try:

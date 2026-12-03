@@ -10,7 +10,7 @@ test('legacy installer reads the current catalog response for GET and HEAD', asy
       method, headers: { 'If-None-Match': '"old"', Cookie: 'private=1' },
     });
     const env = { CATALOG: { fetch(url, init) {
-      assert.equal(url, 'https://haps.iris.to/install.sh');
+      assert.equal(url, 'https://appstore.iris.to/install.sh');
       assert.equal(init.method, method);
       assert.deepEqual([...init.headers], [['if-none-match', '"old"']]);
       return new Response(method === 'GET' ? '#!/bin/sh\n' : null, { headers: { ETag: '"current"' } });
@@ -23,9 +23,11 @@ test('legacy installer reads the current catalog response for GET and HEAD', asy
 });
 
 test('other paths redirect with their query and installer writes return 405', async () => {
-  const response = await worker.fetch(new Request(legacy + '/install/?from=old'), {});
-  assert.equal(response.status, 308);
-  assert.equal(response.headers.get('location'), 'https://haps.iris.to/install/?from=old');
+  for (const origin of [legacy, 'https://haps.iris.to']) {
+    const response = await worker.fetch(new Request(origin + '/install/?from=old'), {});
+    assert.equal(response.status, 308);
+    assert.equal(response.headers.get('location'), 'https://appstore.iris.to/install/?from=old');
+  }
   const rejected = await worker.fetch(new Request(legacy + '/install.sh', { method: 'POST' }), {});
   assert.equal(rejected.status, 405);
 });

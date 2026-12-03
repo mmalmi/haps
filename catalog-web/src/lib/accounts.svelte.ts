@@ -128,7 +128,7 @@ class Accounts {
   /** Returns false when the visitor cancels the signer dialog. */
   async loginWithRemoteSigner() {
     const { requestBrowserSigner } = await import('@iris/identity/browserSigner')
-    const session = await requestBrowserSigner({ name: 'Haps apps' })
+    const session = await requestBrowserSigner({ name: 'Iris App Store' })
     if (!session) return false
     this.add({ pubkey: session.pubkey, type: 'nip46', addedAt: Date.now(), remoteSigner: session })
     return true
@@ -150,7 +150,7 @@ class Accounts {
     } else {
       if (!account.remoteSigner) throw new Error('Remote signer session is missing. Sign in again.')
       const { restoreBrowserSigner } = await import('@iris/identity/browserSigner')
-      const signer = restoreBrowserSigner(account.remoteSigner, { name: 'Haps apps' })
+      const signer = restoreBrowserSigner(account.remoteSigner, { name: 'Iris App Store' })
       signed = await signer.signEvent(draft)
     }
     try {

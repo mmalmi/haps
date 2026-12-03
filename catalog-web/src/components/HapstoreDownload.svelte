@@ -20,11 +20,14 @@
   onDestroy(() => request?.abort())
 
   function title(os: DownloadPlatform) { return os === 'macOS' ? 'Mac' : os }
-  const instructions = {
-    macOS: 'Open Hapstore.dmg and drag Hapstore to Applications.',
-    Windows: 'Extract all files from Hapstore.zip, then open Hapstore.exe.',
-    Linux: 'Extract all files from Hapstore.tar.gz, then open Hapstore.',
-    Android: 'Open Hapstore.apk and follow the Android installation prompts.',
+  function instructions(item: HapstoreDownload) {
+    const renamed = item.filename.startsWith('Iris-App-Store.')
+    return {
+    macOS: 'Open the disk image and drag the app to Applications.',
+    Windows: `Extract all files from the ZIP, then open ${renamed ? 'Iris App Store.exe' : 'Hapstore.exe'}.`,
+    Linux: `Extract all files from the archive, then open ${renamed ? 'iris-app-store' : 'Hapstore'}.`,
+    Android: 'Open the APK and follow the Android installation prompts.',
+    }[item.platform]
   }
   function edition(item: HapstoreDownload) {
     if (item.platform === 'macOS') return 'Apple silicon'
@@ -84,7 +87,7 @@
 <div class="buttons">
   <button class="primary" onclick={() => open(false)}>
     <Icon name="download" size={18} />
-    Get Hapstore{platform ? ' for ' + title(platform) : ''}
+    Get Iris App Store{platform ? ' for ' + title(platform) : ''}
   </button>
   {#if platform}<button class="alternatives" onclick={() => open(true)}>All downloads</button>{/if}
 </div>
@@ -92,7 +95,7 @@
 <dialog bind:this={dialog} onclose={() => { if (!dialog.open) request?.abort() }} aria-labelledby="hapstore-download-title">
   <div class="sheet">
     <img class="mark" src="/mark.svg" alt="" width="42" height="42" />
-    <h2 id="hapstore-download-title">Download Hapstore</h2>
+    <h2 id="hapstore-download-title">Download Iris App Store</h2>
     <div aria-live="polite">
       {#if phase === 'loading'}
         <p>Finding official downloads…</p>
@@ -105,7 +108,7 @@
               <h3>{title(os)}</h3>
               <div class="editions">
                 {#each editions as item (item.target)}
-                  <button class="secondary" aria-label={'Hapstore for ' + title(os) + ', ' + edition(item)} onclick={() => request && save(item, request)}>
+                  <button class="secondary" aria-label={'Iris App Store for ' + title(os) + ', ' + edition(item)} onclick={() => request && save(item, request)}>
                     <Icon name="download" size={15} />{edition(item)}
                   </button>
                 {/each}
@@ -116,15 +119,15 @@
             <button class="alternatives" onclick={() => { choicePlatform = undefined; choiceHint = '' }}>All downloads</button>
           {/if}
         {:else}
-          <p>There are no verified Hapstore downloads available right now.</p>
+          <p>There are no verified Iris App Store downloads available right now.</p>
           <button class="secondary" onclick={() => open(true)}>Check again</button>
         {/if}
       {:else if phase === 'saving'}
-        <p>Checking and downloading Hapstore for {selected && title(selected.platform)}…</p>
+        <p>Checking and downloading Iris App Store for {selected && title(selected.platform)}…</p>
         <progress aria-label="Download progress" max={progress?.totalBytes || 1} value={progress?.doneBytes}></progress>
       {:else if phase === 'saved' && selected}
         <p><strong>Your download is ready.</strong></p>
-        <p>{instructions[selected.platform]}</p>
+        <p>{instructions(selected)}</p>
       {:else}
         <p>{selected ? 'The download could not be completed. Please try again.' : 'Official downloads could not be checked. Please try again.'}</p>
         <button class="secondary" onclick={() => open(true)}>Try again</button>

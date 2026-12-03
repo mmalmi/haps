@@ -151,7 +151,7 @@ class Packages(context: Context) {
         val job = ApkDownload(release)
         synchronized(lock) {
             check(pending() == null && transfer == null) { "Finish or cancel the pending install first." }
-            check(pm.canRequestPackageInstalls()) { "Allow Hapstore to install apps in Android settings." }
+            check(pm.canRequestPackageInstalls()) { "Allow Iris App Store to install apps in Android settings." }
             checkReview(release, reviewed, adoptExternal)?.let { throw InstallProblem(it) }
             check(prefs.edit().putBoolean("downloading", true)
                 .putString("notice", "Downloading…").commit()) {

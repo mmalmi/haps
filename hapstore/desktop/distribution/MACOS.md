@@ -7,17 +7,18 @@ the pinned runtime, native CLI archive and disk image. Its release target is
 
 Use the native archive and its matching `release.json` from the official Haps
 release or an accepted local native build of the exact source. Record its full
-source commit and keep the build and verification evidence. The builder checks the manifest, archive hash, platform, executable version and
-archive layout. It packages a trimmed private Python/Tk runtime and the Haps
-executable inside Hapstore.app (omitting unused CLI publishing helpers) and
-compresses the release disk image with LZMA (`ULMO`, macOS 11+). The CLI
+source commit and keep the build and verification evidence. The builder checks
+the manifest, archive hash, platform, executable version and archive layout.
+It packages its interface, a trimmed private Python/Tk runtime and the Haps
+executable inside Iris App Store.app (omitting unused CLI publishing helpers)
+and compresses the release disk image with LZMA (`ULMO`, macOS 11+). The CLI
 archive, Python dependencies and their licenses are verified before signing.
 
 ```sh
 python3 macos.py --target "$TARGET" --archive "$CLI_ARCHIVE" --manifest "$RELEASE_JSON" \
   --source-commit "$CLI_COMMIT" --haps-version 0.1.30 --app-version 0.1.30 \
   --cache "$RUNTIME_CACHE" --output "$TARGET_OUTPUT"
-python3 macos_smoke.py "$TARGET_OUTPUT/Hapstore.app"
+python3 macos_smoke.py "$TARGET_OUTPUT/Iris App Store.app"
 ```
 
 For production, select the existing Developer ID Application certificate using
@@ -33,5 +34,5 @@ opens the application from that read-only volume using a temporary profile.
 Keep the target's `notarization/` directory while a submission is pending.
 Re-run the same command after an interrupted wait. The recorded submission
 ID and image hash allow checking the existing submission without resubmitting
-its bytes. A successful build writes `Hapstore.dmg` and its SHA-256 for the
+its bytes. A successful build writes `Iris-App-Store.dmg` and its SHA-256 for the
 desktop release staging step.

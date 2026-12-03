@@ -353,7 +353,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Open the desktop Hapstore package manager (Python 3 with Tk required).
+    /// Open Iris App Store (Python 3 with Tk required).
     Gui,
     /// Update an installed package while retaining its publisher and attestation policy.
     Update {
@@ -2054,7 +2054,9 @@ async fn execute(mut cli: Cli) -> Result<u8> {
         if cli.no_defaults {
             gui.env("HAPS_NO_DEFAULTS", "true");
         }
-        let status = gui.status().context("Hapstore requires Python 3 with Tk")?;
+        let status = gui
+            .status()
+            .context("Iris App Store requires Python 3 with Tk")?;
         return Ok(if status.success() { 0 } else { 1 });
     }
     fs::create_dir_all(&home)?;

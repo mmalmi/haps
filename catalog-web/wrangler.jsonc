@@ -5,5 +5,5 @@
     "directory": "./dist",
     "not_found_handling": "single-page-application"
   },
-  "routes": [{ "pattern": "haps.iris.to", "custom_domain": true }]
+  "routes": [{ "pattern": "appstore.iris.to", "custom_domain": true }]
 }

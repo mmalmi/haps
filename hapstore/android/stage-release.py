@@ -42,7 +42,7 @@ def main():
     args.destination.mkdir(parents=True, exist_ok=False)
     archive = args.destination / f'Hapstore-{args.tag}-android.tar'
     with tarfile.open(archive, 'x:') as bundle, args.apk.open('rb') as stream:
-        member = tarfile.TarInfo('Hapstore.apk')
+        member = tarfile.TarInfo('Iris-App-Store.apk')
         member.size = args.apk.stat().st_size
         bundle.addfile(member, stream)
     record = {

@@ -1,6 +1,6 @@
-# GNU/Linux and Windows Hapstore downloads
+# GNU/Linux and Windows Iris App Store downloads
 
-Extract the complete download, then open Hapstore inside the extracted folder.
+Extract the complete download, then open Iris App Store inside the extracted folder.
 Windows uses a native GUI executable. GNU/Linux provides an executable shell
 launcher and a desktop entry for file managers. Both launch the private
 interpreter relative to their own location and use Haps' normal per-user
@@ -26,7 +26,7 @@ python3 hapstore/desktop/distribution/portable.py \
 The Python/Tk inputs are Astral python-build-standalone CPython 3.13.16,
 release 20261013, pinned in `runtime-lock.json`. Both downloads are hashed
 before extraction. The packager prunes unused runtime libraries, developer
-headers, pip, demos and extensions not used by Hapstore while keeping runtime
+headers, pip, demos and extensions not used by Iris App Store while keeping runtime
 encodings, original modes and in-tree symlinks. Standalone desktop archives
 package the Haps executable without the CLI publishing helpers (`htree`,
 `git-remote-htree`) and use level-9 archive compression. Each package includes
@@ -46,7 +46,7 @@ compiler or launcher requires a new reviewed executable pin and native test.
 Haps verifies the finished download. A fresh Windows machine may display its
 normal reputation prompt for an unsigned executable.
 
-The archives have a single Hapstore folder and normalized member timestamps.
+The archives have a single Iris App Store folder and normalized member timestamps.
 Each includes the original CLI manifest entry, source commit, runtime input
 hashes and notices. Acceptance opens the extracted download with no Python on
 PATH on each platform, checks the window process' private interpreter, and

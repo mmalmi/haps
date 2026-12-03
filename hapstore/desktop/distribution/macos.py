@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a relocatable Hapstore.app and its Developer ID signed, notarized disk image."""
+"""Build a relocatable Iris App Store.app and its Developer ID signed, notarized disk image."""
 import argparse
 import hashlib
 import json
@@ -34,7 +34,7 @@ def digest(path):
 def build_input_hashes():
     files = [HERE / name for name in ('macos.py', 'macos_launcher.m', 'macos_smoke.py', 'runtime.py', 'runtime-lock.json',
                                        'LICENSE.zlib-ng.txt')]
-    files.extend([HERE.parent / 'hapstore.png', HERE.parents[2] / 'LICENSE'])
+    files.extend([HERE.parent / 'iris-app-store.png', HERE.parent / 'hapstore.py', HERE.parents[2] / 'LICENSE'])
     return {path.name: digest(path) for path in files}
 
 
@@ -82,6 +82,7 @@ def build_app(app, args):
     helpers = contents / 'Helpers'
     binary.parent.mkdir(parents=True)
     resources.mkdir()
+    shutil.copyfile(HERE.parent / 'hapstore.py', resources / 'hapstore.py')
     arch = 'arm64'
     input_hash = verified_cli(args.archive, args.manifest, args.target, args.haps_version,
                               args.source_commit, helpers)
@@ -101,11 +102,11 @@ def build_app(app, args):
                     '-Os', '-Wall', '-Werror', '-fobjc-arc', '-framework', 'AppKit',
                     HERE / 'macos_launcher.m', '-o', binary], check=True)
     check_arch(binary, arch)
-    png = (HERE.parent / 'hapstore.png').read_bytes()
+    png = (HERE.parent / 'iris-app-store.png').read_bytes()
     (resources / 'Hapstore.icns').write_bytes(
         struct.pack('>4sI4sI', b'icns', len(png) + 16, b'ic08', len(png) + 8) + png)
     (contents / 'Info.plist').write_bytes(plistlib.dumps({
-        'CFBundleName': 'Hapstore', 'CFBundleDisplayName': 'Hapstore',
+        'CFBundleName': 'Iris App Store', 'CFBundleDisplayName': 'Iris App Store',
         'CFBundleIdentifier': 'to.iris.haps.hapstore', 'CFBundleExecutable': 'Hapstore',
         'CFBundleIconFile': 'Hapstore.icns', 'CFBundlePackageType': 'APPL',
         'CFBundleInfoDictionaryVersion': '6.0', 'CFBundleVersion': args.app_version,
@@ -169,7 +170,7 @@ def verify_image(image, team, screenshot):
         subprocess.run(['hdiutil', 'attach', '-readonly', '-nobrowse', '-mountpoint', mount, image],
                        check=True, stdout=subprocess.DEVNULL)
         try:
-            app = Path(mount) / 'Hapstore.app'
+            app = Path(mount) / 'Iris App Store.app'
             subprocess.run(['codesign', '--verify', '--deep', '--strict', app], check=True)
             if f'TeamIdentifier={team}' not in capture(['codesign', '-dv', '--verbose=4', app]).splitlines():
                 raise ValueError('Mounted app has the wrong signing team')
@@ -204,7 +205,7 @@ def main():
         parser.error('Specify stable versions')
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
-    app, dmg = output / 'Hapstore.app', output / 'Hapstore.dmg'
+    app, dmg = output / 'Iris App Store.app', output / 'Iris-App-Store.dmg'
     if (app if not args.release else dmg).exists():
         parser.error('The output already exists')
     if not args.release:
@@ -217,7 +218,7 @@ def main():
     pending = output / 'notarization'
     pending.mkdir(exist_ok=True)
     record = pending / 'submission.json'
-    image = pending / 'Hapstore.dmg'
+    image = pending / 'Iris-App-Store.dmg'
     inputs = {'cli_sha256': digest(args.archive), 'manifest_sha256': digest(args.manifest),
               'target': args.target, 'app_version': args.app_version, 'source_commit': args.source_commit,
               'packaging_inputs': build_input_hashes()}
@@ -235,7 +236,7 @@ def main():
             smoke(staged)
             sign_app(staged, identity, team)
             (folder / 'Applications').symlink_to('/Applications', target_is_directory=True)
-            subprocess.run(['hdiutil', 'create', '-volname', 'Hapstore', '-fs', 'HFS+', '-format', 'ULMO',
+            subprocess.run(['hdiutil', 'create', '-volname', 'Iris App Store', '-fs', 'HFS+', '-format', 'ULMO',
                             '-srcfolder', folder, image], check=True)
         subprocess.run(['codesign', '--force', '--timestamp', '--sign', identity, image], check=True)
         state = {'inputs': inputs, 'submission_sha256': digest(image),

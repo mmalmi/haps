@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "license": "MIT",
-  "description": "Public web catalog for Haps packages at haps.iris.to",
+  "description": "Public web catalog for Haps packages at appstore.iris.to",
   "type": "module",
   "packageManager": "pnpm@10.23.0",
   "engines": {

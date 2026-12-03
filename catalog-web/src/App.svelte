@@ -36,12 +36,12 @@
   {/if}
 </main>
 <footer class="wrap footer">
-  <a href="/" class="foot-brand"><img src="/mark.svg" width="20" height="20" alt="" />haps apps</a>
-  <span class="muted">Hashtree Package System</span>
+  <a href="/" class="foot-brand"><img src="/mark.svg" width="20" height="20" alt="" />Iris App Store</a>
+  <span class="muted">Powered by Haps</span>
   <div class="foot-links">
     <a href="/faq">FAQ</a>
     <a href="/settings">Settings</a>
-    <a href={INSTALL_PATH}>Get Haps</a>
+    <a href={INSTALL_PATH}>CLI</a>
     <a href={HAPS_PUBLISH_URL} target="_blank" rel="noopener noreferrer">Publish</a>
     <a href={HAPS_SOURCE_URL} target="_blank" rel="noopener noreferrer">Source</a>
   </div>

@@ -5,7 +5,7 @@
 </script>
 
 <svelte:head>
-  <title>FAQ · Haps apps</title>
+  <title>FAQ · Iris App Store</title>
 </svelte:head>
 
 <nav class="crumbs" aria-label="Breadcrumb">

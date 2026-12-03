@@ -87,7 +87,7 @@ async function verifyDownload({ head, pointer, build }: Selection, events: Map<s
   const files = await loadReleaseManifest(payload, release.manifest)
   signal?.throwIfAborted()
   const artifact = artifacts[build.platform]
-  if (files?.length !== 1 || files[0].path !== artifact.name) throw new Error('Incomplete Hapstore release.')
+  if (files?.length !== 1 || ![artifact.name, artifact.name.replace('Hapstore', 'Iris-App-Store')].includes(files[0].path)) throw new Error('Incomplete Iris App Store release.')
   const file = files[0]
   if (file.size <= 0 || file.size > MAX_ARCHIVE_BYTES) throw new Error('Unsupported app size.')
   return {
@@ -101,7 +101,7 @@ export async function resolveHapstoreDownloads(signal?: AbortSignal): Promise<Ha
   const events = await lookup([{ kinds: [SOFTWARE_KIND], authors: [publisher], '#d': [officialPackage], limit: 16 }], { signal, timeoutMs: 6500 })
   signal?.throwIfAborted()
   const head = latestHead(events)
-  if (!head) throw new Error('Hapstore releases are unavailable. Please try again.')
+  if (!head) throw new Error('Iris App Store releases are unavailable. Please try again.')
   const selected: Selection[] = []
   for (const [target, build] of Object.entries(targets)) {
     const pointer = head.head.releases.filter(p => p.target === target && isStable(p.version) &&
@@ -128,7 +128,7 @@ export async function resolveHapstoreDownloads(signal?: AbortSignal): Promise<Ha
       new Promise<void>(resolve => verification.signal.addEventListener('abort', () => resolve(), { once: true })),
     ])
     signal?.throwIfAborted()
-    if (!available.length) throw new Error('Hapstore downloads could not be verified. Please try again.')
+    if (!available.length) throw new Error('Iris App Store downloads could not be verified. Please try again.')
     return available.sort((a, b) => Object.keys(targets).indexOf(a.target) - Object.keys(targets).indexOf(b.target))
   } finally {
     clearTimeout(deadline)

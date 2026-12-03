@@ -65,7 +65,7 @@
 </script>
 
 <svelte:head>
-  <title>Settings · Haps apps</title>
+  <title>Settings · Iris App Store</title>
 </svelte:head>
 
 <nav class="crumbs" aria-label="Breadcrumb">

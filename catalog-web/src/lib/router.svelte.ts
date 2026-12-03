@@ -48,7 +48,7 @@ export function parseRoute(pathname: string): Route {
 }
 
 class Router {
-  url = $state(new URL(typeof window !== 'undefined' ? window.location.href : 'https://haps.iris.to/'))
+  url = $state(new URL(typeof window !== 'undefined' ? window.location.href : 'https://appstore.iris.to/'))
   route = $derived(parseRoute(this.url.pathname))
 
   constructor() {

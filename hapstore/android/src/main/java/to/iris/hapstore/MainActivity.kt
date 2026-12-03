@@ -144,7 +144,7 @@ class MainActivity : ComponentActivity() {
                 inventoryReady = true
                 inventoryError = ""
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { inventoryError = "Hapstore couldn’t read the installed apps."; inventoryReady = false }
+            catch (_: Exception) { inventoryError = "Iris App Store couldn’t read the installed apps."; inventoryReady = false }
         }
         LaunchedEffect(query, browseRevision, tab, selected) {
             if (tab != 0 || selected != null) return@LaunchedEffect
@@ -156,7 +156,7 @@ class MainActivity : ComponentActivity() {
                 rows = runInterruptible(Dispatchers.IO) { catalog.browse(query.trim()) }
                 if (rows.isEmpty()) browseState = "No matching apps."
             } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { browseState = "Hapstore couldn’t load apps. Try again." }
+            catch (_: Exception) { browseState = "Iris App Store couldn’t load apps. Try again." }
             finally { refreshing = false }
         }
 
@@ -168,7 +168,7 @@ class MainActivity : ComponentActivity() {
                     if (selected == null) {
                         Image(painterResource(R.drawable.hapstore), null, Modifier.size(36.dp))
                         Spacer(Modifier.width(10.dp))
-                        Text("Hapstore", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                        Text("Iris App Store", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                     } else {
                         IconButton(onClick = { back() }) { Glyph(R.drawable.ic_back, "Back") }
                         Text(if (tab == 0) "Browse" else "Installed", Modifier.weight(1f),
@@ -235,7 +235,7 @@ class MainActivity : ComponentActivity() {
                             LazyColumn(contentPadding = PaddingValues(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                                 items(inventory, key = { it.packageId }) { row ->
                                     StoreRow(row.label, row.packageId, "${row.version.displayText(row.packageId) ?: "Unknown version"} · " +
-                                        if (row.publisher != null) "Managed by Hapstore" else "Installed outside Hapstore",
+                                        if (row.publisher != null) "Managed by Iris App Store" else "Installed outside Iris App Store",
                                         null, installed = true) {
                                         selected = row.packageId
                                         publisher = row.publisher
@@ -284,8 +284,8 @@ class MainActivity : ComponentActivity() {
                 choices = catalog.choices(id, owner, listing?.takeIf { it.publisher == owner })
                 if (choices.isEmpty()) error = "No update found for this app."
             } catch (e: CancellationException) { throw e }
-            catch (_: PublisherLookupLimit) { error = "Hapstore can’t tell which publisher to use for this update." }
-            catch (_: Exception) { error = "Hapstore couldn’t look up this app. Try again." }
+            catch (_: PublisherLookupLimit) { error = "Iris App Store can’t tell which publisher to use for this update." }
+            catch (_: Exception) { error = "Iris App Store couldn’t look up this app. Try again." }
             finally { loading = false }
         }
 
@@ -311,7 +311,7 @@ class MainActivity : ComponentActivity() {
             if (apk != null && !current) {
                 try { blocked = withContext(Dispatchers.IO) { packages.blockReason(apk, reviewed = device) } }
                 catch (e: CancellationException) { throw e }
-                catch (_: Exception) { blocked = "Hapstore couldn’t check the installed app." }
+                catch (_: Exception) { blocked = "Iris App Store couldn’t check the installed app." }
                 checked = true
             }
         }
@@ -321,7 +321,7 @@ class MainActivity : ComponentActivity() {
             val release = apk ?: return
             reviewing = false
             if (!packageManager.canRequestPackageInstalls()) {
-                operation = "Allow installs from Hapstore in Android settings, then return and tap again."
+                operation = "Allow installs from Iris App Store in Android settings, then return and tap again."
                 try { startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))) }
                 catch (_: RuntimeException) { operation = "Android couldn’t open install settings." }
                 return
@@ -338,9 +338,9 @@ class MainActivity : ComponentActivity() {
 
         if (reviewing && selection != null && needsConsent) {
             AlertDialog(onDismissRequest = { reviewing = false },
-                title = { Text("Manage updates with Hapstore?") },
+                title = { Text("Manage updates with Iris App Store?") },
                 text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Update $title to ${apk?.version} and use this publisher for future updates in Hapstore.")
+                    Text("Update $title to ${apk?.version} and use this publisher for future updates in Iris App Store.")
                     Text(selection.label, style = MaterialTheme.typography.titleSmall)
                     Text("Android will ask you to confirm.")
                 } },
@@ -357,7 +357,7 @@ class MainActivity : ComponentActivity() {
             }
             if (!app?.summary.isNullOrBlank()) item { Text(app!!.summary, style = MaterialTheme.typography.bodyLarge) }
             if (device != null) item {
-                InfoCard("Installed · ${device.version.displayText(id) ?: "Unknown version"}", if (device.publisher != null) "Managed by Hapstore" else "Installed outside Hapstore")
+                InfoCard("Installed · ${device.version.displayText(id) ?: "Unknown version"}", if (device.publisher != null) "Managed by Iris App Store" else "Installed outside Iris App Store")
                 if (device.publisher == null && device.installerPackage == "dev.zapstore.app") Text("Installed with Zapstore")
             }
             if (gone) item { Text("This app is no longer installed.") }
@@ -371,7 +371,7 @@ class MainActivity : ComponentActivity() {
             }
             if (multiple && selection == null) {
                 item { Text("Choose a publisher", style = MaterialTheme.typography.titleMedium) }
-                if (groups.any { it.value.size > 1 }) item { Text("Hapstore can’t tell which publisher to use for this update.") }
+                if (groups.any { it.value.size > 1 }) item { Text("Iris App Store can’t tell which publisher to use for this update.") }
                 items(candidates.filter { groups[it.visibleIdentity]?.size == 1 }, key = { it.app.publisher }) { option ->
                     OutlinedCard(onClick = { chosen = option.app.publisher }, modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(14.dp)) {
@@ -418,7 +418,7 @@ class MainActivity : ComponentActivity() {
 
 private fun Exception.readable(): String =
     ((this as? InstallProblem) ?: (cause as? InstallProblem))?.message
-        ?: "Hapstore couldn’t complete the installation. Try again."
+        ?: "Iris App Store couldn’t complete the installation. Try again."
 
 private fun String?.friendlyName(packageId: String): String =
     displayText(packageId) ?: "Android app"

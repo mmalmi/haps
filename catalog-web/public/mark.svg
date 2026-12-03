@@ -1,9 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" role="img" aria-label="Haps">
-  <rect width="40" height="40" rx="11" fill="#e7a0d4"/>
-  <path d="M12 10V30M12 30V26a8 8 0 0 1 16 0v4" fill="none" stroke="#181219" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
-  <g fill="#181219">
-    <circle cx="12" cy="10" r="4"/>
-    <circle cx="12" cy="30" r="4"/>
-    <circle cx="28" cy="30" r="4"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Iris App Store">
+  <defs>
+    <linearGradient id="warm" x2="1" y2="1"><stop stop-color="#ff58b5"/><stop offset="1" stop-color="#ff9866"/></linearGradient>
+    <linearGradient id="cool" x2="1" y2="1"><stop stop-color="#af70ff"/><stop offset="1" stop-color="#628bff"/></linearGradient>
+    <linearGradient id="green" x2="1" y2="1"><stop stop-color="#24d9d4"/><stop offset="1" stop-color="#63df86"/></linearGradient>
+    <linearGradient id="gold" x2="1" y2="1"><stop stop-color="#ffe16a"/><stop offset="1" stop-color="#ffa34f"/></linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="#050507"/>
+  <rect x="14" y="14" width="15" height="15" rx="4" fill="url(#warm)"/>
+  <rect x="35" y="14" width="15" height="15" rx="4" fill="url(#cool)"/>
+  <rect x="14" y="35" width="15" height="15" rx="4" fill="url(#green)"/>
+  <path d="M42.5 37v11M37 42.5h11" fill="none" stroke="url(#gold)" stroke-width="5" stroke-linecap="round"/>
 </svg>

@@ -13,7 +13,7 @@ import tempfile
 
 
 # Rasterized from catalog-web/public/mark.svg with rsvg-convert at 256 × 256.
-ICON = Path(__file__).resolve().with_name('hapstore.png')
+ICON = Path(__file__).resolve().with_name('iris-app-store.png')
 
 
 def executable(value):
@@ -31,7 +31,7 @@ def executable(value):
 
 
 def macos_bundle(output, script_text):
-    app = output / 'Hapstore.app'
+    app = output / 'Iris App Store.app'
     with tempfile.TemporaryDirectory(dir=output) as temp:
         contents = Path(temp) / 'Contents'
         binary, resources = contents / 'MacOS', contents / 'Resources'
@@ -45,7 +45,7 @@ def macos_bundle(output, script_text):
         (resources / 'Hapstore.icns').write_bytes(
             struct.pack('>4sI4sI', b'icns', len(png)+16, b'ic08', len(png)+8) + png)
         (contents / 'Info.plist').write_bytes(plistlib.dumps({
-            'CFBundleName': 'Hapstore', 'CFBundleDisplayName': 'Hapstore',
+            'CFBundleName': 'Iris App Store', 'CFBundleDisplayName': 'Iris App Store',
             'CFBundleIdentifier': 'to.iris.haps.hapstore', 'CFBundleExecutable': 'Hapstore',
             'CFBundleIconFile': 'Hapstore.icns', 'CFBundlePackageType': 'APPL',
             'CFBundleInfoDictionaryVersion': '6.0', 'CFBundleVersion': '1',
@@ -73,7 +73,7 @@ def desktop_arg(text):
 def linux_entry(output, command, icon):
     target = output / 'Hapstore.desktop'
     with target.open('x', encoding='utf-8', newline='\n') as file:
-        file.write('[Desktop Entry]\nType=Application\nName=Hapstore\nExec=' + command +
+        file.write('[Desktop Entry]\nType=Application\nName=Iris App Store\nExec=' + command +
                    '\nIcon=' + icon + '\nTerminal=false\nCategories=System;PackageManager;\n')
     target.chmod(0o755)
     return target
@@ -148,7 +148,7 @@ $link = (New-Object -ComObject WScript.Shell).CreateShortcut($env:HAPSTORE_SHORT
 $link.TargetPath = $env:HAPSTORE_WINDOW_HOST
 $link.Arguments = $env:HAPSTORE_WINDOW_ARGS
 $link.IconLocation = $env:HAPSTORE_WINDOW_ICON + ',0'
-$link.Description = 'Hapstore'
+$link.Description = 'Iris App Store'
 $link.Save()
 """
         subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script],

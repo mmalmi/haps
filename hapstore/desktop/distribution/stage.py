@@ -18,11 +18,11 @@ def checksum(stream):
 
 def filename(target):
     if target.endswith('-apple-darwin'):
-        return 'Hapstore.dmg'
+        return 'Iris-App-Store.dmg'
     if target.endswith('-windows-msvc'):
-        return 'Hapstore.zip'
+        return 'Iris-App-Store.zip'
     if target.endswith('-linux-gnu'):
-        return 'Hapstore.tar.gz'
+        return 'Iris-App-Store.tar.gz'
     raise ValueError(f'Unsupported platform {target}')
 
 

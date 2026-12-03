@@ -1,4 +1,4 @@
-# Hapstore development
+# Iris App Store development
 
 Haps owns the signed native package lifecycle. The desktop interface calls the
 running Haps executable with argument arrays and parses its JSON. Package and
@@ -15,10 +15,10 @@ requires a valid OS-recognized lineage.
 ## Desktop
 
 The [desktop download packagers](desktop/distribution/README.md) assemble
-standalone Hapstore editions with their own runtime and the released native
+standalone Iris App Store editions with their own runtime and the released native
 Haps binary. The catalog website verifies those downloads using Haps.
 
-Haps 0.1.30 CLI archives include a portable Hapstore launcher.
+Haps 0.1.30 CLI archives include a portable Iris App Store launcher.
 Extract the entire archive into one folder, then open `Hapstore.command` on macOS,
 `Hapstore.desktop` on Linux, or `Hapstore.cmd` on Windows. Move the entire
 folder when relocating it. Some Linux file managers require enabling
@@ -31,13 +31,13 @@ the Tk binding separately as `python3-tk`. On macOS select a Python with a
 current Aqua Tk. Use `HAPS_PYTHON` for an explicit interpreter.
 
 For a click-to-open launcher, run the generator with the Python interpreter you
-want to use for Hapstore. Select a stable CLI executable or command on PATH:
+want to use for Iris App Store. Select a stable CLI executable or command on PATH:
 
 ```sh
 python3 hapstore/desktop/create_launcher.py --haps haps --output ./launchers
 ```
 
-Open `Hapstore.app` in Finder, `Hapstore.desktop` in a Linux application launcher,
+Open `Iris App Store.app` in Finder, `Hapstore.desktop` in a Linux application launcher,
 or `Hapstore.lnk` in Explorer. On Windows, keep the generated `Hapstore.ico` beside
 the shortcut. The Linux entry uses the icon in this checkout. Launchers record
 the local Haps and Python executable paths and use your regular Haps profile.
@@ -87,7 +87,7 @@ haps import-release "$STAGE" --config hapstore/android/haps-release.json --tag "
 ```
 
 Use the established publisher profile. The website looks up the signed
-`hapstore` head for Android and verifies the single `Hapstore.apk` before
+`hapstore` head for Android and verifies the single `Iris-App-Store.apk` before
 saving it. Android then checks the APK signature and asks the user to install.
 
 ### Local Android lifecycle check
