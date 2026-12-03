@@ -3,7 +3,7 @@
 **HAshtree Package System** — packages published with your Nostr key, stored in
 hashtree, and discovered through your social graph.
 
-Haps is the command-line package manager and shared Rust library. **Hapstore** is
+Haps is the command-line package manager and shared Rust library. **Iris App Store** is
 its graphical app store for Android, macOS, Linux, and Windows.
 There is no central account registration or globally owned package-name registry:
 a package's identity is its publisher public key plus its name.
@@ -42,9 +42,9 @@ compiles and installs a native executable, runs it with arguments, updates it,
 rolls back, and exchanges signed comments between separate identities over a local
 HTTP source. CI runs that suite on all three operating systems.
 
-## Hapstore
+## Iris App Store
 
-Get Hapstore from [haps.iris.to](https://haps.iris.to). The download button
+Get Iris App Store from [appstore.iris.to](https://appstore.iris.to). The download button
 checks the official publisher's signed release for your platform and verifies
 the app before saving it. The standalone desktop download includes Python/Tk.
 If you already use the CLI, run `haps gui` with Python 3 and Tk 8.6 or newer.
@@ -59,27 +59,27 @@ The interface inside a Haps-managed CLI updates with `haps update haps`.
 To update a standalone download, get the current edition from the website
 and replace the app. Your installed packages stay in the shared Haps profile.
 
-On Android, Hapstore browses signed Zapstore listings for the device ABI. The
+On Android, Iris App Store browses signed Zapstore listings for the device ABI. The
 release identifies the APK by event ID, content hash, package ID, version code,
-and signing certificates. Hapstore checks the download and asks Android to
+and signing certificates. Iris App Store checks the download and asks Android to
 confirm installation or update. Android supplies the current profile’s visible
 user apps. Select an externally installed app in Installed and choose **Find
 updates** to look it up by its Android identity. For a newer release signed with
-the installed app’s certificate, Hapstore shows the publisher and asks whether
+the installed app’s certificate, Iris App Store shows the publisher and asks whether
 to manage future updates. Android then confirms the update. A successful update
 records the publisher. Later updates must keep that publisher and an
 Android-compatible signing identity. Externally installed user apps can also be
 removed through Android’s confirmation dialog. Haps desktop audits are a separate
 trust signal. The Android build currently targets ARM64 on Android 12 and later.
 
-Build and test instructions are in [the Hapstore development guide](hapstore/README.md).
+Build and test instructions are in [the Iris App Store development guide](hapstore/README.md).
 
 ## Build and use
 
 Install a prebuilt CLI on macOS (Intel/Apple silicon) or Linux (x86-64/ARM64):
 
 ```sh
-curl -fsSL https://haps.iris.to/install.sh | sh
+curl -fsSL https://appstore.iris.to/install.sh | sh
 ```
 
 The installer downloads the published archive from Hashtree, checks SHA-256 and
@@ -112,7 +112,7 @@ Cargo build automatically.
 To inspect first or pin a version:
 
 ```sh
-curl -fsSL https://haps.iris.to/install.sh -o install-haps.sh
+curl -fsSL https://appstore.iris.to/install.sh -o install-haps.sh
 less install-haps.sh
 sh install-haps.sh --version v0.1.14 --bin-dir "$HOME/.local/bin"
 ```
@@ -141,7 +141,7 @@ updates every five seconds during waits. Downloads show verified bytes, percenta
 and completed files before registration. Progress goes to stderr; `--json` keeps
 its existing machine-readable output without progress messages.
 
-Website: [haps.iris.to](https://haps.iris.to).
+Website: [appstore.iris.to](https://appstore.iris.to).
 [Source and documentation](https://git.iris.to/#/npub1xdhnr9mrv47kkrn95k6cwecearydeh8e895990n3acntwvmgk2dsdeeycm/haps)
 live on Hashtree, with an additional [GitHub mirror](https://github.com/mmalmi/haps).
 
@@ -255,7 +255,7 @@ Use the same installation route you started with:
 - **Source checkout:** update the source and repeat `cargo install --path . --locked`.
 
 ```sh
-curl -fsSL https://haps.iris.to/install.sh | sh
+curl -fsSL https://appstore.iris.to/install.sh | sh
 haps --version
 ```
 
@@ -488,7 +488,7 @@ each override replaces that package/build field, including whole command/artifac
 maps. Additional packages in the same repository use `[packages.NAME.package]`,
 `[packages.NAME.build]`, and corresponding nested `targets` sections. Use
 `haps build ... --package NAME`, `haps manifest ... --package NAME`, or `haps pack ... --package NAME --target TRIPLE`
-to select one. Add `# https://haps.iris.to` as a helpful header comment.
+to select one. Add `# https://appstore.iris.to` as a helpful header comment.
 
 Haps itself temporarily includes a generated `haps-build.toml` so clients through
 0.1.17 retain their recipe-based self-update path. `haps.toml` is its only editable source;
@@ -967,7 +967,7 @@ haps comments hello --release RELEASE_EVENT_ID
 Haps retrieves package and release comments before displaying a thread or replying. Package discussions use the stable package
 address across versions and platforms. Release discussions use an exact event ID,
 including its target and content manifest. Replies cannot change their root thread.
-Events contain plain text and signatures, suitable for reuse by Hapstore or other
+Events contain plain text and signatures, suitable for reuse by Iris App Store or other
 Nostr clients. App-store star ratings, abuse reporting, and moderation beyond local
 mutes are not implemented yet.
 
@@ -985,7 +985,7 @@ dependency solving and environment construction need ecosystem-specific adapters
 | Python environment | Python version, wheel tags, markers/extras, isolated environments, build isolation |
 | Node environment | Package exports, peer/optional dependencies, workspace and dependency-tree layout |
 | Rust environment | Crate versions, features, target dependencies, build scripts, reproducible compiler inputs |
-| Hapstore | Discovery, screenshots, reviews, install/update controls over the same core |
+| Iris App Store | Discovery, screenshots, reviews, install/update controls over the same core |
 
 Do not flatten Python, Node, and Rust semantics into one generic version solver.
 Import existing manifests and support gradual migration. Using Haps to distribute a
@@ -1128,7 +1128,7 @@ Remaining work, in order:
 2. Native integration: safe preservation of symlinks and executable metadata,
    broader platform signing/quarantine coverage, installer formats, user command launchers,
    system-library dependencies, garbage collection, and transactional environment locks.
-3. Richer Hapstore metadata, screenshots, reviewer context, reports,
+3. Richer Iris App Store metadata, screenshots, reviewer context, reports,
    and package/release discussion over this core.
 4. Python, Node, and Rust adapters with their own compatibility and resolution tests.
 
@@ -1318,7 +1318,7 @@ signature or launcher.
 This bypass creates no audit and does not change the default installation policy.
 Ordinary `cargo test` remains independent of public services.
 
-The catalog and installation instructions at <https://haps.iris.to> live in
+The catalog and installation instructions at <https://appstore.iris.to> live in
 `catalog-web/`. Its build includes the release installer from
 `website/public/install.sh` at `/install.sh`. See [the catalog README](catalog-web/README.md)
 for build and deployment instructions. The legacy domain redirects to the catalog

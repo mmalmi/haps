@@ -1,6 +1,6 @@
 // NIP-22 (kind 1111) comments matching Zapstore's exact tag format
 // (zapstore/webapp modules/apps/social-tags.ts) so comments interoperate across
-// Haps apps, zapstore.dev, and the Zapstore Android app. Also reads legacy Haps
+// Iris App Store, zapstore.dev, and the Zapstore Android app. Also reads legacy Haps
 // 30078 package/release comments.
 import type { Event, EventTemplate } from 'nostr-tools/pure'
 import { APP_KIND, SOFTWARE_KIND, verifySigned } from './haps/model'

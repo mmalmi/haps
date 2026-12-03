@@ -16,7 +16,7 @@ try:
     import tkinter as tk
     from tkinter import font as tkfont, ttk
 except ImportError:
-    raise SystemExit("Hapstore requires Python with Tk. Set HAPS_PYTHON to a Tk-enabled Python 3 executable.")
+    raise SystemExit("Iris App Store requires Python with Tk. Set HAPS_PYTHON to a Tk-enabled Python 3 executable.")
 
 
 class Haps:
@@ -166,8 +166,8 @@ def problem(error):
     if 'space' in message or 'disk full' in message:
         return 'There is not enough free space for this app.'
     if any(word in message for word in ('network', 'download', 'timed out', 'connect')):
-        return 'Hapstore could not reach the download. Check your connection and try again.'
-    return 'Hapstore could not finish. Refresh and try again.'
+        return 'Iris App Store could not reach the download. Check your connection and try again.'
+    return 'Iris App Store could not finish. Refresh and try again.'
 
 
 def rounded(canvas, x, y, width, height, radius, color):
@@ -192,13 +192,26 @@ def tile(canvas, x, y, size, row, family):
 
 
 def brand(canvas):
-    rounded(canvas, 0, 0, 36, 36, 10, '#e7a0d4')
-    ink = '#241a25'
-    canvas.create_line(11, 9, 11, 27, fill=ink, width=3)
-    canvas.create_arc(11, 17, 25, 30, start=0, extent=180, style='arc', outline=ink, width=3)
-    canvas.create_line(25, 24, 25, 27, fill=ink, width=3)
-    for x, y in ((11, 9), (11, 27), (25, 27)):
-        canvas.create_oval(x-3.5, y-3.5, x+3.5, y+3.5, fill=ink, outline='')
+    # Rasterized at 36px from catalog-web/public/mark.svg. Keep the image alive.
+    canvas.brand_image = tk.PhotoImage(data=(
+        'iVBORw0KGgoAAAANSUhEUgAAACQAAAAkCAYAAADhAJiYAAAABmJLR0QA/wD/AP+gvaeTAAAEU0lEQVRYhcXYXWwUVRTA8f+5M9Np'
+        'ywK17QJSMNqIGBBMjMiHUL8fwAcVFI0aIwpGEx6MIcYnor4S3khE0VcTIBpjgg+IIlZFAhpCEGhLQ6A2UkqXj51dd3pn5/qwHy3t'
+        'dHZtoD3JZGd3z+z97bn37p29QkTYtvuUCOuBVcAcYEpU3jgiA/QA7cbIniDIHRiZIMOfuK57TxiyC2i7SYBKcUgpNvm+3zUKZNu1'
+        'bSJ8A+a2CcKUCFeM4ZkgyLWXQYXKyO8TjymjUkqZpb7vn1UAYcjOycMAmMYw5AsAKQ7g/ZOHGQpj5EklwouTDSmFiFlvAysrJdYo'
+        'm5b6RsCAGAD6c2k87Ufm1zoJptYlMcUpY4CrXi/5/GClptrEcdw0kBgr49U729ix7DXqXQtsXTwC8spn258H2Prrjb39wvKPWb1k'
+        'C4GlCAS0gkAgk8/y9f7NHD/5ZRzIU3GYGmVHYrA0lpPng4dXsTA5o5w/p2khax56fxRGK1BuPWtW78CyauJACRX37qy6hkhM+dzW'
+        'tDY2lPOT01tvQJQfFWgB3HqmJGbFNUksSIRYDLZGimMKwIiMiSm9VvjQcYLAxGKwApBweHYsRqtCzvhBQjzG1qCGmgglHhPEF6cy'
+        'aCDnkVf+2Bhb0+d55fx0ti8WM0ieXHZg/CBPF6b2WJh9nd0cvdBfzj//z1FOdn8XidEKjv2yDT3oxbQI4jhupW5lQXOSe5NNiCr+'
+        'MEpIbzrNkfN9mBFXiyhmtywhMXUOoRTGTIjhyuUzXLl0qlJT1YEmMirMsokPu5qkmnmtuHfdgYhBYRBCdF8/mROdmDC6wLWuxZY3'
+        'F3GpP8tneztvHqjp3bdJbnoZG40tGougeB5w7eAR/tq8PRK1Ye08tr61GHTIyY4Uv524XBUotstUfT3Nb7wUibHRzHhsEdMXt0Ze'
+        '2zzdBR2CztM8za0KAxUqZDVMw7HykRireO42TS3nuzUWr6+9m2l1DisWJUHnQYc8t7KF+bMT9PRl2f1zz6iZWTUIiMXYaGTYYvDe'
+        'hvv46J37y5UpPIa88shcWNECOiTtDbLvj74x24tfXDGxGIsAGbaW9V/OjsIMP8LBgIHr0Td1VVbIxGJs0YgZAn3+VRcd3VeZ0VDL'
+        '820trFteqMr2vZ0c6UjR2etxqjc9fpDuTyG5DHadisTYaDIXbpw97ccLS8mClgTrHrwddMjh0wN8e+xi/HcvhgLGXFyMDjj34U74'
+        '1xuFsfI+HZ98z7Wu6PHQ9bdX7qbui5mqMMB1cRz3DDA/Vu3Y1M4s3hmKQTD4AxmCbPx4ePqBmaTSPoe7rlYLOi2O4+4CNlZ7xS2O'
+        'T5UxsnuyFaUwRvYIgOO4PwCPT7LnkNb+owrAsmQjUN1ic0tCUkoVho0CyOVy54yRtSCpycAYw7O+758tgwCCINeulFkG/DSBmoNK'
+        'maWlvSEYsYNWCtuufULElLb05hLz7/Z/hsfQlt7uIMj9ODLhP0qlIrb8jTk6AAAAAElFTkSuQmCC'
+    ))
+    canvas.create_image(18, 18, image=canvas.brand_image)
 
 
 class ReleaseList(tk.Canvas):
@@ -336,7 +349,7 @@ class Hapstore:
         self.title = tk.StringVar()
         self.details = tk.StringVar()
 
-        root.title('Hapstore')
+        root.title('Iris App Store')
         root.minsize(800, 540)
         root.geometry('1050x650')
         self.style = ttk.Style(root)
@@ -351,7 +364,7 @@ class Hapstore:
         c = self.colors
         self.family = tkfont.nametofont('TkDefaultFont').actual('family')
         self.fonts = {name: tkfont.Font(root, family=self.family, size=-size, weight=weight)
-                      for name, size, weight in [('title', 34, 'bold'), ('brand', 21, 'bold'),
+                      for name, size, weight in [('title', 34, 'bold'), ('brand', 18, 'bold'),
                       ('row', 17, 'bold'), ('name', 24, 'bold'), ('small', 13, 'normal'),
                       ('body', 15, 'normal'), ('label', 13, 'bold')]}
         self.style.theme_use('clam')
@@ -383,7 +396,7 @@ class Hapstore:
         logo = tk.Canvas(identity, bg=c['rail'], width=36, height=36, highlightthickness=0)
         logo.pack(side='left')
         brand(logo)
-        self.label(identity, 'Hapstore', 'brand', 'rail').pack(side='left', padx=8)
+        self.label(identity, 'Iris\nApp Store', 'brand', 'rail').pack(side='left', padx=8)
         self.tabs = []
         for label in ('Browse', 'Installed'):
             tab = ttk.Radiobutton(rail, text=label, variable=self.view, value=label,
@@ -756,11 +769,11 @@ def main():
     parser.add_argument('--home', default=os.environ.get('HAPS_HOME'))
     args = parser.parse_args()
     if sys.platform == 'darwin' and tk.TkVersion < 8.6:
-        parser.exit(1, "Hapstore requires Tk 8.6 or newer on macOS. Set HAPS_PYTHON to a Tk-enabled Python 3 executable.\n")
+        parser.exit(1, "Iris App Store requires Tk 8.6 or newer on macOS. Set HAPS_PYTHON to a Tk-enabled Python 3 executable.\n")
     try:
         root = tk.Tk()
     except tk.TclError as error:
-        parser.exit(1, f'Hapstore could not open a graphical display: {error}\n')
+        parser.exit(1, f'Iris App Store could not open a graphical display: {error}\n')
     Hapstore(root, Haps(args.haps, args.home), args.home)
     root.mainloop()
 

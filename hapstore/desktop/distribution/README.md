@@ -1,7 +1,8 @@
 # Desktop downloads
 
-Hapstore ships a private Python/Tk runtime alongside the Haps executable and its
-helpers. The running store uses the user's regular Haps profile. Moving the app
+Iris App Store ships its interface and a private Python/Tk runtime alongside the
+verified Haps executable and its helpers. The interface comes from the packaging
+source revision; the Haps engine keeps its original source and checksum evidence. The running store uses the user's regular Haps profile. Moving the app
 does not move the user's packages, receipts or trust settings.
 
 Start with Haps archives qualified on their native targets. Local builds use the
@@ -21,10 +22,10 @@ launch the installed app before approving its digest.
 Place the native acceptance outputs under the four Rust target names:
 
 ```text
-aarch64-apple-darwin/Hapstore.dmg
-aarch64-unknown-linux-gnu/Hapstore.tar.gz
-x86_64-unknown-linux-gnu/Hapstore.tar.gz
-x86_64-pc-windows-msvc/Hapstore.zip
+aarch64-apple-darwin/Iris-App-Store.dmg
+aarch64-unknown-linux-gnu/Iris-App-Store.tar.gz
+x86_64-unknown-linux-gnu/Iris-App-Store.tar.gz
+x86_64-pc-windows-msvc/Iris-App-Store.zip
 ```
 
 Use the SHA-256 of each tested download to write a standard `SHA256SUMS`

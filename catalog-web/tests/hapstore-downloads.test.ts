@@ -129,8 +129,12 @@ describe('official Hapstore downloads', () => {
     [linux, 'Hapstore.tar.gz', 'application/gzip'],
     ['x86_64-unknown-linux-gnu', 'Hapstore.tar.gz', 'application/gzip'],
     [windows, 'Hapstore.zip', 'application/zip'],
+    [android, 'Iris-App-Store.apk', 'application/vnd.android.package-archive'],
+    [mac, 'Iris-App-Store.dmg', 'application/x-apple-diskimage'],
+    [linux, 'Iris-App-Store.tar.gz', 'application/gzip'],
+    [windows, 'Iris-App-Store.zip', 'application/zip'],
   ])('delivers the exact signed artifact for %s without repackaging', async (target, filename, mimeType) => {
-    const [record] = await makePackage([{ target, relayRelease: false }])
+    const [record] = await makePackage([{ target, path: filename, relayRelease: false }])
     const saved = interceptSave()
     const items = await resolveHapstoreDownloads()
     expect(items).toHaveLength(1)

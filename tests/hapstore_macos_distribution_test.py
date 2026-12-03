@@ -39,7 +39,7 @@ class MacDistributionTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             archive, manifest = self.fixture(root)
-            helpers = root / 'Hapstore.app/Contents/Helpers'
+            helpers = root / 'Iris App Store.app/Contents/Helpers'
             macos.verified_cli(archive, manifest, self.target, '0.1.30', self.commit, helpers)
             for path in macos.HELPERS | macos.AUXILIARY:
                 self.assertEqual((helpers / path).read_bytes(), path.encode())
@@ -66,7 +66,7 @@ class MacDistributionTest(unittest.TestCase):
 
     def test_signing_covers_private_native_modules_before_the_outer_bundle(self):
         with tempfile.TemporaryDirectory() as temp:
-            app = Path(temp) / 'Hapstore.app'
+            app = Path(temp) / 'Iris App Store.app'
             runtime = app / 'Contents/Resources/python'
             runtime.mkdir(parents=True)
             main = app / 'Contents/MacOS/Hapstore'

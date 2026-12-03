@@ -19,13 +19,13 @@
 </script>
 
 <header class="wrap header">
-  <a class="brand" href="/" aria-label="Haps apps home">
+  <a class="brand" href="/" aria-label="Iris App Store home">
     <img src="/mark.svg" width="30" height="30" alt="" />
-    <span>haps</span><span class="brand-sub">apps</span>
+    <span>Iris</span><span class="brand-sub">App Store</span>
   </a>
   <nav aria-label="Main">
     <a class="get" href="/faq">FAQ</a>
-    <a class="get" href={INSTALL_PATH}>Get Haps</a>
+    <a class="get" href={INSTALL_PATH}>CLI</a>
     <a class="icon-link" class:active={onSettings} href="/settings" title="Settings" aria-label="Settings">
       <Icon name="settings" size={18} />
     </a>
@@ -102,10 +102,14 @@
   }
   @media (max-width: 560px) {
     .header {
-      height: 68px;
+      height: auto;
+      min-height: 68px;
+      flex-wrap: wrap;
+      padding-block: 12px;
     }
     .brand {
       font-size: 23px;
+      white-space: nowrap;
     }
     .brand img {
       width: 26px;

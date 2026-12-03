@@ -123,7 +123,7 @@
 </script>
 
 <svelte:head>
-  <title>Haps apps — software without gatekeepers</title>
+  <title>Iris App Store — software without gatekeepers</title>
 </svelte:head>
 
 <svelte:window onscroll={presentation.viewportChanged} onresize={presentation.viewportChanged} onkeydown={onKeydown} onkeyup={onKeyup} />
@@ -142,7 +142,7 @@
       </div>
     </div>
     <div class="preview">
-      <img src="/hapstore-desktop.png" width="1050" height="678" alt="Hapstore’s Browse screen with Iris Chat selected." />
+      <img src="/hapstore-desktop.png" width="1050" height="678" alt="Iris App Store’s Installed screen showing an app update." />
     </div>
   </section>
 {:else}

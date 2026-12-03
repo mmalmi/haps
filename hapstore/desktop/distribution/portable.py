@@ -27,8 +27,7 @@ TARGETS = [target for target in LOCK['assets'] if 'linux' in target or 'windows'
 MINGW = {'gcc': '16.2.0', 'ld': '2.47.20260726', 'windres': '2.47.20260726'}
 LINUX_LAUNCHER = '''#!/bin/sh
 root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P) || exit 1
-export HAPS_PYTHON="$root/runtime/bin/python3.13"
-exec "$root/haps" gui
+exec "$root/runtime/bin/python3.13" -B -I "$root/hapstore.py" --haps "$root/haps"
 '''
 
 
@@ -103,7 +102,7 @@ def windows_launcher(destination, tools):
         found = subprocess.check_output(cmd, text=True).splitlines()[0].split()[-1]
         if found != version:
             raise ValueError(f'Expected {tool} {version}, found {found}')
-    icon = (HERE.parent / 'hapstore.png').read_bytes()
+    icon = (HERE.parent / 'iris-app-store.png').read_bytes()
     (tools / 'Hapstore.ico').write_bytes(
         struct.pack('<HHHBBBBHHII', 0, 1, 1, 0, 0, 0, 0, 1, 32, len(icon), 22) + icon)
     (tools / 'Hapstore.rc').write_text('1 ICON "Hapstore.ico"\n', encoding='ascii')
@@ -112,15 +111,15 @@ def windows_launcher(destination, tools):
                     '-Wl,--entry=HapstoreMain',
                     '-Wl,--no-insert-timestamp', '-o', str(destination), str(HERE / 'windows.c'),
                     'icon.o', '-lkernel32', '-luser32'], cwd=tools, check=True)
-    if digest(destination) != 'd917d867e64974bb1b43699cde19bc7f9ed2ceba981aa99101ff00b4d2af5fc4':
+    if digest(destination) != '5472f1271935b8de2416d8dde4e3a4115a048b578f420c9a90977b12c3352806':
         raise ValueError('Windows launcher differs from the reviewed build')
 
 
 def linux_launcher(stage):
-    launcher = stage / 'Hapstore'
+    launcher = stage / 'iris-app-store'
     launcher.write_text(LINUX_LAUNCHER, encoding='utf-8')
     launcher.chmod(0o755)
-    script = 'case "$1" in /*) exec "$(dirname -- "$1")/Hapstore";; esac; exit 1'
+    script = 'case "$1" in /*) exec "$(dirname -- "$1")/iris-app-store";; esac; exit 1'
     linux_entry(stage, '/bin/sh -c ' + desktop_arg(script) + ' Hapstore %k --', 'system-software-install')
 
 
@@ -131,7 +130,7 @@ def archive_app(stage, destination, windows):
             for path in paths:
                 if path.is_dir():
                     continue
-                info = zipfile.ZipInfo('Hapstore/' + path.relative_to(stage).as_posix())
+                info = zipfile.ZipInfo('Iris App Store/' + path.relative_to(stage).as_posix())
                 info.create_system = 3
                 info.external_attr = (stat.S_IFREG | stat.S_IMODE(path.stat().st_mode)) << 16
                 info.compress_type = zipfile.ZIP_DEFLATED
@@ -160,7 +159,7 @@ def build(args):
             raise ValueError('Provide the tagged archive to build a verified release')
         cli = {'development': 'Locally supplied CLI directory'}
     args.output.mkdir(parents=True, exist_ok=True)
-    destination = args.output.resolve() / ('Hapstore.zip' if windows else 'Hapstore.tar.gz')
+    destination = args.output.resolve() / ('Iris-App-Store.zip' if windows else 'Iris-App-Store.tar.gz')
     if destination.exists():
         raise FileExistsError(destination)
     with tempfile.TemporaryDirectory(dir=args.work) as temp, tempfile.TemporaryDirectory(dir=args.output) as out:
@@ -170,13 +169,14 @@ def build(args):
             probe.touch()
             if (work / 'CASE-PROBE').exists():
                 raise ValueError('The GNU/Linux runtime requires case-sensitive staging. Use --work on a Linux filesystem.')
-        stage = work / 'Hapstore'
+        stage = work / 'Iris App Store'
         stage.mkdir()
         copy_cli(args.input, args.target, stage)
+        shutil.copyfile(HERE.parent / 'hapstore.py', stage / 'hapstore.py')
         shutil.copyfile(ROOT / 'LICENSE', stage / 'LICENSE')
         install_runtime(args.target, stage / 'runtime', args.cache)
         if windows:
-            windows_launcher(stage / 'Hapstore.exe', work)
+            windows_launcher(stage / 'Iris App Store.exe', work)
         else:
             linux_launcher(stage)
         provenance = {'cli': cli, 'runtime': LOCK['assets'][args.target]}

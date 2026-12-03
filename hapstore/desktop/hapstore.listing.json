@@ -4,7 +4,9 @@
   "publisher": "336f319763657d6b0e65a5b5876719e8c8dcdcf9396852be71ee26b73368b29b",
   "id": "hapstore",
   "icon": {
-    "file": "hapstore.png",
-    "url": "https://cdn.iris.to/b51916624a32e5c4722b479bf67df57e160874beacd9f4cf1c3b9f92ab372400.png"
-  }
+    "file": "iris-app-store.png",
+    "url": "https://cdn.iris.to/457510f37036b8421ae3c1f36405b559ce928e52d8b1a3643c8b7fb2367baa3d.png"
+  },
+  "name": "Iris App Store",
+  "summary": "Find, install, and update desktop and Android apps."
 }

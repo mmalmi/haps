@@ -272,7 +272,7 @@
 </script>
 
 <svelte:head>
-  <title>{displayTitle} by {displayName(publisher)} · Haps apps</title>
+  <title>{displayTitle} by {displayName(publisher)} · Iris App Store</title>
 </svelte:head>
 
 <svelte:window onkeydown={onWindowKeydown} />

@@ -177,7 +177,7 @@
 </script>
 
 <svelte:head>
-  <title>{name} {version} · Haps apps</title>
+  <title>{name} {version} · Iris App Store</title>
 </svelte:head>
 
 <nav class="crumbs" aria-label="Breadcrumb">

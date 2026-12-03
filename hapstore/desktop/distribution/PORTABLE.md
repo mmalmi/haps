@@ -1,6 +1,6 @@
-# GNU/Linux and Windows Hapstore downloads
+# GNU/Linux and Windows Iris App Store downloads
 
-Extract the complete download, then open Hapstore inside the extracted folder.
+Extract the complete download, then open Iris App Store inside the extracted folder.
 Windows uses a native GUI executable. GNU/Linux provides an executable shell
 launcher and a desktop entry for file managers. Both launch the private
 interpreter relative to their own location and use Haps' normal per-user
@@ -44,7 +44,7 @@ compiler or launcher requires a new reviewed executable pin and native test.
 Haps verifies the finished download. A fresh Windows machine may display its
 normal reputation prompt for an unsigned executable.
 
-The archives have a single Hapstore folder and normalized member timestamps.
+The archives have a single Iris App Store folder and normalized member timestamps.
 Each includes the original CLI manifest entry, source commit, runtime input
 hashes and notices. Acceptance opens the extracted download with no Python on
 PATH on each platform, checks the window process' private interpreter, and

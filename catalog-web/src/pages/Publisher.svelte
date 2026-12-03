@@ -29,7 +29,7 @@
 </script>
 
 <svelte:head>
-  <title>{displayName(publisher)} · Haps apps</title>
+  <title>{displayName(publisher)} · Iris App Store</title>
 </svelte:head>
 
 <nav class="crumbs" aria-label="Breadcrumb"><a href="/">Apps</a><span>/</span><span aria-current="page">{displayName(publisher)}</span></nav>

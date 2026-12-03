@@ -76,7 +76,7 @@
 </script>
 
 <svelte:head>
-  <title>Profiles · Haps apps</title>
+  <title>Profiles · Iris App Store</title>
 </svelte:head>
 
 <section class="profiles">

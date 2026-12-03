@@ -9,14 +9,14 @@ Use the native archive and its matching `release.json` from the official Haps
 release or an accepted local native build of the exact source. Record its full
 source commit and keep the build and verification evidence. The builder checks
 the manifest, archive hash, platform, executable version and pinned helpers.
-It packages its own Python, Tk, Haps and helpers inside Hapstore.app. The CLI
+It packages its own Python, Tk, Haps and helpers inside Iris App Store.app. The CLI
 archive, Python dependencies and their licenses are verified before signing.
 
 ```sh
 python3 macos.py --target "$TARGET" --archive "$CLI_ARCHIVE" --manifest "$RELEASE_JSON" \
   --source-commit "$CLI_COMMIT" --haps-version 0.1.30 --app-version 0.1.30 \
   --cache "$RUNTIME_CACHE" --output "$TARGET_OUTPUT"
-python3 macos_smoke.py "$TARGET_OUTPUT/Hapstore.app"
+python3 macos_smoke.py "$TARGET_OUTPUT/Iris App Store.app"
 ```
 
 For production, select the existing Developer ID Application certificate using
@@ -32,5 +32,5 @@ opens the application from that read-only volume using a temporary profile.
 Keep the target's `notarization/` directory while a submission is pending.
 Re-run the same command after an interrupted wait. The recorded submission
 ID and image hash allow checking the existing submission without resubmitting
-its bytes. A successful build writes `Hapstore.dmg` and its SHA-256 for the
+its bytes. A successful build writes `Iris-App-Store.dmg` and its SHA-256 for the
 desktop release staging step.

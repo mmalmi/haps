@@ -5,6 +5,7 @@
     { "binding": "CATALOG", "service": "haps-catalog" }
   ],
   "routes": [
+    { "pattern": "haps.iris.to", "custom_domain": true },
     {
       "pattern": "haps.hashtree.cc",
       "custom_domain": true

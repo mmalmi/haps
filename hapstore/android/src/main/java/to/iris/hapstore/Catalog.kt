@@ -202,7 +202,7 @@ class Catalog {
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 if (finished.count != 0L) {
-                    failure = IOException("Hapstore couldn’t reach the app store. Try again.", t)
+                    failure = IOException("Iris App Store couldn’t reach the app store. Try again.", t)
                     finished.countDown()
                 }
             }

@@ -1,6 +1,6 @@
-# Haps apps
+# Iris App Store
 
-The public web catalog for Haps packages at <https://haps.iris.to>. Anyone can
+The public web catalog for Haps packages at <https://appstore.iris.to>. Anyone can
 browse and search without signing in. Every package and release has a link that
 names its publisher, so two publishers can use the same package name.
 
@@ -17,9 +17,9 @@ how audit and warning authors relate to them, such as "You follow this auditor."
 Nothing is signed or published. Without a connection, the page speaks for Haps'
 default starting point.
 
-## Get Hapstore
+## Get Iris App Store
 
-The home page downloads Hapstore for Android, macOS, GNU/Linux and Windows.
+The home page downloads Iris App Store for Android, macOS, GNU/Linux and Windows.
 It checks the official publisher from `../haps-release.json`, the signed release
 named by that publisher, its file manifest and the downloaded bytes. Visitors
 can choose any available edition. A device-specific download starts automatically
@@ -29,12 +29,14 @@ All editions use the official `hapstore` package. Its signed manifest must
 contain exactly one installer for the selected target. The browser saves the
 original installer bytes and shows progress as it verifies the file.
 
-| Platform | First supported release | Open the download |
-| --- | --- | --- |
-| macOS, Apple silicon | 0.1.30 | Open `Hapstore.dmg` and drag Hapstore to Applications. |
-| Windows, Intel or AMD 64-bit | 0.1.30 | Extract all files from `Hapstore.zip` and open `Hapstore.exe`. |
-| GNU/Linux, Arm64 or x86-64 | 0.1.30 | Extract all files from `Hapstore.tar.gz` and open `Hapstore`. |
-| Android 12 or later, Arm64 | 0.1.0 | Open `Hapstore.apk` and confirm installation with Android. |
+| Platform | Open the download |
+| --- | --- |
+| macOS, Apple silicon | Open the disk image and drag the app to Applications. |
+| Windows, Intel or AMD 64-bit | Extract the ZIP and open `Iris App Store.exe`. |
+| GNU/Linux, Arm64 or x86-64 | Extract the archive and open `iris-app-store`. |
+| Android 12 or later, Arm64 | Open the APK and confirm installation with Android. |
+
+Older downloads carry the Hapstore name.
 
 Production packaging checks the Android app identity `to.iris.hapstore` before
 publication. The current package head must retain the still-supported Android
@@ -81,7 +83,7 @@ pnpm build      # svelte-check, then vite build into dist/
 ## Deploy
 
 `pnpm run deploy` tests, builds and deploys `dist/` to Cloudflare Workers static
-assets as `haps-catalog` on the `haps.iris.to` custom domain. Unknown paths serve
+assets as `haps-catalog` on the `appstore.iris.to` custom domain. Unknown paths serve
 the app, which routes shared links in the browser. `public/_headers` sets the
 content security policy. The build serves the release-owned `website/public/install.sh`
 at `/install.sh` and the installation guide at `/install/`. Deploy the catalog

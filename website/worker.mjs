@@ -10,8 +10,8 @@ export default {
       for (const name of ['Range', 'If-Range', 'If-None-Match', 'If-Modified-Since']) {
         if (request.headers.has(name)) headers.set(name, request.headers.get(name));
       }
-      return env.CATALOG.fetch('https://haps.iris.to/install.sh', { method: request.method, headers });
+      return env.CATALOG.fetch('https://appstore.iris.to/install.sh', { method: request.method, headers });
     }
-    return Response.redirect('https://haps.iris.to' + url.pathname + url.search, 308);
+    return Response.redirect('https://appstore.iris.to' + url.pathname + url.search, 308);
   }
 };
