@@ -294,8 +294,8 @@
     color: var(--accent);
   }
   @media (max-width: 440px) {
-    .filters { gap: 6px; }
-    .filter { padding-inline: 8px; }
+    .filters { gap: 4px; }
+    .filter { min-height: 34px; padding-inline: 6px; font-size: 12px; }
   }
   .summary {
     font-size: 13px;
