@@ -72,6 +72,24 @@ impl Announcement {
             head,
         })
     }
+    pub fn listing_artwork(&self) -> (Option<&str>, Vec<String>) {
+        let accepts = |url: &str| {
+            crate::listing_artwork::supports(
+                url,
+                &[
+                    "https://cdn.iris.to/",
+                    "https://upload.iris.to/",
+                    crate::listing_artwork::ZAPSTORE_CDN,
+                ],
+            )
+        };
+        let icon = tag_value(&self.event, "icon")
+            .ok()
+            .filter(|url| accepts(url));
+        let images = crate::listing_artwork::screenshots(&self.event, accepts);
+        (icon, images)
+    }
+
     pub async fn sign_direct(
         keys: &Keys,
         repo: &Repository,

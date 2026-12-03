@@ -1,5 +1,6 @@
 pub mod aliases;
 pub mod android_catalog;
+pub mod artwork;
 pub mod audit;
 pub mod bootstrap;
 pub mod build;
@@ -14,6 +15,7 @@ pub mod index_reader;
 pub mod init;
 pub mod install;
 pub mod launch;
+mod listing_artwork;
 pub mod lookup;
 pub mod model;
 pub mod package_head;

@@ -22,6 +22,7 @@ import org.json.JSONObject
 data class CatalogApp(
     val packageId: String, val publisher: String, val name: String, val summary: String,
     val icon: String? = null,
+    val images: List<String> = emptyList(),
 )
 data class CatalogApk(val apk: ApkRelease, val releaseSigner: String, val releaseId: String)
 
@@ -64,7 +65,8 @@ class Catalog {
             val a = result.getJSONObject(it)
             val id = a.getString("packageId")
             CatalogApp(id, a.getString("publisher"), a.getString("name").displayText(id) ?: "Unnamed app",
-                a.getString("summary").displayText(id).orEmpty(), if (a.isNull("icon")) null else a.getString("icon"))
+                a.getString("summary").displayText(id).orEmpty(), if (a.isNull("icon")) null else a.getString("icon"),
+                a.optJSONArray("images")?.let { images -> List(images.length()) { images.getString(it) } }.orEmpty())
         }
     }
 
