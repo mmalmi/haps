@@ -1,47 +1,234 @@
 <script lang="ts">
+  import { onMount } from 'svelte'
+
   const screenshots = [
     { file: '/iris-app-store-browse.png', title: 'Browse', alt: 'Iris App Store showing apps from the public catalog.' },
     { file: '/iris-app-store-installed.png', title: 'Installed', alt: 'Iris App Store showing a sample installed app with an update available.' },
   ]
+
   let viewport: HTMLDivElement
   let active = $state(0)
+  let dragOffset = $state(0)
+  let dragging = $state(false)
+  let hovered = false
+  let focused = false
+  let reduceMotion = false
+  let autoTimer: ReturnType<typeof setTimeout> | undefined
+  let pointerId: number | undefined
+  let startX = 0
+  let startY = 0
+  let lastX = 0
+  let lastAt = 0
+  let velocityX = 0
+  let axis: 'unknown' | 'horizontal' | 'vertical' = 'unknown'
+
+  function stopAuto() {
+    clearTimeout(autoTimer)
+    autoTimer = undefined
+  }
+
+  function startAuto() {
+    stopAuto()
+    if (hovered || focused || dragging || reduceMotion || document.hidden) return
+    autoTimer = setTimeout(() => show(active + 1), 5000)
+  }
 
   function show(index: number) {
-    viewport.scrollTo({ left: index * viewport.clientWidth })
+    active = (index + screenshots.length) % screenshots.length
+    startAuto()
   }
 
-  function updateActive() {
-    if (viewport.clientWidth) {
-      active = Math.max(0, Math.min(screenshots.length - 1, Math.round(viewport.scrollLeft / viewport.clientWidth)))
-    }
+  function onPointerDown(event: PointerEvent) {
+    if (pointerId !== undefined || (event.pointerType === 'mouse' && event.button !== 0)) return
+    pointerId = event.pointerId
+    viewport.setPointerCapture(pointerId)
+    startX = lastX = event.clientX
+    startY = event.clientY
+    lastAt = performance.now()
+    velocityX = dragOffset = 0
+    axis = 'unknown'
+    dragging = true
+    stopAuto()
   }
+
+  function onPointerMove(event: PointerEvent) {
+    if (pointerId !== event.pointerId) return
+    const dx = event.clientX - startX
+    const dy = event.clientY - startY
+    if (axis === 'unknown' && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) {
+      axis = Math.abs(dx) > Math.abs(dy) ? 'horizontal' : 'vertical'
+    }
+    if (axis !== 'horizontal') return
+    event.preventDefault()
+    dragOffset = dx
+    const now = performance.now()
+    if (now > lastAt) velocityX = (event.clientX - lastX) / (now - lastAt)
+    lastX = event.clientX
+    lastAt = now
+  }
+
+  function finishDrag(event: PointerEvent, cancelled = false) {
+    if (pointerId !== event.pointerId) return
+    const distance = dragOffset
+    const quickSwipe = performance.now() - lastAt < 100 && Math.abs(velocityX) > 0.35 && Math.abs(distance) > 24
+    const changeSlide =
+      !cancelled &&
+      axis === 'horizontal' &&
+      (Math.abs(distance) > Math.max(24, viewport.clientWidth * 0.25) || quickSwipe)
+    pointerId = undefined
+    dragging = false
+    dragOffset = 0
+    if (viewport.hasPointerCapture(event.pointerId)) viewport.releasePointerCapture(event.pointerId)
+    if (changeSlide) show(active + ((quickSwipe ? velocityX : distance) < 0 ? 1 : -1))
+    else startAuto()
+  }
+
+  function onFocusOut(event: FocusEvent) {
+    if (
+      event.currentTarget instanceof HTMLElement &&
+      event.relatedTarget instanceof Node &&
+      event.currentTarget.contains(event.relatedTarget)
+    )
+      return
+    focused = false
+    startAuto()
+  }
+
+  function onKeydown(event: KeyboardEvent, index: number) {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+    event.preventDefault()
+    const next = (index + (event.key === 'ArrowRight' ? 1 : -1) + screenshots.length) % screenshots.length
+    show(next)
+    const button = event.currentTarget as HTMLButtonElement
+    button.parentElement?.querySelectorAll('button')[next]?.focus()
+  }
+
+  onMount(() => {
+    const preference = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const updatePreference = () => {
+      reduceMotion = preference.matches
+      startAuto()
+    }
+    updatePreference()
+    preference.addEventListener('change', updatePreference)
+    const holdHorizontalSwipe = (event: TouchEvent) => {
+      if (dragging && axis === 'horizontal' && event.cancelable) event.preventDefault()
+    }
+    viewport.addEventListener('touchmove', holdHorizontalSwipe, { passive: false })
+    return () => {
+      stopAuto()
+      preference.removeEventListener('change', updatePreference)
+      viewport.removeEventListener('touchmove', holdHorizontalSwipe)
+    }
+  })
 </script>
 
-<section class="screenshots" aria-label="Iris App Store screenshots" aria-roledescription="carousel">
-  <div class="viewport" id="store-screenshots" bind:this={viewport} onscroll={updateActive}>
-    {#each screenshots as shot, index}
-      <img src={shot.file} alt={shot.alt} aria-hidden={active !== index} width="1050" height="678"
-        loading={index === 0 ? 'eager' : 'lazy'} draggable="false" />
-    {/each}
+<svelte:document onvisibilitychange={startAuto} />
+
+<section
+  class="screenshots"
+  aria-label="Iris App Store screenshots"
+  aria-roledescription="carousel"
+  onmouseenter={() => {
+    hovered = true
+    stopAuto()
+  }}
+  onmouseleave={() => {
+    hovered = false
+    startAuto()
+  }}
+  onfocusin={() => {
+    focused = true
+    stopAuto()
+  }}
+  onfocusout={onFocusOut}
+>
+  <div
+    class="viewport"
+    class:dragging
+    id="store-screenshots"
+    bind:this={viewport}
+    role="group"
+    aria-label="App screenshots"
+    onpointerdown={onPointerDown}
+    onpointermove={onPointerMove}
+    onpointerup={(event) => finishDrag(event)}
+    onpointercancel={(event) => finishDrag(event, true)}
+    onlostpointercapture={(event) => finishDrag(event, true)}
+  >
+    <div class="slides" class:dragging style:transform={`translateX(calc(${-active * 100}% + ${dragOffset}px))`}>
+      {#each screenshots as shot, index (shot.file)}
+        <div
+          class="slide"
+          role="group"
+          aria-roledescription="slide"
+          aria-label={`${index + 1} of ${screenshots.length}: ${shot.title}`}
+          aria-hidden={active !== index}
+        >
+          <img
+            src={shot.file}
+            alt={shot.alt}
+            width="1050"
+            height="678"
+            loading={index === 0 ? 'eager' : 'lazy'}
+            draggable="false"
+          />
+        </div>
+      {/each}
+    </div>
   </div>
   <div class="choices" role="group" aria-label="Choose screenshot">
-    {#each screenshots as shot, index}
-      <button type="button" aria-pressed={active === index} aria-controls="store-screenshots"
-        onclick={() => show(index)}>{shot.title}</button>
+    {#each screenshots as shot, index (shot.file)}
+      <button
+        type="button"
+        aria-pressed={active === index}
+        aria-controls="store-screenshots"
+        onclick={() => show(index)}
+        onkeydown={(event) => onKeydown(event, index)}
+      >
+        {shot.title}
+      </button>
     {/each}
   </div>
 </section>
 
 <style>
-  .screenshots { min-width: 0; }
-  .viewport {
-    display: flex;
-    overflow-x: auto;
-    scroll-snap-type: x mandatory;
-    scrollbar-width: none;
+  .screenshots {
+    min-width: 0;
   }
-  .viewport img { display: block; flex: 0 0 100%; width: 100%; height: auto; scroll-snap-align: start; }
-  .choices { display: flex; justify-content: center; gap: 4px; margin-top: 10px; }
+  .viewport {
+    overflow: hidden;
+    border-radius: 10px;
+    filter: drop-shadow(0 20px 32px rgb(0 0 0 / 28%));
+    touch-action: pan-y pinch-zoom;
+    user-select: none;
+    cursor: grab;
+  }
+  .viewport.dragging {
+    cursor: grabbing;
+  }
+  .slides {
+    display: flex;
+    transition: transform 400ms ease-in-out;
+  }
+  .slides.dragging {
+    transition: none;
+  }
+  .slide {
+    flex: 0 0 100%;
+    min-width: 0;
+  }
+  .slide img {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+  .choices {
+    display: flex;
+    justify-content: center;
+    gap: 4px;
+    margin-top: 10px;
+  }
   button {
     padding: 6px 12px;
     border: 0;
@@ -52,6 +239,16 @@
     font-size: 0.875rem;
     cursor: pointer;
   }
-  button:hover, button[aria-pressed='true'] { color: var(--text); }
-  button[aria-pressed='true'] { background: var(--surface); }
+  button:hover,
+  button[aria-pressed='true'] {
+    color: var(--text);
+  }
+  button[aria-pressed='true'] {
+    background: var(--surface);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .slides {
+      transition: none;
+    }
+  }
 </style>
