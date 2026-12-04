@@ -5,7 +5,7 @@ plugins {
 
 val nativeLibraries = layout.buildDirectory.dir("generated/hapstore-jni")
 val buildCatalog by tasks.registering(Exec::class) {
-    inputs.files(fileTree("native") { exclude("target/**") }, fileTree("../../src") { include("android_catalog*.rs", "android_catalog/**", "update_policy.rs") })
+    inputs.files(fileTree("native") { exclude("target/**") }, fileTree("../../src") { include("android_catalog*.rs", "android_catalog/**", "update_policy.rs", "listing_artwork.rs") })
     outputs.dir(nativeLibraries)
     commandLine("bash", "native/build-android.sh", nativeLibraries.get().asFile)
 }

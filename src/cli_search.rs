@@ -467,7 +467,21 @@ fn emit(
     let rows: Vec<_> = results
         .visible(query, trust)?
         .iter()
-        .map(|release| release_json(release, trust, &config.aliases))
+        .map(|release| {
+            let mut row = release_json(release, trust, &config.aliases);
+            let coordinate = (release.author(), release.data.package.name.clone());
+            if let Some(head) = results
+                .heads
+                .get(&coordinate)
+                .filter(|head| head.head.is_some())
+            {
+                let (icon, images) = head.listing_artwork();
+                if icon.is_some() || !images.is_empty() {
+                    row["artwork"] = serde_json::json!({"icon": icon, "images": images});
+                }
+            }
+            row
+        })
         .collect();
     let snapshot = serde_json::to_string(&rows)?;
     if previous.as_ref() != Some(&snapshot) {
@@ -685,6 +699,15 @@ mod tests {
     }
 
     fn head(keys: &Keys, release: &Release, at: u64) -> Event {
+        head_with_artwork(keys, release, at, [])
+    }
+
+    fn head_with_artwork(
+        keys: &Keys,
+        release: &Release,
+        at: u64,
+        artwork: impl IntoIterator<Item = Tag>,
+    ) -> Event {
         let head = PackageHead {
             schema: "haps.package-head.v1".into(),
             description: "Friendly package".into(),
@@ -698,12 +721,16 @@ mod tests {
             }],
         };
         EventBuilder::new(SOFTWARE_KIND, serde_json::to_string(&head).unwrap())
-            .tags([
-                Tag::identifier("hello"),
-                Tag::parse(["name", "hello"]).unwrap(),
-                Tag::hashtag("haps"),
-                Tag::parse(["haps_head", "1"]).unwrap(),
-            ])
+            .tags(
+                [
+                    Tag::identifier("hello"),
+                    Tag::parse(["name", "hello"]).unwrap(),
+                    Tag::hashtag("haps"),
+                    Tag::parse(["haps_head", "1"]).unwrap(),
+                ]
+                .into_iter()
+                .chain(artwork),
+            )
             .custom_created_at(Timestamp::from(at))
             .sign_with_keys(keys)
             .unwrap()
@@ -751,8 +778,23 @@ mod tests {
         )
         .unwrap();
         assert_eq!(String::from_utf8(output.clone()).unwrap(), "[]\n");
+        let icon = format!("https://cdn.iris.to/{}.png", "ae".repeat(32));
+        let screenshot = format!("https://upload.iris.to/{}.png", "bc".repeat(32));
         results.ingest(
-            &[relations(&me, Kind::ContactList, &[&publisher], at)],
+            &[
+                relations(&me, Kind::ContactList, &[&publisher], at),
+                head_with_artwork(
+                    &publisher,
+                    &release,
+                    at + 1,
+                    [
+                        Tag::parse(["icon", &icon]).unwrap(),
+                        Tag::parse(["image", &screenshot]).unwrap(),
+                        Tag::parse(["image", &screenshot]).unwrap(),
+                        Tag::parse(["image", "https://unrelated.example/screenshot.png"]).unwrap(),
+                    ],
+                ),
+            ],
             &mut trust,
         );
         emit(
@@ -785,6 +827,10 @@ mod tests {
         assert_eq!(snapshots.len(), 3);
         assert_eq!(snapshots[0], serde_json::json!([]));
         assert_eq!(snapshots[1][0]["release_id"], release.event.id.to_hex());
+        assert_eq!(
+            snapshots[1][0]["artwork"],
+            serde_json::json!({"icon": icon, "images": [screenshot]})
+        );
         assert_eq!(snapshots[2], serde_json::json!([]));
     }
 

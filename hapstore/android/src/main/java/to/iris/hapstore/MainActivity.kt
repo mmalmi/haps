@@ -356,6 +356,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             if (!app?.summary.isNullOrBlank()) item { Text(app!!.summary, style = MaterialTheme.typography.bodyLarge) }
+            app?.images?.takeIf { it.isNotEmpty() }?.let { images -> item { ListingScreenshots(title, images) } }
             if (device != null) item {
                 InfoCard("Installed · ${device.version.displayText(id) ?: "Unknown version"}", if (device.publisher != null) "Managed by Iris App Store" else "Installed outside Iris App Store")
                 if (device.publisher == null && device.installerPackage == "dev.zapstore.app") Text("Installed with Zapstore")

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Hapstore desktop client for the Haps command-line package manager."""
 import argparse
+import base64
+from collections import OrderedDict
 import hashlib
 import json
 import os
@@ -177,6 +179,75 @@ def rounded(canvas, x, y, width, height, radius, color):
                           smooth=True, splinesteps=16, fill=color, outline='')
 
 
+ARTWORK_URL = re.compile(r'https://(cdn\.iris\.to|upload\.iris\.to|cdn\.zapstore\.dev)/([a-f0-9]{64})(?:\.(?:png|webp|jpg|jpeg))?')
+
+
+def download_artwork(binary, url, edge):
+    try:
+        result = subprocess.run([binary, 'artwork', url, str(edge)], capture_output=True,
+                                stdin=subprocess.DEVNULL, timeout=19,
+                                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        if result.returncode == 0 and result.stdout.startswith(b'\x89PNG\r\n\x1a\n'):
+            return result.stdout
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return None
+
+
+class Artwork:
+    """Fetch only visible icons and requested screenshots, without blocking Tk."""
+
+    def __init__(self, root, binary, changed):
+        self.root, self.binary, self.changed = root, binary, changed
+        self.executor = ThreadPoolExecutor(max_workers=3)
+        self.pending = {}
+        self.data = OrderedDict()
+        self.icons = OrderedDict()
+
+    def image(self, url, width, height):
+        if not isinstance(url, str) or not ARTWORK_URL.fullmatch(url):
+            return None
+        key = (url, width, height)
+        if key in self.icons:
+            self.icons.move_to_end(key)
+            return self.icons[key]
+        request = (url, 96 if max(width, height) <= 96 else 960)
+        if request not in self.data:
+            if request not in self.pending and len(self.pending) < 16:
+                polling = bool(self.pending)
+                self.pending[request] = self.executor.submit(download_artwork, self.binary, *request)
+                if not polling:
+                    self.root.after(70, self.poll)
+            return None
+        self.data.move_to_end(request)
+        data = self.data[request]
+        if data is None:
+            return None
+        try:
+            source = tk.PhotoImage(master=self.root, data=base64.b64encode(data), format='png')
+            factor = max((source.width() + width - 1) // width, (source.height() + height - 1) // height)
+            result = source.subsample(factor) if factor > 1 else source
+        except tk.TclError:
+            self.data[request] = None
+            return None
+        if width <= 96 and height <= 96:
+            self.icons[key] = result
+            if len(self.icons) > 96:
+                self.icons.popitem(last=False)
+        return result
+
+    def poll(self):
+        finished = [url for url, task in self.pending.items() if task.done()]
+        for url in finished:
+            self.data[url] = self.pending.pop(url).result()
+            if len(self.data) > 16:
+                self.data.popitem(last=False)
+        if self.pending:
+            self.root.after(70, self.poll)
+        if finished:
+            self.changed()
+
+
 def tile(canvas, x, y, size, row, family):
     # The same publisher/package always gets the same tile, across its releases.
     colors = [('#c9adeb', '#44305f'), ('#a4d5c7', '#204a42'), ('#f4c49e', '#633b26'),
@@ -312,7 +383,7 @@ class ReleaseList(tk.Canvas):
                     rounded(self, 0, y + 22, 3, 32, 1, c['accent'])
             else:
                 self.create_line(73, y+self.row_height-1, width-6, y+self.row_height-1, fill=c['line'])
-            tile(self, 12, y+15, 47, row, app.family)
+            app.app_tile(self, 12, y+15, 47, row)
             available = width - 82
             title = self.fit(app_name(row), app.fonts['row'], available)
             self.create_text(73, y+15, text=title, fill=c['text'], anchor='nw', font=app.fonts['row'])
@@ -333,6 +404,9 @@ class Hapstore:
         self.receipts = Path(home) / 'installed.json' if home else None
         self.stamp = self.receipt_stamp()
         self.executor = ThreadPoolExecutor(max_workers=1)
+        self.artwork = Artwork(root, haps.args[0], self.artwork_changed)
+        self.listing_artwork = OrderedDict()
+        self.gallery_refresh = None
         self.busy = False
         self.closing = False
         self.searching = False
@@ -455,6 +529,7 @@ class Hapstore:
         self.identity_label.pack(anchor='w', fill='x', pady=(10, 4))
         self.trust_label = self.label(panel, '', 'small', 'surface', variable=self.details)
         self.trust_label.pack(anchor='w', fill='x')
+        self.screenshot_button = ttk.Button(panel, text='Screenshots', command=self.show_screenshots)
         self.remove_button = ttk.Button(panel, text='Remove…', command=lambda: self.confirm('Remove'))
         self.main_button = ttk.Button(panel, style='Action.TButton', command=self.primary)
         self.main_button.pack(side='bottom', fill='x', pady=(6, 0))
@@ -504,6 +579,7 @@ class Hapstore:
             self.status.set('Closing when this change finishes…')
         else:
             self.executor.shutdown(wait=False)
+            self.artwork.executor.shutdown(wait=False, cancel_futures=True)
             self.root.destroy()
 
     def work(self, message, operation, done):
@@ -608,6 +684,14 @@ class Hapstore:
 
     def render(self):
         browse = self.view.get() == 'Browse'
+        if browse:
+            for entry in self.catalog:
+                identity = entry['identity']
+                self.listing_artwork.pop(identity, None)
+                if artwork := entry.get('artwork'):
+                    self.listing_artwork[identity] = artwork
+                    if len(self.listing_artwork) > 512:
+                        self.listing_artwork.popitem(last=False)
         rows = self.catalog if browse else sorted(self.installed.values(),
                                                  key=lambda r: (r['package']['name'], r['publisher']))
         self.versions = {}
@@ -646,13 +730,93 @@ class Hapstore:
     def selected(self):
         return self.rows.get(self.tree.selected_id)
 
+    def app_tile(self, canvas, x, y, size, row):
+        artwork = self.listing_artwork.get(row['identity'], {})
+        image = self.artwork.image(artwork.get('icon'), size, size)
+        if image:
+            canvas.create_image(x + size / 2, y + size / 2, image=image)
+        else:
+            tile(canvas, x, y, size, row, self.family)
+
+    def artwork_changed(self):
+        self.tree.paint()
+        if row := self.selected():
+            self.big_icon.delete('all')
+            self.app_tile(self.big_icon, 0, 0, 74, row)
+        if self.gallery_refresh:
+            self.gallery_refresh()
+
+    def screenshots(self, row):
+        artwork = self.listing_artwork.get(row['identity'], {}) if row else {}
+        return [url for url in artwork.get('images', []) if ARTWORK_URL.fullmatch(url)]
+
+    def show_screenshots(self):
+        row = self.selected()
+        images = self.screenshots(row)
+        if not images or self.gallery_refresh:
+            return
+        window = tk.Toplevel(self.root)
+        window.title(f'{app_name(row)} screenshots')
+        window.transient(self.root)
+        width = min(900, max(320, window.winfo_screenwidth() - 80))
+        height = min(640, max(260, window.winfo_screenheight() - 140))
+        window.geometry(f'{width}x{height + 44}')
+        window.resizable(False, False)
+        label = ttk.Label(window, anchor='center')
+        label.pack(fill='both', expand=True)
+        controls = ttk.Frame(window, padding=6)
+        controls.pack(side='bottom')
+        index = 0
+
+        def display():
+            url = images[index]
+            if label.image is None:
+                label.image = self.artwork.image(url, width, height)
+            if label.image:
+                label.configure(image=label.image, text='')
+            else:
+                text = 'Screenshot unavailable' if (url, 960) in self.artwork.data else 'Loading screenshot…'
+                label.configure(image='', text=text)
+            position.configure(text=f'{index + 1} of {len(images)}')
+            previous.state(['!disabled' if index else 'disabled'])
+            next_button.state(['!disabled' if index + 1 < len(images) else 'disabled'])
+
+        def move(delta):
+            nonlocal index
+            target = index + delta
+            if 0 <= target < len(images):
+                index = target
+                label.image = None
+                display()
+
+        def close(_event=None):
+            self.gallery_refresh = None
+            window.destroy()
+
+        label.image = None
+        previous = ttk.Button(controls, text='Previous', command=lambda: move(-1))
+        next_button = ttk.Button(controls, text='Next', command=lambda: move(1))
+        position = ttk.Label(controls, padding=(12, 0))
+        previous.pack(side='left')
+        position.pack(side='left')
+        next_button.pack(side='left')
+        window.bind('<Left>', lambda _event: move(-1))
+        window.bind('<Right>', lambda _event: move(1))
+        window.bind('<Escape>', close)
+        window.protocol('WM_DELETE_WINDOW', close)
+        self.gallery_refresh = display
+        display()
+
     def selection_changed(self):
         row = self.selected()
         self.big_icon.delete('all')
         self.version_picker.pack_forget()
+        self.screenshot_button.pack_forget()
         if row:
             package = row['package']
-            tile(self.big_icon, 0, 0, 74, row, self.family)
+            self.app_tile(self.big_icon, 0, 0, 74, row)
+            if self.screenshots(row):
+                self.screenshot_button.pack(anchor='w', after=self.trust_label, pady=(8, 0))
             self.title.set(app_name(row))
             versions = self.versions.get(row['identity'], [])
             if len(versions) > 1:

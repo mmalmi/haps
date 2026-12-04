@@ -5,10 +5,22 @@ import android.graphics.BitmapFactory
 import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -21,6 +33,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -33,25 +46,27 @@ import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 private object Artwork {
-    private const val limit = 2L * 1024 * 1024
-    private val cache = object : LruCache<String, Bitmap>(6 * 1024 * 1024) {
+    private val cache = object : LruCache<String, Bitmap>(12 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
     }
     private val fetches = Semaphore(4)
     private val http = OkHttpClient.Builder().followRedirects(false)
         .callTimeout(8, TimeUnit.SECONDS).build()
 
-    suspend fun load(url: String): Bitmap? {
-        cache.get(url)?.let { return it }
+    suspend fun load(url: String, edge: Int = 320): Bitmap? {
+        val key = "$edge:$url"
+        val limit = (if (edge <= 320) 2L else 4L) * 1024 * 1024
+        cache.get(key)?.let { return it }
         return fetches.withPermit {
             runInterruptible(Dispatchers.IO) {
-                cache.get(url)?.let { return@runInterruptible it }
+                cache.get(key)?.let { return@runInterruptible it }
                 // Rust has already checked the signed URL's host and content-addressed path.
                 val first = http.newCall(Request.Builder().url(url).build()).execute()
                 val image = if (first.isRedirect) first.use {
                     val destination = first.header("Location")?.let(first.request.url::resolve)
                     // The public catalog CDN currently delegates original files to this edge.
-                    if (destination == null || destination.scheme != "https" || destination.port != 443 ||
+                    if (first.request.url.host != "cdn.zapstore.dev" || destination == null ||
+                        destination.scheme != "https" || destination.port != 443 ||
                         destination.host != "zsapk.b-cdn.net" || destination.username.isNotEmpty() ||
                         destination.password.isNotEmpty()) return@runInterruptible null
                     http.newCall(Request.Builder().url(destination).build()).execute()
@@ -67,13 +82,45 @@ private object Artwork {
                     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
                     if (bounds.outWidth !in 1..8192 || bounds.outHeight !in 1..8192) return@use null
                     val options = BitmapFactory.Options()
-                    while (maxOf(bounds.outWidth, bounds.outHeight) / options.inSampleSize.coerceAtLeast(1) > 320) {
+                    while (maxOf(bounds.outWidth, bounds.outHeight) / options.inSampleSize.coerceAtLeast(1) > edge) {
                         options.inSampleSize = options.inSampleSize.coerceAtLeast(1) * 2
                     }
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.also { cache.put(url, it) }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.also { cache.put(key, it) }
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun ListingScreenshots(name: String, images: List<String>) {
+    var expanded by remember(images) { mutableStateOf<Pair<Int, Bitmap>?>(null) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Screenshots", style = MaterialTheme.typography.titleMedium)
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            itemsIndexed(images, key = { _, url -> url }) { index, url ->
+                val result by produceState<Result<Bitmap?>?>(null, url) {
+                    value = try { Result.success(Artwork.load(url, 960)) }
+                    catch (e: CancellationException) { throw e }
+                    catch (e: java.io.IOException) { Result.failure(e) }
+                }
+                val art = result?.getOrNull()
+                Box(Modifier.width(232.dp).height(204.dp).clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
+                    if (art != null) Image(art.asImageBitmap(), "$name screenshot ${index + 1}",
+                        Modifier.fillMaxWidth().height(204.dp).clickable(onClickLabel = "Enlarge screenshot") {
+                            expanded = index to art
+                        }, contentScale = ContentScale.Fit)
+                    else Text(if (result == null) "Loading screenshot…" else "Screenshot unavailable")
+                }
+            }
+        }
+    }
+    expanded?.let { (index, art) ->
+        AlertDialog(onDismissRequest = { expanded = null },
+            text = { Image(art.asImageBitmap(), "$name screenshot ${index + 1}",
+                Modifier.fillMaxWidth().heightIn(max = 480.dp), contentScale = ContentScale.Fit) },
+            confirmButton = { TextButton(onClick = { expanded = null }) { Text("Close") } })
     }
 }
 

@@ -1,5 +1,6 @@
 //! Signed Zapstore app, release and APK projections for an Android device.
 //! The Nostr signer identifies the listing. Android independently authenticates the APK signer.
+use crate::listing_artwork::{self, ZAPSTORE_CDN};
 use nostr::{Event, Timestamp};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,6 +16,7 @@ pub struct App {
     pub name: String,
     pub summary: String,
     pub icon: Option<String>,
+    pub images: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -53,17 +55,6 @@ fn digest(hex: &str) -> bool {
         && hex
             .bytes()
             .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
-}
-
-// Only load artwork identified by an immutable content hash on the catalog CDN.
-fn icon(raw: &str) -> Option<String> {
-    let path = raw.strip_prefix("https://cdn.zapstore.dev/")?;
-    let hash = match path.split_once('.') {
-        Some((hash, "webp" | "png" | "jpg" | "jpeg")) => hash,
-        Some(_) => return None,
-        None => path,
-    };
-    digest(hash).then(|| raw.into())
 }
 
 fn valid(event: &Event, kind: u16, now: Timestamp) -> bool {
@@ -140,7 +131,10 @@ pub fn browse(events: &[Event], query: &str, abis: &[String]) -> Vec<App> {
                     package_id: id.into(),
                     name: name.into(),
                     publisher: e.pubkey.to_hex(),
-                    icon: field(e, "icon").and_then(icon),
+                    icon: field(e, "icon")
+                        .filter(|url| listing_artwork::supports(url, &[ZAPSTORE_CDN]))
+                        .map(str::to_owned),
+                    images: listing_artwork::screenshots(e, listing_artwork::android_screenshot),
                     summary,
                 })
         })
@@ -482,6 +476,29 @@ mod tests {
             altered.content = "edited".into();
             assert!(browse(&[altered], "", &device()).is_empty());
         }
+    }
+
+    #[test]
+    fn screenshots_preserve_signed_order_and_reject_unapproved_urls() {
+        let keys = Keys::generate();
+        let zapstore = format!("https://cdn.zapstore.dev/{}.webp", "ab".repeat(32));
+        let iris = format!("https://cdn.iris.to/{}.png", "cd".repeat(32));
+        let unapproved = format!("https://upload.iris.to/{}.png", "ef".repeat(32));
+        let event = sign(
+            &keys,
+            32267,
+            vec![
+                ("d", ID),
+                ("name", "Notes"),
+                ("f", "android-arm64-v8a"),
+                ("image", &zapstore),
+                ("image", &iris),
+                ("image", &zapstore),
+                ("image", &unapproved),
+            ],
+        );
+        let found = browse(&[event], "", &device());
+        assert_eq!(found[0].images, vec![zapstore, iris]);
     }
 
     #[test]

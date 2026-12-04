@@ -11,6 +11,8 @@ const OS_NAMES: [test: (t: string) => boolean, os: string][] = [
 
 export type OsFamily = 'macOS' | 'Linux' | 'Windows' | 'Android' | 'Other'
 
+export const PLATFORM_ICON = { macOS: 'apple', Linux: 'linux', Windows: 'windows', Android: 'android', Other: 'box' } as const
+
 // Android ABIs as Zapstore lists them, such as android-arm64-v8a.
 const ANDROID_ABI: Record<string, string> = { 'arm64-v8a': 'ARM64', 'armeabi-v7a': 'ARM', x86_64: 'x86-64', x86: 'x86' }
 

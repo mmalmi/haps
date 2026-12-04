@@ -1,5 +1,7 @@
 #[path = "../../../../src/android_catalog.rs"]
 mod catalog;
+#[path = "../../../../src/listing_artwork.rs"]
+mod listing_artwork;
 #[path = "../../../../src/update_policy.rs"]
 mod update_policy;
 

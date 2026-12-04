@@ -27,6 +27,7 @@ hashtree-nostr = "=0.4.0"
 hashtree-nostr-pubsub = "=0.4.0"
 hex = "0.4"
 ignore = "0.4"
+image = { version = "=0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
 nostr = "=0.44.8"
 nostr-pubsub = "=0.1.24"
 nostr-pubsub-relay = "=0.1.13"

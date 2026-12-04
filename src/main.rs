@@ -355,6 +355,8 @@ enum Command {
     },
     /// Open Iris App Store (Python 3 with Tk required).
     Gui,
+    #[command(hide = true)]
+    Artwork { url: String, edge: u32 },
     /// Update an installed package while retaining its publisher and attestation policy.
     Update {
         package: String,
@@ -2033,6 +2035,12 @@ async fn execute(mut cli: Cli) -> Result<u8> {
         println!("{}", target());
         return Ok(0);
     }
+    if let Command::Artwork { url, edge } = &cli.command {
+        use std::io::Write;
+        let bytes = haps::artwork::download(url, *edge).await?;
+        std::io::stdout().write_all(&bytes)?;
+        return Ok(0);
+    }
     let home = cli
         .home
         .or_else(|| dirs::data_local_dir().map(|p| p.join("haps")))
@@ -2159,7 +2167,9 @@ async fn execute(mut cli: Cli) -> Result<u8> {
             ))
             .await?;
         }
-        Command::Target | Command::Gui | Command::Init(_) => unreachable!(),
+        Command::Target | Command::Gui | Command::Artwork { .. } | Command::Init(_) => {
+            unreachable!()
+        }
         Command::Add {
             package,
             payload,
