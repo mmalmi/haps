@@ -71,7 +71,7 @@
     <span class="date muted">{formatDate(time)}</span>
   </header>
   <Identity pubkey={claim.signer} size={32} />
-  <Statements pubkey={claim.signer} role={label.role} />
+  <Statements pubkey={claim.signer} role={label.role} showStats={false} />
   {#if claim.note}<blockquote>{claim.note}</blockquote>{/if}
   {#if claim.audit}
     <dl class="evidence">
@@ -93,6 +93,7 @@
 
 <style>
   .claim {
+    --iris-surface-rgb: 22 23 26;
     border: 1px solid var(--line);
     border-radius: 12px;
     padding: 16px;

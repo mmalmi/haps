@@ -80,7 +80,7 @@
     return out
   })
   const selectedCount = $derived(selected ? counts.get(selected.id) : undefined)
-  const networkWord = $derived(social.isDefaultRoot ? "Haps' default network" : 'your network')
+  const networkWord = $derived(social.isPublicGraph ? 'the public network' : 'your network')
   const signers = $derived(evidence.map((e: { claim: Claim }) => e.claim.signer))
   $effect(() => {
     void catalog.loadProfiles([publisher, ...signers])

@@ -346,6 +346,7 @@
   <section class="block">
     <p class="section-label">{signerLabel}</p>
     <Identity pubkey={publisher} size={40} actions />
+    <Statements pubkey={publisher} role="publisher" />
     {#if !announcement && zapApp}
       <p class="muted small signer-note">
         {#if publisher === INDEXER}
@@ -355,7 +356,6 @@
         {/if}
       </p>
     {/if}
-    <Statements pubkey={publisher} role="publisher" />
     {#if others.length}
       <p class="collision">
         <Icon name="info" size={14} />

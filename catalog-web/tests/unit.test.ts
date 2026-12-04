@@ -5,8 +5,14 @@ import { installCommand, releasePath } from '../src/lib/haps/install'
 import { guessVisitorPlatform, platformName, preferredTarget } from '../src/lib/haps/platforms'
 import { compareVersions, isStable, parseVersion } from '../src/lib/haps/semver'
 import { parseCid, parsePublicKey, safeName } from '../src/lib/haps/validate'
-import { describe as describeRelationship, inNetwork } from '../src/lib/relationships'
-import type { Relationship } from '../src/lib/social.svelte'
+import {
+  badgeDistance,
+  followedByPresentation,
+  hasSocialBadge,
+  inNetwork,
+  socialBadgeTitle,
+} from '../src/lib/relationships'
+import type { Relationship } from '../src/lib/social-graph-model'
 
 const A = 'a'.repeat(64)
 const B = 'b'.repeat(64)
@@ -92,27 +98,69 @@ describe('claim classification', () => {
   })
 })
 
-describe('relationship statements', () => {
-  const none: Relationship = { self: false, follows: false, muted: false, friends: [], friendMuters: [], overmuted: false }
-  const viewer = { viewer: true, rootName: 'Root', ready: true }
-  const name = (key: string) => (key === A ? 'Alice' : 'Bob')
-  const text = (r: Partial<Relationship>, role: Parameters<typeof describeRelationship>[1], p = viewer) =>
-    describeRelationship({ ...none, ...r }, role, p, name).map((s) => s.text)
-  it('names the role in each statement', () => {
-    expect(text({ follows: true }, 'auditor')).toEqual(['You follow this auditor.'])
-    expect(text({ follows: true }, 'publisher')).toEqual(['You follow this publisher.'])
-    expect(text({ friends: [A, B] }, 'auditor')).toEqual(['Followed by 2 people you follow: Alice and Bob.'])
-    expect(text({ friendMuters: [A] }, 'publisher')).toEqual(['Muted by 1 person you follow: Alice.'])
-    expect(text({}, 'auditor')).toEqual(['Not followed by you or by anyone you follow.'])
+describe('relationship presentation', () => {
+  const none: Relationship = {
+    self: false,
+    isRoot: false,
+    follows: false,
+    muted: false,
+    distance: null,
+    friends: [],
+    friendsCount: 0,
+    friendMuters: [],
+    followersCount: 0,
+    followingCount: null,
+    followsViewer: false,
+    knownFollowersSample: [],
+    overmuted: false,
+    publicGraph: false,
+  }
+  const rel = (over: Partial<Relationship>): Relationship => ({ ...none, ...over })
+
+  it('presents followed-by friends with avatars, names, and remaining count', () => {
+    const p = followedByPresentation(rel({ distance: 2, friends: [A, B, ID], friendsCount: 15, followersCount: 40 }), true, 2)
+    expect(p.kind).toBe('followed-by-friends')
+    expect(p.avatars).toEqual([A, B])
+    expect(p.names).toEqual([A, B])
+    expect(p.remaining).toBe(13)
+    expect(socialBadgeTitle(rel({ distance: 2, friendsCount: 15 }))).toBe('Followed by 15 people you follow')
+    expect(socialBadgeTitle(rel({ distance: 2, friendsCount: 15, publicGraph: true }))).toBe('Followed by 15 accounts in the public graph')
   })
-  it('speaks for the default starting point when anonymous', () => {
-    const anonymous = { viewer: false, rootName: 'Root', ready: true }
-    expect(text({ follows: true }, 'publisher', anonymous)).toEqual(["Root, Haps' default starting point, follows this publisher."])
-    expect(text({}, 'publisher', { ...anonymous, ready: false })).toEqual(['Checking the default network…'])
+
+  it('presents distance-3, distant, and known followers instead of only unknown text', () => {
+    const fof = followedByPresentation(rel({ distance: 3, followersCount: 12, knownFollowersSample: [A, B] }), true)
+    expect(fof.kind).toBe('friends-of-friends')
+    expect(fof.avatars).toEqual([A, B])
+    expect(fof.remaining).toBe(10)
+
+    const distant = followedByPresentation(rel({ distance: 4, followersCount: 5, knownFollowersSample: [A] }), true)
+    expect(distant.kind).toBe('distant')
+    expect(distant.distance).toBe(4)
+
+    const known = followedByPresentation(rel({ distance: null, followersCount: 3, knownFollowersSample: [A, B] }), true)
+    expect(known.kind).toBe('known-followers')
+    expect(known.remaining).toBe(1)
+
+    expect(followedByPresentation(rel({ followersCount: null }), false).kind).toBe('loading')
+    expect(followedByPresentation(rel({ followersCount: 0 }), true).kind).toBe('none')
   })
+
+  it('never renders a "You" badge for the anonymous public graph root', () => {
+    const anonRoot = rel({ isRoot: true, publicGraph: true, distance: 0, friendsCount: 0 })
+    expect(badgeDistance(anonRoot)).toBeNull()
+    expect(hasSocialBadge(anonRoot)).toBe(false)
+    expect(socialBadgeTitle(anonRoot)).toBe('')
+
+    const signedSelf = rel({ self: true, isRoot: true, publicGraph: false, distance: 0 })
+    expect(badgeDistance(signedSelf)).toBe(0)
+    expect(hasSocialBadge(signedSelf)).toBe(true)
+    expect(socialBadgeTitle(signedSelf)).toBe('You')
+  })
+
   it('keeps muted and overmuted signers out of the network', () => {
-    expect(inNetwork({ ...none, friends: [A] })).toBe(true)
-    expect(inNetwork({ ...none, follows: true, muted: true })).toBe(false)
-    expect(inNetwork({ ...none, friends: [A], overmuted: true })).toBe(false)
+    expect(inNetwork(rel({ friendsCount: 1, friends: [A] }))).toBe(true)
+    expect(inNetwork(rel({ isRoot: true, publicGraph: true }))).toBe(true)
+    expect(inNetwork(rel({ follows: true, muted: true }))).toBe(false)
+    expect(inNetwork(rel({ friendsCount: 1, friends: [A], overmuted: true }))).toBe(false)
   })
 })

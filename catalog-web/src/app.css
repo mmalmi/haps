@@ -2,6 +2,7 @@
 :root {
   color-scheme: dark;
   --bg: #101113;
+  --iris-surface-rgb: 16 17 19;
   --surface: #16171a;
   --surface-raised: #1c1d21;
   --line: #2b2d2f;

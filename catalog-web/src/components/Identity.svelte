@@ -1,13 +1,15 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
   import Avatar from '@iris/svelte-ui/Avatar.svelte'
+  import AvatarGroup from '@iris/svelte-ui/AvatarGroup.svelte'
+  import type { AvatarGroupItem } from '@iris/svelte-ui/avatarGroup'
   import CopyButton from '@iris/svelte-ui/CopyButton.svelte'
   import SocialDistanceBadge from '@iris/svelte-ui/SocialDistanceBadge.svelte'
   import Icon from './Icon.svelte'
   import { catalog } from '../lib/catalog.svelte'
-  import { DEFAULT_STARTING_POINT_NAME } from '../lib/config'
   import { imgproxy } from '../lib/imgproxy.svelte'
   import { displayName, npub, socialProfileUrl } from '../lib/names.svelte'
+  import { badgeDistance, followedByPresentation, socialBadgeTitle } from '../lib/relationships'
   import { social } from '../lib/social.svelte'
 
   let {
@@ -30,40 +32,69 @@
   const name = $derived(displayName(pubkey))
   const key = $derived(npub(pubkey))
   const relation = $derived(social.relationship(pubkey))
-  const distance = $derived(relation.self ? 0 : relation.follows ? 1 : relation.friends.length ? 2 : null)
+  const ready = $derived(social.status === 'ready' || social.status === 'unavailable')
+  const distance = $derived(badgeDistance(relation))
   const badgeSize = $derived(Math.max(12, Math.min(20, Math.round(size * 0.48))))
+  const badgeTitle = $derived(socialBadgeTitle(relation))
+  const presentation = $derived(followedByPresentation(relation, ready, 2))
 
-  const badgeTitle = $derived.by(() => {
-    const viewer = !social.isDefaultRoot
-    if (relation.muted) return viewer ? 'Muted' : `Muted by ${DEFAULT_STARTING_POINT_NAME}`
-    if (relation.self) return viewer ? 'You' : `${DEFAULT_STARTING_POINT_NAME} (default starting point)`
-    if (relation.follows) return viewer ? 'Following' : `Followed by ${DEFAULT_STARTING_POINT_NAME}`
-    if (relation.overmuted) return 'More mutes than follows in network'
-    if (relation.friends.length) {
-      const n = relation.friends.length
-      return viewer
-        ? `Followed by ${n} ${n === 1 ? 'person' : 'people'} you follow`
-        : `Followed by ${n} in ${DEFAULT_STARTING_POINT_NAME}'s network`
-    }
-    return ''
-  })
+  const hoverAvatarItems = $derived(
+    presentation.avatars.slice(0, 3).map(
+      (friend): AvatarGroupItem => ({
+        pubkey: friend,
+        profile: catalog.profiles.get(friend) ?? null,
+        name: displayName(friend),
+        label: displayName(friend),
+      }),
+    ),
+  )
 
-  const hoverRelation = $derived.by(() => {
-    const viewer = !social.isDefaultRoot
-    if (relation.muted) return { tone: 'danger', text: viewer ? 'You mute this account' : `Muted by ${DEFAULT_STARTING_POINT_NAME}` }
-    if (relation.self) return { tone: 'accent', text: viewer ? 'Your profile' : `Default starting point (${DEFAULT_STARTING_POINT_NAME})` }
-    if (relation.follows) return { tone: 'positive', text: viewer ? 'You follow this account' : `Followed by ${DEFAULT_STARTING_POINT_NAME}` }
-    if (relation.overmuted) return { tone: 'danger', text: 'More mutes than follows in network' }
-    if (relation.friends.length) {
-      const sample = relation.friends.slice(0, 2).map(displayName)
-      const rest = relation.friends.length - sample.length
-      const who = rest > 0 ? `${sample.join(', ')} +${rest}` : sample.join(' and ')
-      return { tone: 'positive', text: `Followed by ${who}` }
-    }
-    if (social.status !== 'ready') return null
-    return {
-      tone: 'muted',
-      text: viewer ? 'Not followed by anyone you follow' : `Not in ${DEFAULT_STARTING_POINT_NAME}'s network`,
+  const hoverTone = $derived(
+    presentation.kind === 'muted' || presentation.kind === 'overmuted'
+      ? 'danger'
+      : presentation.kind === 'self'
+        ? 'accent'
+        : presentation.kind === 'followed-by-friends' || presentation.kind === 'following'
+          ? 'positive'
+          : 'muted',
+  )
+
+  const hoverText = $derived.by(() => {
+    switch (presentation.kind) {
+      case 'loading':
+        return ''
+      case 'self':
+        return 'Your profile'
+      case 'muted':
+        return relation.publicGraph ? 'Muted in the public graph' : 'Muted by you'
+      case 'overmuted':
+        return relation.publicGraph
+          ? 'More mutes than follows in the public graph'
+          : 'More mutes than follows in your network'
+      case 'followed-by-friends':
+      case 'known-followers': {
+        const names = presentation.names.map(displayName)
+        const rest = presentation.remaining
+        if (!names.length) {
+          const n = relation.friendsCount || (relation.followersCount ?? 0)
+          return relation.publicGraph
+            ? `Followed by ${n.toLocaleString()} in the public graph`
+            : `Followed by ${n.toLocaleString()} ${n === 1 ? 'person' : 'people'} you follow`
+        }
+        const who =
+          rest > 0
+            ? `${names.join(', ')} and ${rest.toLocaleString()} ${rest === 1 ? 'other' : 'others'}`
+            : names.join(' and ')
+        return `Followed by ${who}`
+      }
+      case 'following':
+        return relation.publicGraph ? 'Direct connection in the public graph' : 'Followed by you'
+      case 'friends-of-friends':
+        return 'Followed by friends of friends'
+      case 'distant':
+        return `${presentation.distance} follow steps away`
+      case 'none':
+        return relation.publicGraph ? 'No known followers' : 'Not followed by anyone you follow'
     }
   })
 
@@ -76,24 +107,26 @@
 
   $effect(() => {
     void catalog.loadProfiles([pubkey])
+    void social.loadSubjects([pubkey])
   })
 
   $effect(() => {
     if (!open) return
-    void social.loadSubjects([pubkey])
-    if (relation.friends.length) {
-      void catalog.loadProfiles(relation.friends.slice(0, 3))
+    void social.observeProfile(pubkey)
+    const needed = [...presentation.avatars, ...presentation.names]
+    if (needed.length) {
+      void catalog.loadProfiles(needed)
     }
   })
 
   function positionCard() {
     if (!trigger || typeof window === 'undefined') return
     const rect = trigger.getBoundingClientRect()
-    const cardWidth = 300
+    const cardWidth = 316
     const pad = 12
     const left = Math.max(pad, Math.min(rect.left, window.innerWidth - cardWidth - pad))
     const spaceBelow = window.innerHeight - rect.bottom
-    const above = spaceBelow < 210 && rect.top > spaceBelow
+    const above = spaceBelow < 230 && rect.top > spaceBelow
     const top = above ? Math.max(pad, rect.top - 8) : Math.min(window.innerHeight - pad, rect.bottom + 8)
     cardPos = { left, top, above }
   }
@@ -139,7 +172,7 @@
     {#if showBadge}
       <SocialDistanceBadge
         {distance}
-        followedByFriends={relation.friends.length}
+        followedByFriends={relation.friendsCount}
         muted={relation.muted}
         overmuted={relation.overmuted}
         size={bSize}
@@ -207,31 +240,42 @@
     style={`left:${cardPos.left}px;top:${cardPos.top}px`}
     onmouseenter={keepOpen}
     onmouseleave={scheduleClose}
-    onkeydown={(e) => { if (e.key === 'Escape') closeNow() }}
+    onkeydown={(e) => {
+      if (e.key === 'Escape') closeNow()
+    }}
   >
     <div class="hc-head">
       <a class="hc-who" href={`/${key}`} onclick={closeNow}>
         {@render avatarBox(44, 16)}
         <span class="hc-name">{name}</span>
       </a>
+      {#if !relation.self && relation.followsViewer}
+        <span class="hc-pill">Follows you</span>
+      {/if}
     </div>
     {#if profile?.about}
       <p class="hc-about">{profile.about}</p>
     {/if}
-    {#if hoverRelation}
-      <p class={`hc-rel ${hoverRelation.tone}`}>
-        {#if relation.friends.length > 0 && !relation.follows && !relation.self && !relation.muted}
-          <span class="hc-friends">
-            {#each relation.friends.slice(0, 3) as friend (friend)}
-              <Avatar pubkey={friend} profile={catalog.profiles.get(friend) ?? null} size={18} imgProxy={imgproxy.settings} />
-            {/each}
-          </span>
+    {#if relation.followingCount !== null || relation.followersCount !== null}
+      <div class="hc-stats">
+        {#if relation.followingCount !== null}
+          <span><strong>{relation.followingCount.toLocaleString()}</strong> follows</span>
         {/if}
-        <span>{hoverRelation.text}</span>
-      </p>
+        {#if relation.followersCount !== null}
+          <span><strong>{relation.followersCount.toLocaleString()}</strong> known followers</span>
+        {/if}
+      </div>
+    {/if}
+    {#if hoverText}
+      <div class={`hc-rel ${hoverTone}`}>
+        {#if hoverAvatarItems.length > 0}
+          <AvatarGroup items={hoverAvatarItems} size={20} overlap={6} max={3} ariaLabel="Known followers" class="hc-friends" />
+        {/if}
+        <span class="hc-rel-text">{hoverText}</span>
+      </div>
     {/if}
     <div class="hc-actions">
-      <a class="id-action" href={`/${key}`} onclick={closeNow}>View apps</a>
+      <a class="id-action" href={`/${key}`} onclick={closeNow}>View profile</a>
       <CopyButton
         text={key}
         class="id-action"
@@ -281,6 +325,8 @@
     place-items: center;
     flex: 0 0 auto;
     line-height: 1;
+    border-radius: 999px;
+    background: var(--surface-raised);
   }
   .avatar-wrap :global(.identity-badge) {
     position: absolute;
@@ -329,9 +375,10 @@
     color: var(--positive);
   }
   .hover-card {
+    --iris-surface-rgb: 22 23 26;
     position: fixed;
     z-index: 60;
-    width: 300px;
+    width: 316px;
     max-width: calc(100vw - 24px);
     border: 1px solid var(--control-border);
     background: var(--surface);
@@ -344,6 +391,13 @@
   }
   .hover-card.above {
     transform: translateY(-100%);
+  }
+  .hc-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
   }
   .hc-who {
     display: inline-flex;
@@ -362,6 +416,16 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .hc-pill {
+    flex: 0 0 auto;
+    border: 1px solid var(--line);
+    background: var(--surface-raised);
+    color: var(--text-muted);
+    border-radius: 999px;
+    padding: 2px 8px;
+    font-size: 11px;
+    font-weight: 560;
+  }
   .hc-about {
     margin: 0;
     font-size: 12px;
@@ -374,16 +438,32 @@
     overflow: hidden;
     overflow-wrap: anywhere;
   }
+  .hc-stats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+  .hc-stats strong {
+    color: var(--text);
+    font-weight: 620;
+    font-variant-numeric: tabular-nums;
+  }
   .hc-rel {
-    margin: 0;
     display: flex;
     align-items: center;
     gap: 7px;
     font-size: 12px;
     line-height: 1.4;
+    min-width: 0;
+  }
+  .hc-rel-text {
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   .hc-rel.positive {
-    color: var(--positive);
+    color: var(--text-muted);
   }
   .hc-rel.accent {
     color: var(--accent);
@@ -395,13 +475,7 @@
     color: var(--text-muted);
   }
   .hc-friends {
-    display: inline-flex;
-    align-items: center;
     flex: 0 0 auto;
-  }
-  .hc-friends :global(.iris-avatar + .iris-avatar) {
-    margin-left: -5px;
-    box-shadow: 0 0 0 1.5px var(--surface);
   }
   .hc-actions {
     padding-top: 4px;

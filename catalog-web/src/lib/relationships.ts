@@ -1,24 +1,35 @@
-// Plain-language relationship statements. Each one names the role being
-// described, so following a publisher is never presented as an audit, and an
-// auditor's connection is never presented as approval of the publisher.
-import type { Relationship } from './social.svelte'
+// Social relationship presentation helpers matching nostreddit and iris-social.
+import type { Relationship } from './social-graph-model'
 
 export type Role = 'publisher' | 'auditor' | 'reviewer' | 'warner' | 'voucher'
-export type Tone = 'positive' | 'neutral' | 'negative'
-export interface Statement {
-  tone: Tone
-  text: string
+
+export type FollowedByKind =
+  | 'loading'
+  | 'self'
+  | 'muted'
+  | 'overmuted'
+  | 'followed-by-friends'
+  | 'following'
+  | 'friends-of-friends'
+  | 'distant'
+  | 'known-followers'
+  | 'none'
+
+export interface FollowedByPresentation {
+  kind: FollowedByKind
+  /** Pubkeys to show in the overlapping AvatarGroup (up to limit). */
+  avatars: string[]
+  /** Pubkeys to render as linked names (up to limit). */
+  names: string[]
+  /** Undisplayed count for "and N others" / "and 1 other". */
+  remaining: number
+  /** Follow distance when kind === 'distant'. */
+  distance: number | null
+  /** True when projecting from the public social graph rather than a personal follow graph. */
+  publicGraph: boolean
 }
 
-const ROLE_NOUN: Record<Role, string> = {
-  publisher: 'publisher',
-  auditor: 'auditor',
-  reviewer: 'source reviewer',
-  warner: 'person who warned',
-  voucher: 'person who vouched',
-}
-
-export function listNames(names: string[], max = 3) {
+export function listNames(names: string[], max = 3): string {
   if (names.length === 0) return ''
   const shown = names.slice(0, max)
   const rest = names.length - shown.length
@@ -27,75 +38,125 @@ export function listNames(names: string[], max = 3) {
   return `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}`
 }
 
-export interface Perspective {
-  /** True when the visitor connected their own key. */
-  viewer: boolean
-  /** Display name of the default starting point when the visitor is anonymous. */
-  rootName: string
-  /** Lists of the root's follows have been loaded for this subject. */
-  ready: boolean
+/** Distance passed to @iris/svelte-ui SocialDistanceBadge (never shows "You" for an anonymous public root). */
+export function badgeDistance(relationship: Relationship): number | null {
+  if (relationship.self) return 0
+  if (relationship.isRoot && relationship.publicGraph) return null
+  if (relationship.follows) return 1
+  if (relationship.friendsCount > 0) return 2
+  return relationship.distance !== null && relationship.distance > 0 ? relationship.distance : null
 }
 
-export function describe(
+/** Whether SocialDistanceBadge will render a visible badge for this relationship. */
+export function hasSocialBadge(relationship: Relationship): boolean {
+  if (relationship.muted || relationship.self || relationship.follows || relationship.overmuted) return true
+  const dist = badgeDistance(relationship)
+  return dist !== null && dist <= 2
+}
+
+/** Concise hover/accessible label for SocialDistanceBadge (aligned with nostreddit and iris-social). */
+export function socialBadgeTitle(relationship: Relationship): string {
+  if (relationship.muted) return relationship.publicGraph ? 'Muted in the public graph' : 'Muted'
+  if (relationship.self) return 'You'
+  if (relationship.follows) {
+    return relationship.publicGraph ? 'Direct connection in the public graph' : 'Following'
+  }
+  if (relationship.overmuted) {
+    return relationship.publicGraph
+      ? 'More mutes than follows in the public graph'
+      : 'More mutes than follows in your network'
+  }
+  const n = relationship.friendsCount
+  if (n > 0) {
+    return relationship.publicGraph
+      ? `Followed by ${n} ${n === 1 ? 'account' : 'accounts'} in the public graph`
+      : `Followed by ${n} ${n === 1 ? 'person' : 'people'} you follow`
+  }
+  return ''
+}
+
+/**
+ * Structured presentation for the "Followed by ..." social context row,
+ * matching iris-social's ProfileSocialSummary and nostreddit's ProfileHeader.
+ */
+export function followedByPresentation(
   relationship: Relationship,
-  role: Role,
-  perspective: Perspective,
-  nameOf: (pubkey: string) => string,
-): Statement[] {
-  const noun = ROLE_NOUN[role]
-  const v = perspective.viewer
-  const root = perspective.rootName
+  ready: boolean,
+  limit = 3,
+): FollowedByPresentation {
+  const max = Math.max(1, Math.min(limit, 6))
+  const publicGraph = relationship.publicGraph
+
   if (relationship.self) {
-    return [{ tone: 'neutral', text: v ? `This ${noun} is you.` : `This ${noun} is ${root}, Haps' default starting point.` }]
+    return { kind: 'self', avatars: [], names: [], remaining: 0, distance: 0, publicGraph }
   }
-  const out: Statement[] = []
   if (relationship.muted) {
-    out.push({
-      tone: 'negative',
-      text: v ? `You muted this ${noun}.` : `${root}, Haps' default starting point, muted this ${noun}.`,
-    })
-  } else if (relationship.follows) {
-    out.push({
-      tone: 'positive',
-      text: v ? `You follow this ${noun}.` : `${root}, Haps' default starting point, follows this ${noun}.`,
-    })
+    return { kind: 'muted', avatars: [], names: [], remaining: 0, distance: relationship.distance, publicGraph }
   }
-  const friends = relationship.friends
-  if (friends.length) {
-    const names = listNames(friends.map(nameOf))
-    const who = v ? (friends.length === 1 ? 'person you follow' : 'people you follow') : `${friends.length === 1 ? 'account' : 'accounts'} ${root} follows`
-    out.push({ tone: 'positive', text: `Followed by ${friends.length} ${who}: ${names}.` })
+  if (relationship.overmuted && !relationship.follows) {
+    return { kind: 'overmuted', avatars: [], names: [], remaining: 0, distance: relationship.distance, publicGraph }
   }
-  const muters = relationship.friendMuters
-  if (muters.length) {
-    const who = v ? (muters.length === 1 ? 'person you follow' : 'people you follow') : `${muters.length === 1 ? 'account' : 'accounts'} ${root} follows`
-    out.push({ tone: 'negative', text: `Muted by ${muters.length} ${who}: ${listNames(muters.map(nameOf))}.` })
+  if (relationship.friendsCount > 0) {
+    const shown = relationship.friends.slice(0, max)
+    return {
+      kind: 'followed-by-friends',
+      avatars: shown,
+      names: shown,
+      remaining: Math.max(0, relationship.friendsCount - shown.length),
+      distance: relationship.distance,
+      publicGraph,
+    }
   }
-  if (relationship.overmuted && !relationship.muted && !relationship.follows) {
-    out.push({
-      tone: 'negative',
-      text: v
-        ? `Haps ignores this ${noun} for you: more of your connections mute them than its threshold allows.`
-        : `A fresh Haps install ignores this ${noun}: too many of ${root}'s connections mute them.`,
-    })
+  if (relationship.follows) {
+    return { kind: 'following', avatars: [], names: [], remaining: 0, distance: 1, publicGraph }
   }
-  if (!out.length) {
-    if (!perspective.ready) return [{ tone: 'neutral', text: v ? 'Checking your network…' : 'Checking the default network…' }]
-    out.push({
-      tone: 'neutral',
-      text: v
-        ? `Not followed by you or by anyone you follow.`
-        : `Not followed by ${root} or by anyone ${root} follows.`,
-    })
+  if (relationship.distance === 3) {
+    const shown = relationship.knownFollowersSample.slice(0, max)
+    const total = Math.max(relationship.followersCount ?? 0, shown.length)
+    return {
+      kind: 'friends-of-friends',
+      avatars: shown,
+      names: shown,
+      remaining: Math.max(0, total - shown.length),
+      distance: 3,
+      publicGraph,
+    }
   }
-  return out
+  if (relationship.distance !== null && relationship.distance > 3) {
+    const shown = relationship.knownFollowersSample.slice(0, max)
+    const total = Math.max(relationship.followersCount ?? 0, shown.length)
+    return {
+      kind: 'distant',
+      avatars: shown,
+      names: shown,
+      remaining: Math.max(0, total - shown.length),
+      distance: relationship.distance,
+      publicGraph,
+    }
+  }
+  if ((relationship.followersCount ?? 0) > 0) {
+    const shown = relationship.knownFollowersSample.slice(0, max)
+    const total = Math.max(relationship.followersCount ?? 0, shown.length)
+    return {
+      kind: 'known-followers',
+      avatars: shown,
+      names: shown,
+      remaining: Math.max(0, total - shown.length),
+      distance: relationship.distance,
+      publicGraph,
+    }
+  }
+  if (!ready) {
+    return { kind: 'loading', avatars: [], names: [], remaining: 0, distance: null, publicGraph }
+  }
+  return { kind: 'none', avatars: [], names: [], remaining: 0, distance: null, publicGraph }
 }
 
-/** Within two follow hops and not muted: the evidence a visitor can see here. */
-export function inNetwork(relationship: Relationship) {
+/** Within two follow hops and not muted: used to prioritize familiar publishers and count network audits. */
+export function inNetwork(relationship: Relationship): boolean {
   return (
     !relationship.muted &&
     !relationship.overmuted &&
-    (relationship.self || relationship.follows || relationship.friends.length > 0)
+    (relationship.self || relationship.isRoot || relationship.follows || relationship.friendsCount > 0)
   )
 }

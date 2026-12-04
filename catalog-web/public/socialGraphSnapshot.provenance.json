@@ -1,0 +1,37 @@
+{
+  "format": "haps-catalog/public-social-graph-snapshot@1",
+  "root": "4523be58d395b1b196a9b8c82b038b6895cb02b683d0c253a955068dba1facd0",
+  "source": {
+    "tree": "htree://npub1yscmnnadrmvape0mvgzfx9uyl267klnhzy8znsr6ysl8wtxngpqsnx6dm0/social-graph",
+    "eventId": "f2394b8df7fec4f2ed05c527a4b1f8ad6ad386eb371f81cbee844b26e7c2f7b5",
+    "directoryHash": "797831e5645b96e0aded64f1a92724757b73806f543e0e406c7f09200a505994",
+    "file": "mobile.bin",
+    "generatedAt": 1796292007,
+    "graphCompletedAt": 1796292006
+  },
+  "snapshot": {
+    "sha256": "466d58a9d6ef2155539744666ed34dddec555afd4aec7b76addc401a80a8e519",
+    "bytes": 1419654,
+    "users": 25789,
+    "follows": 177627,
+    "mutes": 2373,
+    "sizeByDistance": {
+      "0": 1,
+      "1": 411,
+      "2": 21016,
+      "3": 4361
+    },
+    "revisions": 2280,
+    "completeRevisions": 1912,
+    "rootFollow": {
+      "id": "94be19cc87fe8a410d803a9431f100c33d6124a9e3e74a9edd7c32f206ecc810",
+      "created_at": 1795097131,
+      "complete": true
+    },
+    "rootMute": {
+      "id": "62717839b5b4b72e42ff673be6422062dfba633b201625db4df2cc6c045f751e",
+      "created_at": 1775817519,
+      "complete": false
+    }
+  }
+}

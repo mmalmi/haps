@@ -32,6 +32,9 @@ export default defineConfig({
     cssCodeSplit: false,
     sourcemap: false,
   },
+  worker: {
+    format: 'es',
+  },
   server: { port: 5178, strictPort: true },
   preview: { port: 4178, strictPort: true },
   test: {
