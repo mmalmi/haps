@@ -7,6 +7,7 @@
   import { imgproxy } from '../lib/imgproxy.svelte'
   import { displayName, npub } from '../lib/names.svelte'
   import { router } from '../lib/router.svelte'
+  import { getSharedLoginBackupUrl, getSharedLoginOrigin } from '../lib/sharedLogin'
 
   let showSecret = $state(false)
   let secret = $state('')
@@ -21,6 +22,7 @@
     extension: 'Extension',
     nip46: 'Remote signer',
     nsec: 'Secret key on this device',
+    shared: 'Iris Login',
   }
 
   $effect(() => {
@@ -96,7 +98,17 @@
             {#if active}<span class="current"><Icon name="check" size={18} /></span>{/if}
           </button>
           <CopyButton text={npub(account.pubkey)} class="ghost small" labelClass="copy-id-label" label="Copy ID" copiedLabel="Copied" ariaLabel={`Copy Nostr ID for ${displayName(account.pubkey)}`} />
-          {#if confirming === account.pubkey}
+          {#if account.type === 'shared'}
+            <a
+              class="ghost small backup-link"
+              href={getSharedLoginBackupUrl(npub(account.pubkey), getSharedLoginOrigin())}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Back up or manage key on login.iris.to"
+            >
+              Backup
+            </a>
+          {:else if confirming === account.pubkey}
             <button class="danger small" onclick={() => { accounts.remove(account.pubkey); confirming = null }}>Remove</button>
             <button class="ghost small" onclick={() => (confirming = null)}>Cancel</button>
           {:else}
@@ -240,6 +252,10 @@
   .small {
     font-size: 13px;
     padding: 6px 10px;
+  }
+  .backup-link {
+    text-decoration: none;
+    white-space: nowrap;
   }
   .danger {
     border: 1px solid var(--danger-line);
