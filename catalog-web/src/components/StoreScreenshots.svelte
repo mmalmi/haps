@@ -2,8 +2,8 @@
   import { onMount } from 'svelte'
 
   const screenshots = [
-    { file: '/iris-app-store-browse.png', title: 'Browse', alt: 'Iris App Store showing apps from the public catalog.' },
-    { file: '/iris-app-store-installed.png', title: 'Installed', alt: 'Iris App Store showing a sample installed app with an update available.' },
+    { file: '/iris-app-store-browse.png', title: 'Browse', alt: 'Browse shows Haps, Hashtree, and Iris Market, with Hashtree selected.' },
+    { file: '/iris-app-store-installed.png', title: 'Installed', alt: 'Installed shows an update from Haps 0.1.29 to 0.1.30 and lists Hashtree as up to date.' },
   ]
 
   let viewport: HTMLDivElement
@@ -168,8 +168,8 @@
           <img
             src={shot.file}
             alt={shot.alt}
-            width="1050"
-            height="678"
+            width="960"
+            height="638"
             loading={index === 0 ? 'eager' : 'lazy'}
             draggable="false"
           />
