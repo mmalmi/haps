@@ -7,14 +7,9 @@ import type { BrowserSignerSession } from '@iris/identity/browserSigner'
 import { verifySigned } from './haps/model'
 import { social } from './social.svelte'
 import {
-  bumpSharedLoginUserEpoch,
-  getSharedLoginClient,
-  getSharedLoginUserEpoch,
   initSharedLoginFlag,
-  isSharedLoginEnabled,
-  isSharedLoginUnavailableError,
-  readSharedLoginSelection,
-  writeSharedLoginSelection,
+  sharedLogin,
+  SHARED_LOGIN_REMOTE_SIGNER_PERMISSIONS,
   type SharedLoginAccount,
 } from './sharedLogin'
 
@@ -96,8 +91,8 @@ class Accounts {
     } catch {
       // Unreadable storage starts signed out.
     }
-    if (isSharedLoginEnabled() && !this.active) {
-      const selection = readSharedLoginSelection()
+    if (sharedLogin.isEnabled() && !this.active) {
+      const selection = sharedLogin.readSelection()
       if (selection?.kind === 'shared') {
         if (!this.list.some((a) => a.pubkey === selection.pubkey)) {
           this.list = [
@@ -115,71 +110,49 @@ class Accounts {
     }
     this.restored = true
     social.setViewer(this.active)
-    if (isSharedLoginEnabled()) {
+    if (sharedLogin.isEnabled()) {
       void this.hydrateSharedLogin()
     }
   }
 
   async hydrateSharedLogin() {
-    if (!isSharedLoginEnabled()) return
-    const startupEpoch = getSharedLoginUserEpoch()
-
-    let sharedAccounts: SharedLoginAccount[]
-    try {
-      sharedAccounts = await getSharedLoginClient().listAccounts()
-    } catch {
-      // Bridge blocked, offline, or slow: keep browsing and existing logins usable.
-      return
-    }
-    if (!isSharedLoginEnabled()) return
-    this.mergeSharedAccounts(sharedAccounts)
-
-    // Respect any account the user already picked while the bridge was connecting.
-    if (getSharedLoginUserEpoch() !== startupEpoch) return
-
-    const selection = readSharedLoginSelection()
-    if (selection?.kind === 'shared') {
-      const match = sharedAccounts.find((item) => item.pubkey === selection.pubkey)
-      if (match) {
-        if (match.name && match.name !== selection.name) {
-          writeSharedLoginSelection({ kind: 'shared', pubkey: match.pubkey, name: match.name })
-        }
-        if (this.active !== match.pubkey) {
-          this.active = match.pubkey
-          social.setViewer(match.pubkey)
-        }
-        return
-      }
-      writeSharedLoginSelection(null)
-      if (this.active === selection.pubkey) {
-        const fallback = this.list.find((a) => a.type !== 'shared')
-          ?? this.list.find((a) => a.pubkey === sharedAccounts.at(-1)?.pubkey)
-          ?? null
-        this.active = fallback?.pubkey ?? null
-        if (fallback?.type === 'shared') {
-          writeSharedLoginSelection({ kind: 'shared', pubkey: fallback.pubkey, name: fallback.name })
-        }
-        this.save()
-        social.setViewer(this.active)
-      }
-      return
-    }
-
-    if (selection?.kind === 'local' || selection?.kind === 'signed_out' || this.active) {
-      return
-    }
-
-    const latestShared = sharedAccounts.at(-1)
-    if (!latestShared || !isSharedLoginEnabled() || getSharedLoginUserEpoch() !== startupEpoch) {
-      return
-    }
-    this.active = latestShared.pubkey
-    writeSharedLoginSelection({
-      kind: 'shared',
-      pubkey: latestShared.pubkey,
-      name: latestShared.name,
+    if (!sharedLogin.isEnabled()) return
+    const current = this.current
+    const resolution = await sharedLogin.resolveStartupSession({
+      currentAccountKind: current ? (current.type === 'shared' ? 'shared' : 'local') : 'none',
+      currentPubkey: current?.pubkey ?? null,
     })
-    social.setViewer(latestShared.pubkey)
+    if (!sharedLogin.isEnabled()) return
+    if (resolution.session) {
+      this.mergeSharedAccounts(resolution.accounts)
+    }
+
+    if (resolution.action === 'activate') {
+      if (!this.list.some((a) => a.pubkey === resolution.account.pubkey)) {
+        this.list = [
+          ...this.list,
+          {
+            pubkey: resolution.account.pubkey,
+            type: 'shared',
+            addedAt: resolution.account.createdAt || Date.now(),
+            name: resolution.account.name,
+          },
+        ]
+      }
+      if (this.active !== resolution.account.pubkey) {
+        this.active = resolution.account.pubkey
+        social.setViewer(resolution.account.pubkey)
+      }
+      return
+    }
+
+    if (resolution.action === 'sign_out') {
+      if (this.current?.type === 'shared' || (this.active && !this.list.some((a) => a.pubkey === this.active))) {
+        this.active = null
+        this.save()
+        social.setViewer(null)
+      }
+    }
   }
 
   private mergeSharedAccounts(sharedAccounts: readonly SharedLoginAccount[]) {
@@ -215,55 +188,78 @@ class Accounts {
   }
 
   activate(pubkey: string | null) {
-    bumpSharedLoginUserEpoch()
+    if (!pubkey) {
+      this.signOut()
+      return
+    }
     this.active = pubkey
     this.save()
-    if (isSharedLoginEnabled()) {
-      if (!pubkey) {
-        writeSharedLoginSelection({ kind: 'signed_out' })
+    if (sharedLogin.isEnabled()) {
+      const target = this.list.find((account) => account.pubkey === pubkey)
+      if (target?.type === 'shared') {
+        void sharedLogin.selectSharedAccount(pubkey, target.name ? { name: target.name } : undefined)
       } else {
-        const target = this.list.find((account) => account.pubkey === pubkey)
-        if (target?.type === 'shared') {
-          writeSharedLoginSelection({ kind: 'shared', pubkey, name: target.name })
-        } else {
-          writeSharedLoginSelection({ kind: 'local', pubkey })
-        }
+        sharedLogin.selectLocalAccount(pubkey)
       }
+    } else {
+      sharedLogin.bumpUserEpoch()
     }
     social.setViewer(pubkey)
   }
 
   signOut() {
-    this.activate(null)
+    this.active = null
+    this.save()
+    if (sharedLogin.isEnabled()) {
+      void sharedLogin.signOut()
+    } else {
+      sharedLogin.bumpUserEpoch()
+    }
+    social.setViewer(null)
   }
 
   remove(pubkey: string) {
-    bumpSharedLoginUserEpoch()
+    sharedLogin.bumpUserEpoch()
     const target = this.list.find((account) => account.pubkey === pubkey)
     if (target?.type === 'shared') {
       if (this.active === pubkey) this.signOut()
       return
     }
     this.list = this.list.filter((account) => account.pubkey !== pubkey)
-    if (this.active === pubkey) this.activate(null)
+    if (this.active === pubkey) this.signOut()
     else this.save()
   }
 
   async loginWithExtension() {
-    bumpSharedLoginUserEpoch()
     const nostr = nip07()
     if (!nostr) throw new Error('No Nostr extension was found in this browser.')
     const raw = (await nostr.getPublicKey())?.trim().toLowerCase()
     if (!HEX_KEY.test(raw)) throw new Error('Extension returned an invalid public key.')
+    if (sharedLogin.isEnabled()) {
+      const shared = await sharedLogin.registerExtension({ pubkey: raw })
+      if (shared) {
+        this.addShared(shared)
+        return
+      }
+    }
     this.add({ pubkey: raw, type: 'extension', addedAt: Date.now() })
   }
 
   /** Returns false when the visitor cancels the signer dialog. */
   async loginWithRemoteSigner() {
-    bumpSharedLoginUserEpoch()
     const { requestBrowserSigner } = await import('@iris/identity/browserSigner')
-    const session = await requestBrowserSigner({ name: 'Iris App Store' })
+    const session = await requestBrowserSigner({
+      name: 'Iris App Store',
+      permissions: SHARED_LOGIN_REMOTE_SIGNER_PERMISSIONS,
+    })
     if (!session) return false
+    if (sharedLogin.isEnabled()) {
+      const shared = await sharedLogin.importRemoteSigner(session)
+      if (shared) {
+        this.addShared(shared)
+        return true
+      }
+    }
     this.add({ pubkey: session.pubkey, type: 'nip46', addedAt: Date.now(), remoteSigner: session })
     return true
   }
@@ -282,8 +278,8 @@ class Accounts {
       if (!nostr) throw new Error('Nostr extension is unavailable. Check your extension and try again.')
       signed = await nostr.signEvent(draft)
     } else if (account.type === 'shared') {
-      if (!isSharedLoginEnabled()) throw new Error('Shared login is disabled.')
-      const signer = getSharedLoginClient().createEventSigner(account.pubkey)
+      if (!sharedLogin.isEnabled()) throw new Error('Shared login is disabled.')
+      const signer = sharedLogin.createEventSigner(account.pubkey)
       signed = await signer.signEvent(draft)
     } else {
       if (!account.remoteSigner) throw new Error('Remote signer session is missing. Sign in again.')
@@ -302,17 +298,42 @@ class Accounts {
     return signed
   }
 
-  addSecretKey(input: string) {
-    bumpSharedLoginUserEpoch()
-    const nsec = input.trim()
+  async addSecretKey(input: string) {
+    const trimmed = input.trim()
+    let secretBytes: Uint8Array
     let pubkey: string
     try {
-      const decoded = decode(nsec)
-      if (decoded.type !== 'nsec') throw new Error()
-      pubkey = getPublicKey(decoded.data)
+      if (HEX_KEY.test(trimmed.toLowerCase())) {
+        const hex = trimmed.toLowerCase()
+        secretBytes = new Uint8Array(32)
+        for (let i = 0; i < 32; i += 1) {
+          secretBytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16)
+        }
+        pubkey = getPublicKey(secretBytes)
+      } else {
+        const decoded = decode(trimmed)
+        if (decoded.type !== 'nsec') throw new Error()
+        secretBytes = decoded.data
+        pubkey = getPublicKey(secretBytes)
+      }
     } catch {
       throw new Error('Invalid nsec')
     }
+    if (sharedLogin.isEnabled()) {
+      try {
+        const shared = await sharedLogin.importNsec(trimmed)
+        if (shared) {
+          secretBytes.fill(0)
+          this.addShared(shared)
+          return
+        }
+      } catch (error) {
+        secretBytes.fill(0)
+        throw error
+      }
+    }
+    const nsec = nsecEncode(secretBytes)
+    secretBytes.fill(0)
     if (this.list.some((account) => account.pubkey === pubkey && account.type !== 'shared')) {
       throw new Error('Profile already added')
     }
@@ -320,31 +341,28 @@ class Accounts {
   }
 
   async create() {
-    bumpSharedLoginUserEpoch()
-    if (isSharedLoginEnabled()) {
-      try {
-        const created = await getSharedLoginClient().createAccount()
-        const existingLocal = this.list.find((a) => a.pubkey === created.pubkey && a.type !== 'shared')
-        if (existingLocal) {
-          this.activate(existingLocal.pubkey)
-        } else {
-          this.add({
-            pubkey: created.pubkey,
-            type: 'shared',
-            addedAt: created.createdAt || Date.now(),
-            name: created.name,
-          })
-        }
+    if (sharedLogin.isEnabled()) {
+      const created = await sharedLogin.createAccount()
+      if (created) {
+        this.addShared(created)
         return
-      } catch (error) {
-        if (!isSharedLoginUnavailableError(error)) {
-          throw error
-        }
-        // Bridge unavailable or timed out: fall back to a local key on this device.
       }
     }
     const secret = generateSecretKey()
     this.add({ pubkey: getPublicKey(secret), type: 'nsec', addedAt: Date.now(), nsec: nsecEncode(secret) })
+  }
+
+  private addShared(shared: SharedLoginAccount) {
+    const next: Account = {
+      pubkey: shared.pubkey,
+      type: 'shared',
+      addedAt: shared.createdAt || Date.now(),
+      name: shared.name,
+    }
+    this.list = [...this.list.filter((a) => a.pubkey !== shared.pubkey), next]
+    this.active = shared.pubkey
+    this.save()
+    social.setViewer(shared.pubkey)
   }
 
   private add(account: Account) {

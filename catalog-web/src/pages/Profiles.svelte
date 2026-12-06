@@ -57,16 +57,20 @@
     }
   }
 
-  function addSecret(event: SubmitEvent) {
+  async function addSecret(event: SubmitEvent) {
     event.preventDefault()
+    if (busy) return
     secretError = ''
+    busy = true
     try {
-      accounts.addSecretKey(secret)
+      await accounts.addSecretKey(secret)
       secret = ''
       showSecret = false
       done()
     } catch (e) {
       secretError = e instanceof Error ? e.message : 'Invalid nsec'
+    } finally {
+      busy = false
     }
   }
 
@@ -145,7 +149,7 @@
         {#if secretError}<p class="error" role="alert">{secretError}</p>{/if}
         <div class="secret-actions">
           <button type="button" class="ghost" onclick={() => { showSecret = false; secret = ''; secretError = '' }}>Cancel</button>
-          <button type="submit" class="primary">Add</button>
+          <button type="submit" class="primary" disabled={busy}>Add</button>
         </div>
       </form>
     {:else}
