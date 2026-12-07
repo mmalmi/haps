@@ -53,6 +53,18 @@ internal fun checkInstall(condition: Boolean, message: String) {
     if (!condition) throw InstallProblem(message)
 }
 
+internal fun selfUpdateBlockReason(
+    packageId: String,
+    selfPackage: String,
+    selfPublisher: String,
+    releasePublisher: String,
+): String? {
+    if (packageId != selfPackage) return null
+    if (selfPublisher.isEmpty()) return "This store cannot replace itself."
+    if (releasePublisher != selfPublisher) return "This update belongs to a different publisher."
+    return null
+}
+
 internal data class ApkIdentity(
     val packageId: String,
     val versionCode: Long,

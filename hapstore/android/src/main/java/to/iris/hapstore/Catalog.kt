@@ -30,6 +30,7 @@ data class CatalogApp(
     val icon: String? = null,
     val images: List<String> = emptyList(),
     val description: String = "",
+    val createdAt: Long = 0L,
 )
 
 data class PublisherProfile(
@@ -68,15 +69,44 @@ internal object CatalogNative {
     @JvmStatic external fun project(input: String): String
     @JvmStatic external fun loadSocialGraph(root: String, bytes: ByteArray): Boolean
     @JvmStatic external fun validateUpgrade(installedPublisher: String, installedVersion: Long, publisher: String, version: Long): String?
+    @JvmStatic external fun initTransport(relaysJson: String, fipsSeedsJson: String, cacheDir: String): Boolean
+    @JvmStatic external fun queryEvents(filtersJson: String, timeoutMs: Long): String
+    @JvmStatic external fun transportStatus(): String
 }
+
+internal fun rankBrowseApps(
+    apps: List<CatalogApp>,
+    socials: Map<String, SocialStatus>,
+    featuredPublisher: String = Catalog.FEATURED_PUBLISHER,
+): List<CatalogApp> = apps.sortedWith(
+    compareBy<CatalogApp>(
+        { app ->
+            val social = socials[app.publisher]
+            when {
+                social?.muted == true || social?.overmuted == true -> 3
+                app.publisher == featuredPublisher -> 0
+                social?.distance != null && social.distance <= 1 -> 0
+                social?.distance != null && social.distance <= 2 -> 1
+                else -> 2
+            }
+        },
+        { app -> if (app.publisher == featuredPublisher) 0 else 1 },
+        { app -> -app.createdAt },
+        { app -> app.name.lowercase() },
+        { app -> app.packageId },
+    ),
+)
 
 /** Blocking queries for the UI's worker thread. Only shared Rust projections reach the UI. */
 class Catalog(private val cacheDir: File? = null) {
     companion object {
         const val INDEXER = "44dc0ab0606436c14454d7ecf3581b7b4f1b48857fd9851896a07dcf2b72b2bb"
+        const val FEATURED_PUBLISHER = "336f319763657d6b0e65a5b5876719e8c8dcdcf9396852be71ee26b73368b29b"
         const val PUBLIC_GRAPH_ROOT = "4523be58d395b1b196a9b8c82b038b6895cb02b683d0c253a955068dba1facd0"
         const val PUBLIC_GRAPH_SHA256 = "466d58a9d6ef2155539744666ed34dddec555afd4aec7b76addc401a80a8e519"
         private const val MAX_GRAPH_BYTES = 4L * 1024 * 1024
+        private val transportLock = Any()
+        @Volatile private var transportReady = false
         private val RESERVED_NAMES = mapOf(
             INDEXER to "Zapstore",
             "78ce6faa72264387284e647ba6938995735ec8c7d5c5a65737e55130f026307d" to "Zapstore",
@@ -104,10 +134,30 @@ class Catalog(private val cacheDir: File? = null) {
 
     private fun platforms() = Build.SUPPORTED_ABIS.map { "android-$it" } + "android-universal"
 
-    private fun apps(filter: JSONObject, term: String, requireCompletePage: Boolean = false): List<CatalogApp> {
-        val records = query(filter)
+    private fun ensureTransport() {
+        if (BuildConfig.FIXTURE_MODE || transportReady) return
+        synchronized(transportLock) {
+            if (transportReady) return
+            val relays = BuildConfig.CATALOG_RELAYS.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+            val seeds = BuildConfig.FIPS_SEEDS.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+            if (!CatalogNative.initTransport(
+                    JSONArray(relays).toString(),
+                    JSONArray(seeds).toString(),
+                    cacheDir?.absolutePath.orEmpty(),
+                )
+            ) {
+                throw IOException("Iris App Store couldn't start its catalog transport.")
+            }
+            transportReady = true
+        }
+    }
+
+    private fun apps(filters: List<JSONObject>, term: String, requireCompletePage: Boolean = false): List<CatalogApp> {
+        val records = query(filters)
         // The relay can stop at the request limit. That page cannot establish an unambiguous publisher.
-        if (requireCompletePage && records.length() >= filter.getInt("limit")) throw PublisherLookupLimit()
+        if (requireCompletePage && filters.size == 1 && records.length() >= filters[0].getInt("limit")) {
+            throw PublisherLookupLimit()
+        }
         val result = JSONArray(CatalogNative.project(JSONObject()
             .put("op", "browse").put("events", records)
             .put("abis", JSONArray(Build.SUPPORTED_ABIS.toList())).put("query", term).toString()))
@@ -122,15 +172,52 @@ class Catalog(private val cacheDir: File? = null) {
                 icon = if (a.isNull("icon")) null else a.getString("icon"),
                 images = a.optJSONArray("images")?.let { images -> List(images.length()) { images.getString(it) } }.orEmpty(),
                 description = a.optString("description").displayText(id).orEmpty(),
+                createdAt = a.optLong("createdAt", 0L),
             )
         }
     }
 
+    private fun apps(filter: JSONObject, term: String, requireCompletePage: Boolean = false): List<CatalogApp> =
+        apps(listOf(filter), term, requireCompletePage)
+
     fun browse(query: String = ""): List<CatalogApp> {
         val term = query.trim().take(200)
-        val filter = notes(32267, 48).put("#f", JSONArray(platforms()))
+        val platformList = JSONArray(platforms())
+        if (term.isEmpty() && !BuildConfig.FIXTURE_MODE) {
+            val general = notes(32267, 48).put("#f", platformList)
+            val featured = notes(32267, 32)
+                .put("authors", JSONArray().put(FEATURED_PUBLISHER))
+                .put("#f", platformList)
+            val loaded = apps(listOf(general, featured), "")
+            val statuses = if (graphLoaded) {
+                runCatching { social(loaded.map { it.publisher }.toSet()) }.getOrDefault(emptyMap())
+            } else {
+                emptyMap()
+            }
+            return rankBrowseApps(loaded, statuses)
+        }
+        val filter = notes(32267, 48).put("#f", platformList)
         if (term.isNotEmpty()) filter.put("search", term)
         return apps(filter, term)
+    }
+
+    internal suspend fun checkSelfUpdate(
+        packageId: String,
+        publisher: String,
+        installedVersionCode: Long,
+        installedCertificates: Set<String>,
+    ): StoreChoice? {
+        if (publisher.isEmpty()) return null
+        val found = choices(packageId, publisher)
+        return found.firstOrNull { choice ->
+            val apk = choice.release?.apk ?: return@firstOrNull false
+            apk.packageId == packageId &&
+                apk.publisher == publisher &&
+                apk.versionCode > installedVersionCode &&
+                (installedCertificates.isEmpty() ||
+                    apk.certificates == installedCertificates ||
+                    (apk.certificates.size == 1 && installedCertificates.size == 1))
+        }
     }
 
     fun byPublisher(publisher: String): List<CatalogApp> {
@@ -349,7 +436,29 @@ class Catalog(private val cacheDir: File? = null) {
 
     private fun JSONArray.strings() = (0 until length()).map { getString(it) }
 
-    private fun query(filter: JSONObject): JSONArray {
+    private fun query(filter: JSONObject): JSONArray = query(listOf(filter))
+
+    private fun query(filters: List<JSONObject>): JSONArray {
+        if (filters.isEmpty()) return JSONArray()
+        if (!BuildConfig.FIXTURE_MODE) {
+            ensureTransport()
+            val encoded = JSONArray().apply { filters.forEach { put(it) } }.toString()
+            return JSONArray(CatalogNative.queryEvents(encoded, 8_000L))
+        }
+        val merged = JSONArray()
+        val seen = HashSet<String>()
+        for (filter in filters) {
+            val batch = queryFixtureLoopback(filter)
+            for (i in 0 until batch.length()) {
+                val event = batch.optJSONObject(i) ?: continue
+                val id = event.optString("id")
+                if (id.isEmpty() || seen.add(id)) merged.put(event)
+            }
+        }
+        return merged
+    }
+
+    private fun queryFixtureLoopback(filter: JSONObject): JSONArray {
         val request = Request.Builder().url(BuildConfig.CATALOG_RELAY).build()
         val limit = filter.getInt("limit")
         val results = JSONArray()

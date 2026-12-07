@@ -2,6 +2,7 @@
 // Kept at module scope so navigating to an app and pressing Back is instant.
 import { untrack } from 'svelte'
 import { SvelteMap } from 'svelte/reactivity'
+import { DEFAULT_STARTING_POINT } from './config'
 import { readZapstore } from './net/nostr'
 import { ASSET_KIND, INDEXER, RELEASE_KIND, latestByAddress, parseApp, parseAsset, parseRelease, type ZapApp, type ZapAsset, type ZapRelease } from './zapstore'
 import { SOFTWARE_KIND } from './haps/model'
@@ -146,8 +147,18 @@ export class ZapstoreListing {
     this.status = 'loading'
     this.timer = setTimeout(async () => {
       try {
-        const events = await readZapstore({ kinds: [SOFTWARE_KIND], ...(term ? { search: term } : {}), limit: size }, controller.signal)
+        const queries = term
+          ? [readZapstore({ kinds: [SOFTWARE_KIND], search: term, limit: size }, controller.signal)]
+          : [
+              readZapstore({ kinds: [SOFTWARE_KIND], limit: size }, controller.signal),
+              readZapstore({ kinds: [SOFTWARE_KIND], authors: [DEFAULT_STARTING_POINT], limit: 32 }, controller.signal)
+                .catch(() => []),
+            ]
+        const batches = await Promise.all(queries)
         if (controller.signal.aborted) return
+        const byId = new Map<string, (typeof batches)[number][number]>()
+        for (const batch of batches) for (const event of batch) byId.set(event.id, event)
+        const events = [...byId.values()]
         const words = term.toLowerCase().split(/\s+/).filter(Boolean)
         const parsed = latestByAddress(events.map(parseApp))
         this.rememberApps(parsed)
@@ -156,7 +167,7 @@ export class ZapstoreListing {
           const text = [app.name, app.id, app.summary, app.event.content, ...tags].join(' ').toLowerCase()
           return words.every((word) => text.includes(word))
         })
-        this.more = events.length === size && size < MAX
+        this.more = batches[0].length >= size && size < MAX
         this.status = 'ready'
       } catch {
         if (!controller.signal.aborted) {

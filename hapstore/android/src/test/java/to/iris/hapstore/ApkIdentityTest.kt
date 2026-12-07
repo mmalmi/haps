@@ -64,4 +64,36 @@ class ApkIdentityTest {
         assertFalse(apk.continues(setOf("old", "new")))
         assertFalse(apk.continues(emptySet()))
     }
+
+    @Test fun selfUpdateRequiresPinnedPublisher() {
+        val selfPkg = "to.iris.hapstore"
+        val owner = "336f319763657d6b0e65a5b5876719e8c8dcdcf9396852be71ee26b73368b29b"
+        assertNull(selfUpdateBlockReason(selfPkg, selfPkg, owner, owner))
+        assertNotNull(selfUpdateBlockReason(selfPkg, selfPkg, owner, "other"))
+        assertNotNull(selfUpdateBlockReason(selfPkg, selfPkg, "", owner))
+        assertNull(selfUpdateBlockReason("to.iris.market", selfPkg, owner, "other"))
+    }
+
+    @Test fun browseRankingPrioritizesFeaturedAndInNetworkApps() {
+        val featured = Catalog.FEATURED_PUBLISHER
+        val friend = "11".repeat(32)
+        val stranger = "22".repeat(32)
+        val muted = "33".repeat(32)
+        val apps = listOf(
+            CatalogApp("com.muted.app", muted, "Muted", "", createdAt = 500),
+            CatalogApp("com.stranger.new", stranger, "Stranger New", "", createdAt = 400),
+            CatalogApp("com.friend.app", friend, "Friend App", "", createdAt = 200),
+            CatalogApp("to.iris.market", featured, "Iris Market", "", createdAt = 100),
+        )
+        val socials = mapOf(
+            featured to SocialStatus(distance = 0, isRoot = true),
+            friend to SocialStatus(distance = 1, followedByFriends = 3),
+            muted to SocialStatus(distance = 1, muted = true),
+        )
+        val ranked = rankBrowseApps(apps, socials, featured)
+        assertEquals(
+            listOf("to.iris.market", "com.friend.app", "com.stranger.new", "com.muted.app"),
+            ranked.map { it.packageId },
+        )
+    }
 }

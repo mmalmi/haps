@@ -1,6 +1,6 @@
 //! Signed Zapstore app, release, profile, and social graph projections for an Android device.
 //! The Nostr signer identifies the listing. Android independently authenticates the APK signer.
-use crate::listing_artwork::{self, ZAPSTORE_CDN};
+use crate::listing_artwork;
 use crate::profile::{self, PublisherProfile, https_url as https, is_hex_digest as digest};
 use nostr::{Event, Timestamp};
 use nostr_social_graph::{NostrEvent as GraphEvent, SocialGraph};
@@ -23,6 +23,7 @@ pub struct App {
     pub description: String,
     pub icon: Option<String>,
     pub images: Vec<String>,
+    pub created_at: u64,
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -151,9 +152,10 @@ pub fn browse(events: &[Event], query: &str, abis: &[String]) -> Vec<App> {
                     name: name.into(),
                     publisher: e.pubkey.to_hex(),
                     icon: field(e, "icon")
-                        .filter(|url| listing_artwork::supports(url, &[ZAPSTORE_CDN]))
+                        .filter(|url| listing_artwork::android_icon(url))
                         .map(str::to_owned),
                     images: listing_artwork::screenshots(e, listing_artwork::android_screenshot),
+                    created_at: e.created_at.as_secs(),
                     summary,
                     description,
                 })
@@ -488,6 +490,9 @@ mod tests {
             (format!("https://cdn.zapstore.dev/{hash}"), true),
             (format!("https://cdn.zapstore.dev/{hash}.webp"), true),
             (format!("https://cdn.zapstore.dev/{hash}.jpeg"), true),
+            (format!("https://cdn.iris.to/{hash}.png"), true),
+            (format!("https://cdn.iris.to/{hash}.webp"), true),
+            (format!("https://cdn.iris.to/{hash}.svg"), false),
             (format!("https://cdn.zapstore.dev/{hash}.svg"), false),
             (format!("https://cdn.zapstore.dev/{hash}?track"), false),
             (

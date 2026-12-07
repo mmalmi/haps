@@ -34,6 +34,10 @@ pub(crate) fn screenshots(event: &Event, accepted: impl Fn(&str) -> bool) -> Vec
         .collect()
 }
 
+pub(crate) fn android_icon(url: &str) -> bool {
+    supports(url, &[ZAPSTORE_CDN, IRIS_CDN])
+}
+
 pub(crate) fn android_screenshot(url: &str) -> bool {
     supports(url, &[ZAPSTORE_CDN]) || (url.ends_with(".png") && supports(url, &[IRIS_CDN]))
 }

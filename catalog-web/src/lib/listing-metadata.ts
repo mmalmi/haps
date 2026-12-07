@@ -3,10 +3,16 @@ export function isIrisScreenshot(url: string): boolean {
   return typeof url === 'string' && /^https:\/\/cdn\.iris\.to\/[a-f0-9]{64}\.png$/.exec(url)?.[0] === url
 }
 
+export function isIrisIcon(url: string): boolean {
+  return typeof url === 'string' && /^https:\/\/cdn\.iris\.to\/[a-f0-9]{64}\.(?:png|webp|jpg|jpeg)$/.exec(url)?.[0] === url
+}
+
 export function listingImage(url: string, androidField?: 'icon' | 'image'): boolean {
   const match = /^https:\/\/(cdn\.zapstore\.dev|cdn\.iris\.to|upload\.iris\.to)\/[a-f0-9]{64}(?:\.(?:png|webp|jpg|jpeg))?$/.exec(url)
   return !!match && match[0] === url &&
-    (!androidField || match[1] === 'cdn.zapstore.dev' || (androidField === 'image' && isIrisScreenshot(url)))
+    (!androidField || match[1] === 'cdn.zapstore.dev' ||
+      (androidField === 'image' && isIrisScreenshot(url)) ||
+      (androidField === 'icon' && isIrisIcon(url)))
 }
 
 export function nativeListingMetadata(tags: string[][]) {

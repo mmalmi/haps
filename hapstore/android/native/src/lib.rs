@@ -4,6 +4,7 @@ mod catalog;
 mod listing_artwork;
 #[path = "../../../../src/profile.rs"]
 mod profile;
+mod pubsub;
 #[path = "../../../../src/update_policy.rs"]
 mod update_policy;
 
@@ -16,7 +17,10 @@ use nostr::Event;
 use nostr_social_graph::SocialGraph;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::sync::{Mutex, OnceLock};
+use std::{
+    path::PathBuf,
+    sync::{Mutex, OnceLock},
+};
 
 const MAX_SOCIAL_GRAPH_BYTES: usize = 8 * 1024 * 1024;
 static SOCIAL_GRAPH: OnceLock<Mutex<Option<SocialGraph>>> = OnceLock::new();
@@ -182,6 +186,61 @@ pub extern "system" fn Java_to_iris_hapstore_CatalogNative_validateUpgrade(
     };
     message
         .and_then(|m| env.new_string(m).ok())
+        .map(|s| s.into_raw())
+        .unwrap_or_default()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_to_iris_hapstore_CatalogNative_initTransport(
+    mut env: JNIEnv,
+    _: JClass,
+    relays_json: JString,
+    fips_seeds_json: JString,
+    cache_dir: JString,
+) -> jboolean {
+    let relays: Vec<String> = string(&mut env, &relays_json)
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+    let fips_seeds: Vec<String> = string(&mut env, &fips_seeds_json)
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+    let dir = string(&mut env, &cache_dir)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+    u8::from(pubsub::init_transport(relays, fips_seeds, dir).is_ok())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_to_iris_hapstore_CatalogNative_queryEvents(
+    mut env: JNIEnv,
+    _: JClass,
+    filters_json: JString,
+    timeout_ms: jlong,
+) -> jstring {
+    let Some(filters) = string(&mut env, &filters_json) else {
+        let _ = env.throw_new("java/lang/IllegalArgumentException", "Invalid filter input");
+        return std::ptr::null_mut();
+    };
+    let timeout = u64::try_from(timeout_ms).unwrap_or(5_000);
+    match pubsub::query_json(&filters, timeout) {
+        Ok(encoded) => env
+            .new_string(encoded)
+            .map(|s| s.into_raw())
+            .unwrap_or_default(),
+        Err(message) => {
+            let _ = env.throw_new("java/io/IOException", message);
+            std::ptr::null_mut()
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_to_iris_hapstore_CatalogNative_transportStatus(
+    env: JNIEnv,
+    _: JClass,
+) -> jstring {
+    env.new_string(pubsub::transport_status_json())
         .map(|s| s.into_raw())
         .unwrap_or_default()
 }

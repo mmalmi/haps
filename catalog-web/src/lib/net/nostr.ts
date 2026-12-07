@@ -66,13 +66,31 @@ export async function publishEvent(event: Event, extraRelays: string[] = []) {
   return result
 }
 
-/** A catalog query stays on the relay which applies Zapstore's admission policy. */
+/** Read Android catalog records across both Zapstore's relay and Iris public relays via nostr-pubsub. */
 export async function readZapstore(filter: Filter, signal?: AbortSignal) {
-  const result = await nostr().queryTransientRelay(ZAPSTORE_RELAY, [filter], {
-    limit: filter.limit ?? 64,
-    deadline: Date.now() + 8000,
-    signal,
-  })
-  if (!result.complete && !result.events.length) throw new Error('Zapstore catalog unavailable')
-  return result.events as Event[]
+  const publicFilter: Filter = { ...filter }
+  if ('search' in publicFilter) {
+    delete publicFilter.search
+    publicFilter.limit = Math.max(publicFilter.limit ?? 64, 64)
+  }
+  const [zapResult, publicResult] = await Promise.allSettled([
+    nostr().queryTransientRelay(ZAPSTORE_RELAY, [filter], {
+      limit: filter.limit ?? 64,
+      deadline: Date.now() + 8000,
+      signal,
+    }),
+    lookup([publicFilter], { timeoutMs: 6000, signal }),
+  ])
+  const events = new Map<string, Event>()
+  let anyComplete = false
+  if (zapResult.status === 'fulfilled') {
+    if (zapResult.value.complete || zapResult.value.events.length > 0) anyComplete = true
+    for (const event of zapResult.value.events as Event[]) events.set(event.id, event)
+  }
+  if (publicResult.status === 'fulfilled') {
+    anyComplete = true
+    for (const event of publicResult.value) events.set(event.id, event)
+  }
+  if (!anyComplete && !events.size) throw new Error('Android catalog unavailable')
+  return [...events.values()]
 }

@@ -61,7 +61,8 @@ test('verified media is optional, ordered and content-addressed', () => {
       assert.equal(gallery.content,signed.content)
     }
     const {source,previous}=input('zapstore')
-    assert.throws(()=>prepareListing({...source,icon:iris},previous,previous.id,dir,20))
+    assert.ok(prepareListing({...source,icon:iris},previous,previous.id,dir,20))
+    assert.throws(()=>prepareListing({...source,icon:{...iris,url:iris.url.replace('/cdn.','/upload.')}},previous,previous.id,dir,20))
     for (const url of [iris.url.replace('/cdn.', '/upload.'), iris.url+'?track=1', iris.url.slice(0,-4), iris.url+'\n']) {
       assert.throws(()=>prepareListing({...source,images:[{...iris,url}]},previous,previous.id,dir,20))
     }

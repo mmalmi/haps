@@ -28,6 +28,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -37,8 +39,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -185,8 +190,12 @@ class MainActivity : ComponentActivity() {
         var inventoryError by remember { mutableStateOf("") }
         var inventoryReady by remember { mutableStateOf(false) }
         var refreshing by remember { mutableStateOf(true) }
+        var selfUpdate by remember { mutableStateOf<StoreChoice?>(null) }
+        var selfUpdating by remember { mutableStateOf(false) }
         val scope = rememberCoroutineScope()
         val stateHolder = rememberSaveableStateHolder()
+        val focusManager = LocalFocusManager.current
+        val keyboard = LocalSoftwareKeyboardController.current
 
         val routes = remember(stack) { stack.mapNotNull(StoreRoute::decode) }
         val installedById = remember(inventory) { inventory.associateBy { it.packageId } }
@@ -225,10 +234,11 @@ class MainActivity : ComponentActivity() {
         }
 
         LaunchedEffect(operation) {
-            if (operation == Packages.INSTALLED) {
+            if (operation == Packages.INSTALLED || operation == Packages.UPDATED_SELF) {
+                val shown = operation
                 delay(3_000)
-                packages.dismissStatus(Packages.INSTALLED)
-                operation = ""
+                packages.dismissStatus(shown)
+                if (operation == shown) operation = ""
             }
         }
         LaunchedEffect(revision) {
@@ -238,6 +248,31 @@ class MainActivity : ComponentActivity() {
                 inventoryError = ""
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { inventoryError = "Iris App Store couldn’t read the installed apps."; inventoryReady = false }
+        }
+        LaunchedEffect(inventoryReady, browseRevision) {
+            if (!inventoryReady || BuildConfig.SELF_PUBLISHER.isEmpty()) return@LaunchedEffect
+            val selfDevice = installedById[packageName] ?: return@LaunchedEffect
+            try {
+                val found = catalog.checkSelfUpdate(
+                    packageId = packageName,
+                    publisher = BuildConfig.SELF_PUBLISHER,
+                    installedVersionCode = selfDevice.versionCode,
+                    installedCertificates = selfDevice.certificates,
+                )
+                val apk = found?.release?.apk
+                val eligible = apk != null && withContext(Dispatchers.IO) {
+                    packages.blockReason(apk, reviewed = selfDevice) == null
+                }
+                if (found != null && eligible) {
+                    selfUpdate = found
+                    val key = "$packageName|${BuildConfig.SELF_PUBLISHER}"
+                    choicesCache = choicesCache + (key to listOf(found))
+                    knownListings = knownListings + (listingKey(found.app.packageId, found.app.publisher) to found.app)
+                } else {
+                    selfUpdate = null
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { /* Quiet background self-update check. */ }
         }
         // Only reload Browse when the search query or an explicit refresh changes —
         // never when popping back from a card or switching tabs.
@@ -271,7 +306,14 @@ class MainActivity : ComponentActivity() {
             val loadedProfiles = profilesJob.await()
             if (loadedProfiles.isNotEmpty()) profiles = profiles + loadedProfiles
             val loadedSocial = socialJob.await()
-            if (loadedSocial.isNotEmpty()) socials = socials + loadedSocial
+            if (loadedSocial.isNotEmpty()) {
+                val merged = socials + loadedSocial
+                socials = merged
+                if (query.isBlank()) {
+                    val reranked = rankBrowseApps(rows, merged)
+                    if (reranked != rows) rows = reranked
+                }
+            }
         }
 
         val pending = remember(revision) { packages.pendingPackage() }
@@ -356,6 +398,63 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                                 if (inventoryError.isNotEmpty()) Text(inventoryError, color = MaterialTheme.colorScheme.error)
+                                val activeSelfUpdate = selfUpdate?.takeIf { choice ->
+                                    val selfDevice = installedById[packageName]
+                                    val apk = choice.release?.apk
+                                    frame.route == null && selfDevice != null && apk != null && apk.versionCode > selfDevice.versionCode
+                                }
+                                if (activeSelfUpdate != null) {
+                                    val updateApk = activeSelfUpdate.release!!.apk
+                                    val selfDevice = installedById[packageName]
+                                    Surface(
+                                        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
+                                            .clip(MaterialTheme.shapes.large)
+                                            .clickable { openListing(activeSelfUpdate.app, fromInstalled = true) },
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        shape = MaterialTheme.shapes.large,
+                                    ) {
+                                        Row(
+                                            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
+                                            Column(Modifier.weight(1f)) {
+                                                Text(
+                                                    "Iris App Store ${updateApk.version} available",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                )
+                                                Text(
+                                                    "Tap to review or update now",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
+                                                )
+                                            }
+                                            Button(
+                                                enabled = !selfUpdating && pending == null,
+                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                                                modifier = Modifier.height(36.dp),
+                                                onClick = {
+                                                    if (!packageManager.canRequestPackageInstalls()) {
+                                                        operation = "Allow installs from Iris App Store in Android settings, then return and tap again."
+                                                        try { startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))) }
+                                                        catch (_: RuntimeException) { operation = "Android couldn’t open install settings." }
+                                                        return@Button
+                                                    }
+                                                    scope.launch {
+                                                        selfUpdating = true
+                                                        operation = "Checking the download…"
+                                                        try { withContext(Dispatchers.IO) { packages.install(updateApk, reviewed = selfDevice, adoptExternal = false) } }
+                                                        catch (e: CancellationException) { throw e }
+                                                        catch (e: Exception) { operation = e.readable() }
+                                                        finally { selfUpdating = false; revision++ }
+                                                    }
+                                                },
+                                            ) { Text("Update") }
+                                        }
+                                    }
+                                }
 
                                 when (val route = frame.route) {
                                     is StoreRoute.Listing -> {
@@ -417,6 +516,8 @@ class MainActivity : ComponentActivity() {
                                                 OutlinedTextField(query, { query = it.take(160) }, Modifier.fillMaxWidth().padding(bottom = 14.dp),
                                                     placeholder = { Text("Search apps") }, leadingIcon = { Glyph(R.drawable.ic_search, null) },
                                                     shape = RoundedCornerShape(18.dp), singleLine = true,
+                                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                                    keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus(); keyboard?.hide() }),
                                                     colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
                                                         unfocusedContainerColor = MaterialTheme.colorScheme.surface))
                                                 if (refreshing && rows.isEmpty()) {

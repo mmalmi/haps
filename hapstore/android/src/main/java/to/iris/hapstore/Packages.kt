@@ -24,6 +24,7 @@ class Packages(context: Context) {
 
     companion object {
         const val INSTALLED = "Installed."
+        const val UPDATED_SELF = "Iris App Store updated."
         const val CHANGED = "to.iris.hapstore.INSTALL_CHANGED"
         private const val CHANGED_INSTALL = "The installed app changed. Review the update again."
         private val lock = Any()
@@ -51,13 +52,18 @@ class Packages(context: Context) {
     private fun deviceApp(info: PackageInfo): DeviceApp {
         val identity = info.identity()
         val binding = bindingFor(info)
-        val publisher = binding?.takeIf { identity.continues(it.getJSONArray("certificates").strings()) }
-            ?.getString("publisher")
+        val isSelf = info.packageName == app.packageName
+        val publisher = if (isSelf && BuildConfig.SELF_PUBLISHER.isNotEmpty()) {
+            BuildConfig.SELF_PUBLISHER
+        } else {
+            binding?.takeIf { identity.continues(it.getJSONArray("certificates").strings()) }
+                ?.getString("publisher")
+        }
         val source = runCatching { pm.getInstallSourceInfo(info.packageName) }.getOrNull()
         val label = info.applicationInfo?.loadLabel(pm)?.toString()?.trim().orEmpty()
         return DeviceApp(info.packageName, label.takeUnless { it.isBlank() || it == info.packageName } ?: "Unnamed app",
             info.versionName ?: info.longVersionCode.toString(), info.longVersionCode,
-            publisher, info.packageName != app.packageName && !isSystem(info), identity.certificates,
+            publisher, !isSelf && !isSystem(info), identity.certificates,
             source?.installingPackageName, info.firstInstallTime, info.lastUpdateTime)
     }
 
@@ -69,7 +75,7 @@ class Packages(context: Context) {
     }
 
     private fun eligible(release: ApkRelease, info: PackageInfo?, device: DeviceApp?, consent: Boolean): String? {
-        if (release.packageId == app.packageName) return "This store cannot replace itself."
+        selfUpdateBlockReason(release.packageId, app.packageName, BuildConfig.SELF_PUBLISHER, release.publisher)?.let { return it }
         if (info == null || device == null) return null
         if (isSystem(info)) return "Android manages this system app."
         // A damaged or unrecognised lineage must never turn an existing binding into an adoption offer.
@@ -272,13 +278,14 @@ class Packages(context: Context) {
 
     private fun acceptInstalled(operation: JSONObject, checkFile: Boolean): Boolean {
         val packageId = operation.getString("package")
+        val isSelf = packageId == app.packageName
         val info = packageInfo(packageId) ?: return false
         if (operation.has("firstInstall") && operation.getLong("firstInstall") != info.firstInstallTime) return false
         val existing = bindingFor(info)
         if (existing != null && existing.getString("publisher") != operation.getString("publisher")) return false
         if (info.longVersionCode != operation.getLong("version") ||
             info.identity().certificates != operation.getJSONArray("certificates").strings() ||
-            (checkFile && runCatching { pm.getInstallSourceInfo(packageId).installingPackageName }.getOrNull() != app.packageName))
+            (checkFile && !isSelf && runCatching { pm.getInstallSourceInfo(packageId).installingPackageName }.getOrNull() != app.packageName))
             return false
         if (checkFile) {
             val path = info.applicationInfo?.sourceDir ?: return false
@@ -302,7 +309,7 @@ class Packages(context: Context) {
             put("certificates", operation.getJSONArray("certificates"))
             put("firstInstall", info.firstInstallTime)
         }
-        finish(INSTALLED, packageId, binding)
+        finish(if (isSelf) UPDATED_SELF else INSTALLED, packageId, binding)
         return true
     }
 
@@ -313,6 +320,10 @@ class Packages(context: Context) {
         processSession = null
         confirmation = null
         changed()
+    }
+
+    internal fun onSelfReplaced() {
+        recover()
     }
 
     internal fun onStatus(intent: Intent) = synchronized(lock) {
@@ -360,5 +371,13 @@ private fun JSONArray.strings() = (0 until length()).mapTo(mutableSetOf()) { get
 class InstallStatusReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         Packages(context).onStatus(intent)
+    }
+}
+
+class SelfUpdatedReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+            Packages(context).onSelfReplaced()
+        }
     }
 }

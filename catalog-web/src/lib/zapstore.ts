@@ -2,7 +2,7 @@ import type { Event } from 'nostr-tools/pure'
 import { npubEncode } from 'nostr-tools/nip19'
 import { newerEvent, SOFTWARE_KIND, verifySigned } from './haps/model'
 import { isCanonicalEventId } from './haps/validate'
-import { isIrisScreenshot } from './listing-metadata'
+import { isIrisIcon, isIrisScreenshot } from './listing-metadata'
 
 export const RELEASE_KIND = 30063
 export const ASSET_KIND = 3063
@@ -50,7 +50,7 @@ export function parseApp(event: Event) {
     name,
     summary: (field(event, 'summary') || event.content).slice(0, 360),
     description: event.content.trim().slice(0, 4096),
-    icon: CDN_IMAGE.test(icon) ? icon : undefined,
+    icon: CDN_IMAGE.test(icon) || isIrisIcon(icon) ? icon : undefined,
     images,
     license,
     url: safeHttps(field(event, 'url')),
