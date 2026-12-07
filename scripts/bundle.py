@@ -2,12 +2,14 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
+import urllib.error
 import urllib.request
 import zipfile
 
@@ -16,20 +18,75 @@ sys.path.insert(0, str(ROOT.parent / 'hapstore' / 'desktop'))
 from create_launcher import portable
 
 MAX_ARCHIVE_BYTES = 256 * 1024 * 1024
+DEFAULT_HASHTREE_RELEASE_BASE = (
+    'https://upload.iris.to/npub1xdhnr9mrv47kkrn95k6cwecearydeh8e895990n3acntwvmgk2dsdeeycm'
+    '/releases%2Fhashtree'
+)
+
+
+def hashtree_release_base():
+    return os.environ.get('HAPS_HASHTREE_RELEASE_BASE', DEFAULT_HASHTREE_RELEASE_BASE).rstrip('/')
+
 
 def check_release():
     """Fail before building if companions are not publicly downloadable."""
     lock = json.loads((ROOT / 'hashtree-bundle.json').read_text())
-    url = f'https://api.github.com/repos/mmalmi/hashtree/releases/tags/{lock["tag"]}'
+    tag = lock['tag']
+    htree_url = f'{hashtree_release_base()}/{tag}/release.json'
+    try:
+        request = urllib.request.Request(htree_url, headers={'User-Agent': 'haps-release'})
+        with urllib.request.urlopen(request, timeout=30) as response:
+            release = json.load(response)
+        assert release['tag'] == tag
+        assert not release.get('draft') and not release.get('prerelease')
+        assets = {asset['name']: asset for asset in release['assets']}
+        for asset in lock['assets'].values():
+            assert assets[asset['name']]['sha256'] == asset['sha256']
+        print(f'All five pinned Hashtree {tag} assets are published on Hashtree')
+        return
+    except (urllib.error.URLError, OSError):
+        pass
+    url = f'https://api.github.com/repos/mmalmi/hashtree/releases/tags/{tag}'
     request = urllib.request.Request(url, headers={'User-Agent': 'haps-release'})
     with urllib.request.urlopen(request, timeout=30) as response:
         release = json.load(response)
-    assert release['tag_name'] == lock['tag']
+    assert release['tag_name'] == tag
     assert not release['draft'] and not release['prerelease']
     assets = {asset['name']: asset for asset in release['assets']}
     for asset in lock['assets'].values():
         assert assets[asset['name']]['digest'] == 'sha256:' + asset['sha256']
-    print(f'All five pinned Hashtree {lock["tag"]} assets are published')
+    print(f'All five pinned Hashtree {tag} assets are published')
+
+
+def download_verified_archive(urls, archive, expected_sha256, cache):
+    last_network_error = None
+    for url in urls:
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=cache, delete=False) as output:
+                temporary = Path(output.name)
+                digest = hashlib.sha256()
+                total = 0
+                request = urllib.request.Request(url, headers={'User-Agent': 'haps-release'})
+                with urllib.request.urlopen(request, timeout=120) as response:
+                    while chunk := response.read(1024 * 1024):
+                        total += len(chunk)
+                        if total > MAX_ARCHIVE_BYTES:
+                            raise ValueError('Hashtree archive exceeds download size limit')
+                        digest.update(chunk)
+                        output.write(chunk)
+            if digest.hexdigest() != expected_sha256:
+                raise ValueError('Hashtree archive checksum mismatch')
+            temporary.replace(archive)
+            return
+        except urllib.error.URLError as error:
+            last_network_error = error
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+    if last_network_error is not None:
+        raise last_network_error
+
 
 def stage_helpers(target, destination, cache):
     lock = json.loads((ROOT / 'hashtree-bundle.json').read_text())
@@ -38,26 +95,11 @@ def stage_helpers(target, destination, cache):
     cache.mkdir(parents=True, exist_ok=True)
     archive = cache / asset['name']
     if not archive.exists():
-        url = f'https://github.com/mmalmi/hashtree/releases/download/{lock["tag"]}/{asset["name"]}'
-        temporary = None
-        try:
-            with tempfile.NamedTemporaryFile(dir=cache, delete=False) as output:
-                temporary = Path(output.name)
-                digest = hashlib.sha256()
-                total = 0
-                with urllib.request.urlopen(url, timeout=120) as response:
-                    while chunk := response.read(1024 * 1024):
-                        total += len(chunk)
-                        if total > MAX_ARCHIVE_BYTES:
-                            raise ValueError('Hashtree archive exceeds download size limit')
-                        digest.update(chunk)
-                        output.write(chunk)
-            if digest.hexdigest() != asset['sha256']:
-                raise ValueError('Hashtree archive checksum mismatch')
-            temporary.replace(archive)
-        finally:
-            if temporary is not None:
-                temporary.unlink(missing_ok=True)
+        urls = [
+            f'{hashtree_release_base()}/{lock["tag"]}/assets/{asset["name"]}',
+            f'https://github.com/mmalmi/hashtree/releases/download/{lock["tag"]}/{asset["name"]}',
+        ]
+        download_verified_archive(urls, archive, asset['sha256'], cache)
     if archive.stat().st_size > MAX_ARCHIVE_BYTES or hashlib.sha256(archive.read_bytes()).hexdigest() != asset['sha256']:
         raise ValueError('Hashtree archive checksum mismatch')
     suffix = '.exe' if 'windows' in target else ''

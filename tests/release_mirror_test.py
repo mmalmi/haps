@@ -141,6 +141,58 @@ class ReleaseHistoryGuard(unittest.TestCase):
                 self.run_mirror()
         mutate.assert_not_called()
 
+    def test_local_asset_dir_publishes_without_github_cli(self):
+        commit = 'c' * 40
+        installer = b'#!/bin/sh\n'
+        published = []
+        haps = []
+        asset_dir = self.home / 'local-release'
+        asset_dir.mkdir()
+        assets = []
+        for target in TARGETS:
+            suffix = '.zip' if 'windows' in target else '.tar.gz'
+            name = f'haps-v0.1.11-{target}{suffix}'
+            data = target.encode()
+            (asset_dir / name).write_bytes(data)
+            assets.append({'name': name, 'size': len(data),
+                           'sha256': hashlib.sha256(data).hexdigest()})
+        (asset_dir / 'release.json').write_text(json.dumps({
+            'tag': 'v0.1.11', 'version': '0.1.11', 'commit': commit, 'assets': assets}))
+        (asset_dir / 'SHA256SUMS').write_text(''.join(
+            f'{asset["sha256"]}  {asset["name"]}\n' for asset in assets))
+        (asset_dir / 'install.sh').write_bytes(installer)
+
+        def read(args, **kwargs):
+            if args == ['htree', 'release', 'publish', '--help']:
+                return 'Options: --expected-root <CID>'
+            if args == ['haps', 'import-release', '--help']:
+                return 'Options: --publish-source --expect-listing-head'
+            if args[:2] == ['git', 'rev-parse']:
+                return commit + '\n'
+            if args[:2] == ['git', 'show']:
+                return installer
+            if args[:2] == ['htree', 'add']:
+                return '  url:   nhash1localonly\n'
+            self.fail(f'Unexpected read: {args}')
+
+        def run(args, **kwargs):
+            self.assertNotEqual(args[0], 'gh', 'local --asset-dir publication must not invoke gh')
+            if args[:2] == ['haps', 'import-release']:
+                haps.append(args[-1])
+            elif args[:3] == ['htree', 'release', 'publish']:
+                published.append(args)
+            else:
+                self.fail(f'Unexpected mutation: {args}')
+            return subprocess.CompletedProcess(args, 0)
+
+        with patch('subprocess.check_output', side_effect=read), \
+                patch('subprocess.run', side_effect=run):
+            self.run_mirror('--asset-dir', str(asset_dir))
+        self.assertEqual(haps, ['--check', '--publish-source', '--publish'])
+        self.assertEqual(published, [['htree', 'release', 'publish', 'releases/haps',
+                                     'v0.1.11', 'nhash1localonly', '--expected-root',
+                                     'a' * 64 + ':' + 'b' * 64]])
+
     def test_publisher_that_drops_listing_metadata_is_rejected_before_download(self):
         with patch('subprocess.check_output', side_effect=[
                 'Options: --expected-root <CID>', 'Options: --publish-source']), \

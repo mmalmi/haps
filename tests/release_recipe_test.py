@@ -202,6 +202,44 @@ class ReleaseRecipeTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'already exists'):
                 release.bump('0.2.0', root=root)
 
+    def test_bundle_prefers_hashtree_release_url_before_github_fallback(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            cache = root / 'cache'
+            helper = b'qualified publisher'
+            payload = io.BytesIO()
+            with tarfile.open(fileobj=payload, mode='w:gz') as stream:
+                for name, data in [('htree', b'htree'), ('git-remote-htree', helper)]:
+                    item = tarfile.TarInfo('hashtree/' + name)
+                    item.size = len(data)
+                    stream.addfile(item, io.BytesIO(data))
+            archive_bytes = payload.getvalue()
+            lock = {'tag': 'v0.5.5', 'assets': {'target': {
+                'name': 'helpers.tar.gz',
+                'sha256': hashlib.sha256(archive_bytes).hexdigest(),
+                'git_remote_htree_sha256': hashlib.sha256(helper).hexdigest(),
+            }}}
+            (root / 'hashtree-bundle.json').write_text(json.dumps(lock))
+            (root / 'hashtree-LICENSE').write_text('license')
+            requested_urls = []
+
+            class FakeResponse(io.BytesIO):
+                def __enter__(self): return self
+                def __exit__(self, *args): self.close()
+
+            def fake_urlopen(req, timeout=0):
+                requested_urls.append(req.full_url if hasattr(req, 'full_url') else str(req))
+                return FakeResponse(archive_bytes)
+
+            with patch.object(bundle, 'ROOT', root), \
+                 patch.object(bundle.urllib.request, 'urlopen', side_effect=fake_urlopen), \
+                 patch.object(bundle.subprocess, 'check_output', return_value='htree 0.5.5'), \
+                 patch.object(bundle.subprocess, 'run', return_value=SimpleNamespace(returncode=1, stderr='Usage: git-remote-htree')):
+                bundle.stage_helpers('target', root / 'dest', cache)
+            self.assertEqual(len(requested_urls), 1)
+            self.assertIn('upload.iris.to', requested_urls[0])
+            self.assertNotIn('github.com', requested_urls[0])
+
 
 if __name__ == '__main__':
     unittest.main()
