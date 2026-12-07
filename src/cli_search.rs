@@ -1014,21 +1014,21 @@ mod tests {
             Cli::try_parse_from(["haps", "search", "--json", "--stream", ""])
                 .unwrap()
                 .command,
-            Command::Search {
+            Command::Search(SearchArgs {
                 json: true,
                 stream: true,
                 ..
-            }
+            })
         ));
         assert!(matches!(
             Cli::try_parse_from(["haps", "search", "--json", ""])
                 .unwrap()
                 .command,
-            Command::Search {
+            Command::Search(SearchArgs {
                 json: true,
                 stream: false,
                 ..
-            }
+            })
         ));
     }
 }

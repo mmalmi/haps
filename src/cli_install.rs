@@ -7,10 +7,10 @@ pub(super) async fn install(
     trust: &mut Trust,
     installation: &Installation,
     progress: &haps::progress::Progress,
-    command: Command,
+    args: InstallArgs,
     non_interactive: bool,
 ) -> Result<()> {
-    let Command::Install {
+    let InstallArgs {
         package,
         select_package,
         from_source,
@@ -24,10 +24,7 @@ pub(super) async fn install(
         mut audit,
         audit_review,
         json,
-    } = command
-    else {
-        unreachable!("install dispatcher")
-    };
+    } = args;
 
     let immutable = cli_hash::reference(&package)?;
     ensure!(

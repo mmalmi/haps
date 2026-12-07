@@ -178,6 +178,285 @@ enum RepairAction {
     },
 }
 
+#[derive(Args)]
+struct AddArgs {
+    package: String,
+    /// With a manifest path, sign a release from this staged directory.
+    #[arg(long)]
+    payload: Option<PathBuf>,
+    #[arg(long, default_value = "default")]
+    catalog: String,
+}
+
+#[derive(Args)]
+struct PackArgs {
+    manifest: PathBuf,
+    #[arg(long)]
+    package: Option<String>,
+    #[arg(long)]
+    target: Option<String>,
+    #[arg(long)]
+    payload: PathBuf,
+    #[arg(long)]
+    out: PathBuf,
+    #[arg(long)]
+    key_file: Option<PathBuf>,
+}
+
+#[derive(Args)]
+struct ManifestArgs {
+    path: PathBuf,
+    #[arg(long)]
+    package: Option<String>,
+    #[arg(long)]
+    target: Option<String>,
+}
+
+#[derive(Args)]
+struct PublishArgs {
+    #[arg(value_name = "DIRECTORY")]
+    catalog: PathBuf,
+    /// Hashtree name to create or update under your hosting identity.
+    #[arg(long)]
+    name: String,
+    /// Catalog publisher's signing key (defaults to the local Haps identity).
+    #[arg(long)]
+    key_file: Option<PathBuf>,
+}
+
+#[derive(Args)]
+pub(crate) struct BuildArgs {
+    pub(crate) repository: String,
+    #[arg(long)]
+    pub(crate) rev: String,
+    /// Manifest inside the source (defaults to haps.toml, then haps-build.toml).
+    #[arg(long)]
+    pub(crate) recipe: Option<String>,
+    /// Reviewed local manifest for third-party packaging.
+    #[arg(long, conflicts_with = "recipe")]
+    pub(crate) recipe_file: Option<PathBuf>,
+    /// Select an additional package declared in the project manifest.
+    #[arg(long)]
+    pub(crate) package: Option<String>,
+    /// Run the recipe in a build sandbox, with network access disabled by default.
+    #[arg(long)]
+    pub(crate) execute: bool,
+    /// Install the locally signed build after it succeeds.
+    #[arg(long, requires = "execute")]
+    pub(crate) install: bool,
+    #[command(flatten)]
+    pub(crate) audit_review: AuditReviewArgs,
+    /// Share the passing source scan after a successful build and installation.
+    #[arg(long, requires = "install")]
+    pub(crate) attest_scan: bool,
+}
+
+#[derive(Args)]
+pub(crate) struct SearchArgs {
+    pub(crate) query: String,
+    /// Emit one JSON array and never prompt.
+    #[arg(long)]
+    pub(crate) json: bool,
+    /// Emit complete verified JSON result snapshots as sources respond.
+    #[arg(long, requires = "json")]
+    pub(crate) stream: bool,
+    /// Finish a streaming search after this network observation window.
+    #[arg(long, requires = "stream", value_parser = clap::value_parser!(u64).range(1..=120))]
+    pub(crate) wait_seconds: Option<u64>,
+}
+
+#[derive(Args)]
+struct InfoArgs {
+    package: String,
+    #[arg(long)]
+    version: Option<semver::Version>,
+    /// Emit JSON and never prompt.
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args)]
+pub(crate) struct InstallArgs {
+    pub(crate) package: String,
+    /// Select a package when an immutable hash contains several packages.
+    #[arg(long = "select", value_name = "PUBLISHER/NAME")]
+    pub(crate) select_package: Option<String>,
+    /// Build and install reviewed source instead of downloading the publisher's binary.
+    #[arg(long, conflicts_with = "allow_unaudited")]
+    pub(crate) from_source: bool,
+    /// Use a local haps.toml for the source build.
+    #[arg(long, requires = "from_source")]
+    pub(crate) recipe_file: Option<PathBuf>,
+    #[arg(long)]
+    pub(crate) version: Option<semver::Version>,
+    /// Require this exact signed release event (for selections from a live list).
+    #[arg(long = "release")]
+    pub(crate) release_id: Option<EventId>,
+    #[arg(long)]
+    pub(crate) allow_untrusted: bool,
+    /// Override trusted release warnings for this operation only.
+    #[arg(long)]
+    pub(crate) allow_warnings: bool,
+    /// Require this many explicit audits (at least one unless explicitly bypassed).
+    #[arg(long, default_value_t = 1)]
+    pub(crate) require_attestations: usize,
+    /// Bypass the audit threshold for this operation only; preserve the saved policy.
+    #[arg(long, conflicts_with_all = ["audit", "audit_agent", "audit_model", "publish_audit"])]
+    pub(crate) allow_unaudited: bool,
+    /// Audit source and build it; install matching published bytes or the reviewed local output.
+    #[arg(long)]
+    pub(crate) audit: bool,
+    #[command(flatten)]
+    pub(crate) audit_review: AuditReviewArgs,
+    /// Emit JSON and never prompt.
+    #[arg(long)]
+    pub(crate) json: bool,
+}
+
+#[derive(Args)]
+struct ArtworkArgs {
+    url: String,
+    edge: u32,
+    #[arg(long)]
+    avatar: bool,
+}
+
+#[derive(Args)]
+struct UpdateArgs {
+    package: String,
+    /// Inspect the installed and newest observed release without changing the installation.
+    #[arg(long, requires = "json", conflicts_with_all = ["audit", "allow_unaudited", "allow_warnings"])]
+    check: bool,
+    /// Require that the newest observed release matches the one selected.
+    #[arg(long = "release")]
+    release_id: Option<EventId>,
+    /// Require this signed release to still be installed.
+    #[arg(long)]
+    if_current: Option<EventId>,
+    #[arg(long)]
+    allow_untrusted: bool,
+    /// Override trusted release warnings for this operation only.
+    #[arg(long)]
+    allow_warnings: bool,
+    /// Bypass the audit threshold for this operation only; preserve the saved policy.
+    #[arg(long, conflicts_with_all = ["audit", "audit_agent", "audit_model", "publish_audit"])]
+    allow_unaudited: bool,
+    #[arg(long)]
+    audit: bool,
+    #[command(flatten)]
+    audit_review: AuditReviewArgs,
+    /// Emit JSON and never prompt.
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args)]
+struct SecurityArgs {
+    /// Enable scans using a local Semgrep rules file; its contents are pinned.
+    #[arg(long, conflicts_with = "disable")]
+    rules: Option<PathBuf>,
+    /// Semgrep executable (defaults to semgrep on PATH).
+    #[arg(long, requires = "rules")]
+    scanner: Option<PathBuf>,
+    /// Disable the scan requirement, retaining private reports.
+    #[arg(long)]
+    disable: bool,
+}
+
+#[derive(Args)]
+struct RunArgs {
+    package: String,
+    #[arg(long)]
+    command: Option<String>,
+    #[arg(last = true)]
+    args: Vec<String>,
+}
+
+#[derive(Args)]
+struct CommentArgs {
+    package: String,
+    text: String,
+    /// Target an exact release event ID instead of the whole package.
+    #[arg(long)]
+    release: Option<String>,
+    #[arg(long)]
+    reply_to: Option<String>,
+    /// Also export the signed comment to a file.
+    #[arg(long)]
+    out: Option<PathBuf>,
+}
+
+#[derive(Args)]
+struct StartingPointArgs {
+    public_key: Option<String>,
+    #[arg(long, conflicts_with = "public_key")]
+    clear: bool,
+}
+
+#[derive(Args)]
+struct LinkArgs {
+    package: String,
+    #[arg(long)]
+    bin_dir: Option<PathBuf>,
+}
+
+#[derive(Args)]
+struct PathArgs {
+    package: String,
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Args)]
+struct OmarchyArgs {
+    /// Remove only the menu entries installed by Haps.
+    #[arg(long)]
+    remove: bool,
+    /// Open the terminal package picker without changing desktop menus.
+    #[arg(long, conflicts_with = "remove")]
+    menu: bool,
+}
+
+#[derive(Args)]
+struct ListArgs {
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args)]
+struct RollbackArgs {
+    package: String,
+    /// Bypass the audit threshold for this operation only; preserve the saved policy.
+    #[arg(long)]
+    allow_unaudited: bool,
+}
+
+#[derive(Args)]
+struct RemoveArgs {
+    package: String,
+    /// Remove only if this signed release is still installed.
+    #[arg(long)]
+    if_current: Option<EventId>,
+}
+
+#[derive(Args)]
+struct FollowArgs {
+    public_key: String,
+    #[arg(long)]
+    export: Option<PathBuf>,
+}
+
+#[derive(Args)]
+struct ImportArgs {
+    events: PathBuf,
+}
+
+#[derive(Args)]
+struct CommentsArgs {
+    package: String,
+    #[arg(long)]
+    release: Option<String>,
+}
+
 #[derive(Subcommand)]
 enum Command {
     /// Prepare an external audit, complete it, or configure audit defaults.
@@ -186,11 +465,7 @@ enum Command {
         action: AuditAction,
     },
     /// Show, replace, or disable the local social-graph starting point.
-    StartingPoint {
-        public_key: Option<String>,
-        #[arg(long, conflicts_with = "public_key")]
-        clear: bool,
-    },
+    StartingPoint(StartingPointArgs),
     /// Create or use a Nostr publishing identity. No account registration.
     Identity {
         #[command(subcommand)]
@@ -206,54 +481,20 @@ enum Command {
     /// Create a package manifest for a staged binary or macOS app.
     Init(haps::init::InitArgs),
     /// Add a staged package or another publisher's package to your event catalog.
-    Add {
-        package: String,
-        /// With a manifest path, sign a release from this staged directory.
-        #[arg(long)]
-        payload: Option<PathBuf>,
-        #[arg(long, default_value = "default")]
-        catalog: String,
-    },
+    Add(AddArgs),
     /// Maintain and discover searchable catalogs of signed package events.
     Catalog {
         #[command(subcommand)]
         action: CatalogAction,
     },
     /// Sign staged files and prepare your package for publication.
-    Pack {
-        manifest: PathBuf,
-        #[arg(long)]
-        package: Option<String>,
-        #[arg(long)]
-        target: Option<String>,
-        #[arg(long)]
-        payload: PathBuf,
-        #[arg(long)]
-        out: PathBuf,
-        #[arg(long)]
-        key_file: Option<PathBuf>,
-    },
+    Pack(PackArgs),
     /// Inspect package metadata and build instructions without fetching or executing source.
-    Manifest {
-        path: PathBuf,
-        #[arg(long)]
-        package: Option<String>,
-        #[arg(long)]
-        target: Option<String>,
-    },
+    Manifest(ManifestArgs),
     /// Prepare or publish packages from a verified Hashtree/Iris Git release directory.
     ImportRelease(haps::release::ReleaseArgs),
     /// Share signed packages through Hashtree and announce them on Nostr.
-    Publish {
-        #[arg(value_name = "DIRECTORY")]
-        catalog: PathBuf,
-        /// Hashtree name to create or update under your hosting identity.
-        #[arg(long)]
-        name: String,
-        /// Catalog publisher's signing key (defaults to the local Haps identity).
-        #[arg(long)]
-        key_file: Option<PathBuf>,
-    },
+    Publish(PublishArgs),
     /// Retry queued announcements and refresh the private discovery cache.
     Sync,
     /// Configure shared signed indexes or build one from the local event cache.
@@ -263,31 +504,7 @@ enum Command {
         action: IndexAction,
     },
     /// Inspect or explicitly execute a build recipe from a pinned Git checkout.
-    Build {
-        repository: String,
-        #[arg(long)]
-        rev: String,
-        /// Manifest inside the source (defaults to haps.toml, then haps-build.toml).
-        #[arg(long)]
-        recipe: Option<String>,
-        /// Reviewed local manifest for third-party packaging.
-        #[arg(long, conflicts_with = "recipe")]
-        recipe_file: Option<PathBuf>,
-        /// Select an additional package declared in the project manifest.
-        #[arg(long)]
-        package: Option<String>,
-        /// Run the recipe in a build sandbox, with network access disabled by default.
-        #[arg(long)]
-        execute: bool,
-        /// Install the locally signed build after it succeeds.
-        #[arg(long, requires = "execute")]
-        install: bool,
-        #[command(flatten)]
-        audit_review: AuditReviewArgs,
-        /// Share the passing source scan after a successful build and installation.
-        #[arg(long, requires = "install")]
-        attest_scan: bool,
-    },
+    Build(BuildArgs),
     /// Advanced compatibility controls for package sources.
     #[command(hide = true)]
     Source {
@@ -295,199 +512,56 @@ enum Command {
         action: SourceAction,
     },
     /// Search packages authored or vouched for by your social graph.
-    Search {
-        query: String,
-        /// Emit one JSON array and never prompt.
-        #[arg(long)]
-        json: bool,
-        /// Emit complete verified JSON result snapshots as sources respond.
-        #[arg(long, requires = "json")]
-        stream: bool,
-        /// Finish a streaming search after this network observation window.
-        #[arg(long, requires = "stream", value_parser = clap::value_parser!(u64).range(1..=120))]
-        wait_seconds: Option<u64>,
-    },
+    Search(SearchArgs),
     /// Inspect the publisher, exact release ID, and social evidence.
-    Info {
-        package: String,
-        #[arg(long)]
-        version: Option<semver::Version>,
-        /// Emit JSON and never prompt.
-        #[arg(long)]
-        json: bool,
-    },
+    Info(InfoArgs),
     /// Install by name, publisher/name, or immutable nhash / htree://nhash.
-    Install {
-        package: String,
-        /// Select a package when an immutable hash contains several packages.
-        #[arg(long = "select", value_name = "PUBLISHER/NAME")]
-        select_package: Option<String>,
-        /// Build and install reviewed source instead of downloading the publisher's binary.
-        #[arg(long, conflicts_with = "allow_unaudited")]
-        from_source: bool,
-        /// Use a local haps.toml for the source build.
-        #[arg(long, requires = "from_source")]
-        recipe_file: Option<PathBuf>,
-        #[arg(long)]
-        version: Option<semver::Version>,
-        /// Require this exact signed release event (for selections from a live list).
-        #[arg(long = "release")]
-        release_id: Option<EventId>,
-        #[arg(long)]
-        allow_untrusted: bool,
-        /// Override trusted release warnings for this operation only.
-        #[arg(long)]
-        allow_warnings: bool,
-        /// Require this many explicit audits (at least one unless explicitly bypassed).
-        #[arg(long, default_value_t = 1)]
-        require_attestations: usize,
-        /// Bypass the audit threshold for this operation only; preserve the saved policy.
-        #[arg(long, conflicts_with_all = ["audit", "audit_agent", "audit_model", "publish_audit"])]
-        allow_unaudited: bool,
-        /// Audit source and build it; install matching published bytes or the reviewed local output.
-        #[arg(long)]
-        audit: bool,
-        #[command(flatten)]
-        audit_review: AuditReviewArgs,
-        /// Emit JSON and never prompt.
-        #[arg(long)]
-        json: bool,
-    },
+    Install(InstallArgs),
     /// Open Iris App Store (Python 3 with Tk required).
     Gui,
     #[command(hide = true)]
-    Artwork {
-        url: String,
-        edge: u32,
-        #[arg(long)]
-        avatar: bool,
-    },
+    Artwork(ArtworkArgs),
     /// Update an installed package while retaining its publisher and attestation policy.
-    Update {
-        package: String,
-        /// Inspect the installed and newest observed release without changing the installation.
-        #[arg(long, requires = "json", conflicts_with_all = ["audit", "allow_unaudited", "allow_warnings"])]
-        check: bool,
-        /// Require that the newest observed release matches the one selected.
-        #[arg(long = "release")]
-        release_id: Option<EventId>,
-        /// Require this signed release to still be installed.
-        #[arg(long)]
-        if_current: Option<EventId>,
-        #[arg(long)]
-        allow_untrusted: bool,
-        /// Override trusted release warnings for this operation only.
-        #[arg(long)]
-        allow_warnings: bool,
-        /// Bypass the audit threshold for this operation only; preserve the saved policy.
-        #[arg(long, conflicts_with_all = ["audit", "audit_agent", "audit_model", "publish_audit"])]
-        allow_unaudited: bool,
-        #[arg(long)]
-        audit: bool,
-        #[command(flatten)]
-        audit_review: AuditReviewArgs,
-        /// Emit JSON and never prompt.
-        #[arg(long)]
-        json: bool,
-    },
+    Update(UpdateArgs),
     /// Link installed commands into a directory; links follow updates and rollback.
-    Link {
-        package: String,
-        #[arg(long)]
-        bin_dir: Option<PathBuf>,
-    },
+    Link(LinkArgs),
     /// Configure automatic local scans before executing source builds.
-    Security {
-        /// Enable scans using a local Semgrep rules file; its contents are pinned.
-        #[arg(long, conflicts_with = "disable")]
-        rules: Option<PathBuf>,
-        /// Semgrep executable (defaults to semgrep on PATH).
-        #[arg(long, requires = "rules")]
-        scanner: Option<PathBuf>,
-        /// Disable the scan requirement, retaining private reports.
-        #[arg(long)]
-        disable: bool,
-    },
+    Security(SecurityArgs),
     /// Run an installed command without changing your system PATH.
-    Run {
-        package: String,
-        #[arg(long)]
-        command: Option<String>,
-        #[arg(last = true)]
-        args: Vec<String>,
-    },
+    Run(RunArgs),
     /// Show an installed directory (including native app bundles).
-    Path { package: String },
+    Path(PathArgs),
     /// Add Haps to Omarchy's package menus (requires Python 3 and fzf 0.71+).
     #[cfg(target_os = "linux")]
-    Omarchy {
-        /// Remove only the menu entries installed by Haps.
-        #[arg(long)]
-        remove: bool,
-        /// Open the terminal package picker without changing desktop menus.
-        #[arg(long, conflicts_with = "remove")]
-        menu: bool,
-    },
-    List {
-        #[arg(long)]
-        json: bool,
-    },
+    Omarchy(OmarchyArgs),
+    List(ListArgs),
     /// Activate the previous installed version.
-    Rollback {
-        package: String,
-        /// Bypass the audit threshold for this operation only; preserve the saved policy.
-        #[arg(long)]
-        allow_unaudited: bool,
-    },
+    Rollback(RollbackArgs),
     /// Remove from the installed set. Retain cached files for recovery.
-    Remove {
-        package: String,
-        /// Remove only if this signed release is still installed.
-        #[arg(long)]
-        if_current: Option<EventId>,
-    },
+    Remove(RemoveArgs),
     /// Follow a publisher locally; optionally export the signed Nostr follow event.
-    Follow {
-        public_key: String,
-        #[arg(long)]
-        export: Option<PathBuf>,
-    },
+    Follow(FollowArgs),
     /// Import verified Nostr follows, mutes, and release attestations.
-    Import { events: PathBuf },
+    Import(ImportArgs),
     /// Publish a signed endorsement of an exact release.
     Attest(ClaimArgs),
     /// Publish a signed warning about an exact release.
     Warn(ClaimArgs),
     /// Publish a signed package comment, release comment, or reply.
-    Comment {
-        package: String,
-        text: String,
-        /// Target an exact release event ID instead of the whole package.
-        #[arg(long)]
-        release: Option<String>,
-        #[arg(long)]
-        reply_to: Option<String>,
-        /// Also export the signed comment to a file.
-        #[arg(long)]
-        out: Option<PathBuf>,
-    },
+    Comment(CommentArgs),
     /// Find comments, with social context and local mutes applied.
-    Comments {
-        package: String,
-        #[arg(long)]
-        release: Option<String>,
-    },
+    Comments(CommentsArgs),
 }
 
 impl Command {
     fn json(&self) -> bool {
         match self {
             Self::Init(args) => args.json,
-            Self::Search { json, .. }
-            | Self::Info { json, .. }
-            | Self::Install { json, .. }
-            | Self::Update { json, .. }
-            | Self::List { json } => *json,
+            Self::Search(args) => args.json,
+            Self::Info(args) => args.json,
+            Self::Install(args) => args.json,
+            Self::Update(args) => args.json,
+            Self::List(args) => args.json,
             Self::Attest(args) | Self::Warn(args) => args.json,
             _ => false,
         }
@@ -2001,39 +2075,1130 @@ fn print_installed(
     Ok(())
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn report_error(json: bool, error: anyhow::Error) {
+    if json {
+        let mut value =
+            serde_json::json!({"code": "operation_failed", "message": format!("{error:#}")});
+        if let Some(ambiguous) = error.downcast_ref::<AmbiguousPublishers>() {
+            value["code"] = "ambiguous_package".into();
+            value["candidates"] = serde_json::json!(ambiguous.candidates);
+        }
+        if let Some(unconfirmed) = error.downcast_ref::<PublisherConfirmationRequired>() {
+            value["code"] = "publisher_confirmation_required".into();
+            value["candidate"] = unconfirmed.candidate.clone();
+        }
+        println!("{}", serde_json::json!({"error": value}));
+    } else {
+        eprintln!("haps: {error:#}");
+    }
+}
+
+fn main() -> ExitCode {
+    // Parse CLI arguments before creating the Tokio runtime so clap's builder
+    // frame and async command dispatch never share the 1 MiB Windows main stack.
     let cli = Cli::parse();
     let json = cli.command.json();
-    // The dispatcher contains every command's future. Keep it off the native
-    // entry-point stack, which is only 1 MiB by default on Windows.
-    match Box::pin(execute(cli)).await {
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            report_error(json, anyhow::Error::from(error));
+            return ExitCode::FAILURE;
+        }
+    };
+    match runtime.block_on(Box::pin(execute(cli))) {
         Ok(code) => ExitCode::from(code),
         Err(error) => {
-            if json {
-                let mut value = serde_json::json!({"code": "operation_failed", "message": format!("{error:#}")});
-                if let Some(ambiguous) = error.downcast_ref::<AmbiguousPublishers>() {
-                    value["code"] = "ambiguous_package".into();
-                    value["candidates"] = serde_json::json!(ambiguous.candidates);
-                }
-                if let Some(unconfirmed) = error.downcast_ref::<PublisherConfirmationRequired>() {
-                    value["code"] = "publisher_confirmation_required".into();
-                    value["candidate"] = unconfirmed.candidate.clone();
-                }
-                println!("{}", serde_json::json!({"error": value}));
-            } else {
-                eprintln!("haps: {error:#}");
-            }
+            report_error(json, error);
             ExitCode::FAILURE
         }
+    }
+}
+
+async fn run_artwork(args: ArtworkArgs) -> Result<()> {
+    use std::io::Write;
+    let bytes = if args.avatar {
+        haps::artwork::download_avatar(&args.url, args.edge).await?
+    } else {
+        haps::artwork::download(&args.url, args.edge).await?
+    };
+    std::io::stdout().write_all(&bytes)?;
+    Ok(())
+}
+
+async fn run_add(home: &Path, config: &mut Config, trust: &mut Trust, args: AddArgs) -> Result<()> {
+    let AddArgs {
+        package,
+        payload,
+        catalog,
+    } = args;
+    let directory = haps::event_catalog::directory(home, &catalog)?;
+    if let Some(payload) = payload {
+        let spec =
+            haps::build::manifest::Manifest::parse(&read_text(Path::new(&package))?)?.package;
+        let keys = publishing_keys(home, config)?;
+        let repo = Repository::local(directory.join("packages"))?;
+        let release = repo.publish(&keys, spec, &payload).await?;
+        Discovery::open(&directory)?.ingest([release.event]).await?;
+    } else {
+        let package = resolve_package(config, &package)?;
+        refresh_discovery(
+            home,
+            config,
+            trust,
+            parse_publisher(&package)?,
+            Some(package.rsplit('/').next().unwrap()),
+            None,
+        )
+        .await?;
+        haps::event_catalog::add_package(home, &catalog, &package).await?;
+    }
+    println!("Added to catalog {catalog}. Publish with: haps catalog publish {catalog}");
+    Ok(())
+}
+
+async fn run_pack(home: &Path, args: PackArgs) -> Result<()> {
+    let PackArgs {
+        manifest,
+        package,
+        target: selected_target,
+        payload,
+        out,
+        key_file,
+    } = args;
+    let spec = haps::build::manifest::Manifest::select(
+        &read_text(&manifest)?,
+        selected_target.as_deref().unwrap_or(target()),
+        package.as_deref(),
+    )?
+    .package;
+    let keys = load_keys(&key_file.unwrap_or_else(|| home.join("identity.key")))?;
+    let repo = Repository::local(out)?;
+    let release = repo.publish(&keys, spec, &payload).await?;
+    println!("{}", serde_json::to_string_pretty(&release.event)?);
+    Ok(())
+}
+
+async fn run_import_release(
+    home: &Path,
+    config: &Config,
+    args: haps::release::ReleaseArgs,
+) -> Result<()> {
+    if let Some(prepared) = haps::release::prepare(&args, home).await? {
+        let haps::release::PreparedRelease {
+            directory: path,
+            catalog: name,
+            keys,
+            releases,
+            packages,
+        } = prepared;
+        if args.publish {
+            let discovery = refresh_publisher_listings(home, config, &keys).await?;
+            if !args.expect_listing_head.is_empty() {
+                let heads = discovery.announcements(Some(keys.public_key())).await?;
+                for expected in &args.expect_listing_head {
+                    ensure!(
+                        heads.iter().any(|a| a.head.is_some()
+                            && packages.contains(&a.name)
+                            && a.event.id == *expected),
+                        "expected listing head {expected} is not current for an imported package"
+                    );
+                }
+            }
+            let mut events = haps::event_catalog::package_events_from_discovery(
+                &discovery,
+                home,
+                &path,
+                &keys,
+                None,
+                args.config
+                    .canonicalize()?
+                    .parent()
+                    .context("release config has no parent")?,
+            )
+            .await?;
+            let location = haps::event_catalog::upload_index(home, &events)?;
+            let previous = discovery.events(vec![nostr::Filter::new()]).await?;
+            events.push(haps::event_catalog::advance(
+                &keys,
+                haps::event_catalog::IndexAnnouncement::sign(&keys, &name, &location)?,
+                &previous,
+            )?);
+            let required: Vec<_> = events
+                .iter()
+                .filter(|event| {
+                    releases.contains(&event.id)
+                        || (event.kind == haps::discovery::SOFTWARE_KIND
+                            && haps::model::tag_value(event, "d")
+                                .is_ok_and(|name| packages.contains(name)))
+                        || event.kind == haps::event_catalog::INDEX_KIND
+                })
+                .cloned()
+                .collect();
+            discovery.queue(&required)?;
+            discovery.ingest(events).await?;
+            flush_announcements(
+                home,
+                &discovery,
+                &required,
+                "Release announcements acknowledged by a relay",
+                |_| {
+                    "release announcements remain queued; run haps sync before considering publication complete".into()
+                },
+            )
+            .await?;
+        } else {
+            println!("Prepared catalog {name}; publish with haps catalog publish {name}");
+        }
+    }
+    Ok(())
+}
+
+async fn run_publish(home: &Path, config: &Config, args: PublishArgs) -> Result<()> {
+    let PublishArgs {
+        catalog,
+        name,
+        key_file,
+    } = args;
+    let path = catalog
+        .canonicalize()
+        .context("catalog directory is missing")?;
+    let keys = load_keys(&key_file.unwrap_or_else(|| home.join("identity.key")))?;
+    let discovery = refresh_publisher_listings(home, config, &keys).await?;
+    let events = haps::event_catalog::package_events_from_discovery(
+        &discovery,
+        home,
+        &path,
+        &keys,
+        Some(&name),
+        &std::env::current_dir()?,
+    )
+    .await?;
+    discovery.queue(&events)?;
+    discovery.ingest(events.clone()).await?;
+    flush_discovery(home, &discovery, &events).await
+}
+
+async fn run_sync(home: &Path, config: &mut Config, trust: &mut Trust) -> Result<()> {
+    let discovery = Discovery::open(home)?;
+    let bus = haps::discovery::relay_bus(home).await?;
+    let pending = discovery.flush(&bus).await?;
+    ensure!(
+        pending == 0,
+        "{pending} announcements remain queued; retry with haps sync"
+    );
+    println!("Announcements acknowledged by a relay");
+    drop(discovery);
+    refresh_discovery(home, config, trust, None, None, None).await
+}
+
+async fn run_index(
+    home: &Path,
+    config: &mut Config,
+    trust: &mut Trust,
+    action: IndexAction,
+) -> Result<()> {
+    match action {
+        IndexAction::Add {
+            name,
+            location,
+            author,
+        } => add_index(home, config, name, location, author, false).await?,
+        IndexAction::Remove { name } => {
+            ensure!(config.indexes.remove(&name).is_some(), "index not found");
+            save_config(home, config)?;
+        }
+        IndexAction::List => println!("{}", serde_json::to_string_pretty(&config.indexes)?),
+        IndexAction::Build { out, key_file } => {
+            refresh_discovery(home, config, trust, None, None, None).await?;
+            let keys = load_keys(&key_file.unwrap_or_else(|| home.join("identity.key")))?;
+            Discovery::open(home)?.export_index(&out, &keys).await?;
+            println!(
+                "Built signed index in {}. Publish with htree add <directory> --publish <name>.",
+                out.display()
+            );
+        }
+    }
+    Ok(())
+}
+
+async fn run_source(home: &Path, config: &mut Config, action: SourceAction) -> Result<()> {
+    match action {
+        SourceAction::Add {
+            name,
+            location,
+            author,
+        } => {
+            safe_name(&name)?;
+            ensure!(
+                !config.sources.contains_key(&name),
+                "source already exists; remove it explicitly before replacing its publisher pin"
+            );
+            let author = resolve_key(config, &author)?;
+            let location = if location.starts_with("https://")
+                || location.starts_with("http://")
+                || location.starts_with("htree://")
+            {
+                location
+            } else {
+                Path::new(&location)
+                    .canonicalize()?
+                    .to_str()
+                    .context("non-UTF8 source path")?
+                    .to_string()
+            };
+            let repo = Repository::open(&location, &home.join("cache"))?;
+            let snapshot = repo.catalog(&author).await?;
+            config.sources.insert(
+                name.clone(),
+                Source {
+                    location,
+                    author,
+                    sequence: snapshot.head.sequence,
+                    event_id: snapshot.event.id.to_hex(),
+                },
+            );
+            save_config(home, config)?;
+            println!("Added {name}");
+        }
+        SourceAction::List => println!("{}", serde_json::to_string_pretty(&config.sources)?),
+        SourceAction::Remove { name } => {
+            ensure!(config.sources.remove(&name).is_some(), "source not found");
+            save_config(home, config)?;
+        }
+    }
+    Ok(())
+}
+
+async fn run_info(
+    home: &Path,
+    config: &mut Config,
+    trust: &mut Trust,
+    args: InfoArgs,
+    non_interactive: bool,
+) -> Result<()> {
+    let InfoArgs {
+        package, version, ..
+    } = args;
+    let choices =
+        candidates_for_version(home, config, &package, version.as_ref(), target(), None).await?;
+    let releases: Vec<_> = choices.iter().map(|c| c.release.clone()).collect();
+    refresh_feedback(home, config, trust, &releases).await?;
+    let candidate = select(
+        choices,
+        &package,
+        version.as_ref(),
+        &config.aliases,
+        trust,
+        target(),
+        Selection {
+            non_interactive,
+            include_untrusted: false,
+            confirm_install: false,
+        },
+    )?;
+    print_release(&candidate.release, trust, &config.aliases)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_update(
+    home: &Path,
+    config: &mut Config,
+    trust: &mut Trust,
+    installation: &Installation,
+    progress: &haps::progress::Progress,
+    bootstrap: Option<haps::bootstrap::Installer>,
+    args: UpdateArgs,
+    non_interactive: bool,
+) -> Result<()> {
+    let UpdateArgs {
+        package,
+        check,
+        release_id,
+        if_current,
+        allow_untrusted,
+        allow_warnings,
+        allow_unaudited,
+        audit,
+        audit_review,
+        json,
+    } = args;
+    let receipt = if bootstrap.is_some() {
+        installation.receipts()?.remove(&package)
+    } else {
+        Some(installation.receipt(&package)?)
+    };
+    let minimum_attestations = receipt
+        .as_ref()
+        .map_or(1, |r| r.minimum_attestations.max(1));
+    let current = receipt.map(|r| Release::verify(r.current)).transpose()?;
+    ensure!(
+        if_current.is_none_or(|id| current.as_ref().is_some_and(|r| r.event.id == id)),
+        "installed release changed; refresh and review the package"
+    );
+    let identity = current
+        .as_ref()
+        .map(Release::identity)
+        .unwrap_or(package.clone());
+    progress.stage("Reading package catalogs");
+    let choices = candidates_for_version(home, config, &identity, None, target(), None).await?;
+    let releases: Vec<_> = choices.iter().map(|c| c.release.clone()).collect();
+    progress.stage("Checking release attestations and warnings");
+    refresh_feedback(home, config, trust, &releases).await?;
+    progress.clear();
+    let candidate = select(
+        choices,
+        &identity,
+        None,
+        &config.aliases,
+        trust,
+        target(),
+        Selection {
+            non_interactive,
+            include_untrusted: true,
+            confirm_install: false,
+        },
+    )?;
+    ensure!(
+        release_id.is_none_or(|id| id == candidate.release.event.id),
+        "available release changed; check for updates again"
+    );
+    if check {
+        let current = current.context("no signed receipt for this installation")?;
+        let unchanged = current.event.id == candidate.release.event.id;
+        if !unchanged {
+            haps::update_policy::validate_upgrade(
+                &current.author(),
+                &current.data.package.version,
+                &candidate.release.author(),
+                &candidate.release.data.package.version,
+            )
+            .map_err(anyhow::Error::msg)?;
+        }
+        println!(
+            "{}",
+            serde_json::json!({
+                "status": if unchanged { "current" } else { "available" },
+                "current": release_json(&current, trust, &config.aliases),
+                "release": release_json(&candidate.release, trust, &config.aliases),
+                "minimum_attestations": minimum_attestations,
+            })
+        );
+        return Ok(());
+    }
+    if let Some(installer) = &bootstrap {
+        installer.validate_release(&candidate.release)?;
+    }
+    let options = AuditOptions {
+        requested: audit,
+        review: &audit_review,
+        non_interactive,
+        allow_untrusted: allow_untrusted || package.contains('/'),
+        allow_warnings,
+        allow_unaudited,
+        minimum: minimum_attestations,
+    };
+    ensure_audited(home, config, trust, &candidate, options).await?;
+    install_authorized_candidate(
+        home,
+        config,
+        trust,
+        installation,
+        &candidate,
+        options,
+        allow_untrusted,
+        &[],
+        if_current,
+        json,
+    )
+    .await?;
+    if let Some(installer) = &bootstrap {
+        progress.stage("Switching to Haps-managed updates");
+        installation.adopt_installer(&identity, installer)?;
+    }
+    progress.clear();
+    print_installed(&candidate.release, trust, &config.aliases, json)
+}
+
+async fn run_rollback(
+    home: &Path,
+    config: &Config,
+    trust: &mut Trust,
+    installation: &Installation,
+    package: String,
+    allow_unaudited: bool,
+) -> Result<()> {
+    let plan = installation.rollback_plan(&package)?;
+    refresh_feedback(home, config, trust, &plan).await?;
+    for release in &plan {
+        let receipt = installation.receipt(&release.identity())?;
+        if allow_unaudited {
+            trust.authorize_with_policy(release, true, 0, false)?;
+        } else {
+            trust.authorize_install(release, true, receipt.minimum_attestations, false)?;
+        }
+    }
+    if allow_unaudited {
+        eprintln!("Warning: bypassing the audit requirement for this operation only.");
+    }
+    installation.rollback_checked(&package, &plan)?;
+    println!("Rolled back {package}");
+    Ok(())
+}
+
+async fn run_claim(
+    home: &Path,
+    config: &mut Config,
+    trust: &mut Trust,
+    args: ClaimArgs,
+    is_warning: bool,
+    non_interactive: bool,
+) -> Result<()> {
+    let ClaimArgs {
+        release,
+        version,
+        target: requested_target,
+        note,
+        audited,
+        provenance,
+        revoke,
+        out,
+        json,
+    } = args;
+    let keys = own_keys(home, config)?;
+    ensure!(
+        !is_warning || !audited,
+        "--audited is only valid for an approval"
+    );
+    let audit_evidence = provenance.map(haps::audit::Evidence::manual).transpose()?;
+    ensure!(
+        !note.trim().is_empty(),
+        "describe your finding or checked work with --note"
+    );
+    let release_id = if let Ok(id) = EventId::parse(&release) {
+        ensure!(
+            version.is_none(),
+            "--version is only used with a package name"
+        );
+        id
+    } else {
+        let version = version
+            .context("use publisher/package --version VERSION, or an exact release event ID")?;
+        let package = resolve_package(config, &release)?;
+        let candidate = select(
+            candidates_for_version(
+                home,
+                config,
+                &package,
+                Some(&version),
+                requested_target.as_deref().unwrap_or(target()),
+                None,
+            )
+            .await?,
+            &package,
+            Some(&version),
+            &config.aliases,
+            trust,
+            requested_target.as_deref().unwrap_or(target()),
+            Selection {
+                non_interactive,
+                include_untrusted: false,
+                confirm_install: false,
+            },
+        )?;
+        if !json {
+            eprintln!(
+                "{} {} {} ({})",
+                if revoke {
+                    "Withdrawing claim for"
+                } else if is_warning {
+                    "Warning about"
+                } else {
+                    "Attesting to"
+                },
+                release_label(&candidate.release, &config.aliases),
+                version,
+                candidate.release.data.package.target
+            );
+            eprintln!("  Release: {}", candidate.release.event.id);
+            eprintln!("  Claim: {}", terminal_text(&note));
+        }
+        candidate.release.event.id
+    };
+    let at = next_claim_time_ms(trust, &keys.public_key(), &release_id)?;
+    let event = if let Some(evidence) = audit_evidence {
+        haps::trust::attest_audit_at(&keys, release_id, note, &evidence, at)?
+    } else if is_warning {
+        warn_at(&keys, release_id, !revoke, note, at)?
+    } else {
+        attest_at(&keys, release_id, !revoke, note, at)?
+    };
+    trust.ingest(event.clone())?;
+    save_trust(home, trust)?;
+    let out = out.unwrap_or_else(|| home.join("attestations").join(format!("{}.json", event.id)));
+    atomic_write(&out, &serde_json::to_vec_pretty(&event)?)?;
+    publish_feedback(home, config, &event).await?;
+    if json {
+        println!("{}", serde_json::to_string(&event)?);
+    } else {
+        println!("{}", event.id);
+        eprintln!("Saved signed claim: {}", out.display());
+    }
+    Ok(())
+}
+
+async fn run_comment(
+    home: &Path,
+    config: &mut Config,
+    trust: &mut Trust,
+    args: CommentArgs,
+) -> Result<()> {
+    let CommentArgs {
+        package,
+        text,
+        release,
+        reply_to,
+        out,
+    } = args;
+    let candidate = select_discussion(
+        candidates(home, config, None, Some(&package)).await?,
+        &package,
+        release.as_deref(),
+    )?;
+    refresh_feedback(
+        home,
+        config,
+        trust,
+        std::slice::from_ref(&candidate.release),
+    )
+    .await?;
+    let mut comments = load_comments(home)?;
+    let parent = reply_to.as_deref().map(EventId::parse).transpose()?;
+    let parent = parent
+        .map(|id| {
+            comments
+                .get(&id)
+                .context("reply target is unavailable; try haps comments first")
+        })
+        .transpose()?;
+    let root = if release.is_some() {
+        candidate.release.event.clone()
+    } else {
+        let cid = candidate
+            .package_card
+            .as_ref()
+            .context("package card is missing")?;
+        let event: Event = candidate.repository.json(cid).await?;
+        ensure!(
+            event.pubkey == candidate.release.event.pubkey
+                && tag_value(&event, "d")?
+                    == format!("haps/package/{}", candidate.release.data.package.name),
+            "package card publisher/name mismatch"
+        );
+        event
+    };
+    let event = comments::create(
+        &own_keys(home, config)?,
+        &root,
+        release.is_some(),
+        parent,
+        text,
+    )?;
+    comments.ingest(event.clone())?;
+    save_comments(home, &comments)?;
+    if let Some(out) = out {
+        atomic_write(&out, &serde_json::to_vec_pretty(&event)?)?;
+    }
+    publish_feedback(home, config, &event).await?;
+    println!("{}", event.id);
+    Ok(())
+}
+
+async fn run_comments(
+    home: &Path,
+    config: &mut Config,
+    trust: &mut Trust,
+    package: String,
+    release: Option<String>,
+) -> Result<()> {
+    let candidate = select_discussion(
+        candidates(home, config, None, Some(&package)).await?,
+        &package,
+        release.as_deref(),
+    )?;
+    refresh_feedback(
+        home,
+        config,
+        trust,
+        std::slice::from_ref(&candidate.release),
+    )
+    .await?;
+    let scope = if release.is_some() {
+        Scope::release(&candidate.release)
+    } else {
+        Scope::package(&candidate.release)
+    };
+    let comments = load_comments(home)?;
+    for event in comments.thread(&scope) {
+        if trust.muted(&event.pubkey.to_hex()) {
+            continue;
+        }
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "event": event, "follow_distance": trust.distance(&event.pubkey.to_hex()),
+            }))?
+        );
+    }
+    Ok(())
+}
+
+fn run_list(
+    home: &Path,
+    config: &Config,
+    trust: &Trust,
+    installation: &Installation,
+    json: bool,
+) -> Result<()> {
+    let profiles = if json {
+        load_profiles(home)?
+    } else {
+        BTreeMap::new()
+    };
+    let mut releases = Vec::new();
+    for (id, receipt) in installation.receipts()? {
+        let release = Release::verify(receipt.current)?;
+        if json {
+            let mut row = release_json(&release, trust, &config.aliases);
+            if let Some(profile) = profiles
+                .get(&release.author())
+                .and_then(haps::profile::parse_profile_event)
+            {
+                row["publisher_profile"] = serde_json::json!(profile);
+            }
+            releases.push(row);
+        } else {
+            println!(
+                "{id}\t{}\t{}",
+                release.data.package.version, release.event.id
+            );
+        }
+    }
+    if json {
+        println!("{}", serde_json::to_string(&releases)?);
+    }
+    Ok(())
+}
+
+fn run_follow(
+    home: &Path,
+    config: &Config,
+    trust: &mut Trust,
+    public_key: String,
+    export: Option<PathBuf>,
+) -> Result<()> {
+    let keys = own_keys(home, config)?;
+    let public_key = nostr::PublicKey::parse(&resolve_key(config, &public_key)?)?;
+    let old = trust
+        .events()
+        .into_iter()
+        .find(|e| e.kind == Kind::ContactList && e.pubkey == keys.public_key());
+    let mut tags: Vec<Tag> = old
+        .as_ref()
+        .map(|e| e.tags.iter().cloned().collect())
+        .unwrap_or_default();
+    if !tags.iter().any(|t| {
+        t.as_slice().first().is_some_and(|v| v == "p")
+            && t.as_slice().get(1) == Some(&public_key.to_hex())
+    }) {
+        tags.push(Tag::public_key(public_key));
+    }
+    let previous_next = old
+        .as_ref()
+        .map(|e| {
+            e.created_at
+                .as_secs()
+                .checked_add(1)
+                .context("follow timestamp overflow")
+        })
+        .transpose()?
+        .unwrap_or(0);
+    let timestamp = Timestamp::from(Timestamp::now().as_secs().max(previous_next));
+    let event = EventBuilder::new(
+        Kind::ContactList,
+        old.as_ref().map(|e| e.content.as_str()).unwrap_or(""),
+    )
+    .tags(tags)
+    .custom_created_at(timestamp)
+    .sign_with_keys(&keys)?;
+    trust.ingest(event.clone())?;
+    save_trust(home, trust)?;
+    if let Some(path) = export {
+        atomic_write(&path, &serde_json::to_vec_pretty(&event)?)?;
+    }
+    println!("Following {} locally", public_key.to_hex());
+    Ok(())
+}
+
+fn run_installed(
+    home: &Path,
+    installation: &Installation,
+    guard: std::fs::File,
+    args: RunArgs,
+) -> Result<u8> {
+    let RunArgs {
+        package,
+        command,
+        args,
+    } = args;
+    #[cfg(target_os = "macos")]
+    if command.is_none() {
+        let release = Release::verify(installation.receipt(&package)?.current)?;
+        if let Some(app) = release.data.package.app {
+            let path = installation.path(&package)?.join(safe_path(&app)?);
+            let mut process = std::process::Command::new("open");
+            if let Some(runtime) = installation.runtime_path(&package)? {
+                let mut value = std::ffi::OsString::from("PATH=");
+                value.push(runtime);
+                process.arg("--env").arg(value);
+            }
+            drop(guard);
+            let status = process
+                .arg("-a")
+                .arg(path)
+                .arg("--args")
+                .args(args)
+                .status()?;
+            return Ok(if status.success() { 0 } else { 1 });
+        }
+    }
+    let executable = installation.command(&package, command.as_deref())?;
+    let mut process = std::process::Command::new(executable);
+    if let Some(path) = installation.runtime_path(&package)? {
+        process.env("PATH", path);
+    }
+    process.env("HAPS_HOME", home);
+    #[cfg(target_os = "linux")]
+    process.env(
+        "XDG_DATA_DIRS",
+        haps::launch::linux_data_dirs(
+            &installation.path(&package)?,
+            std::env::var_os("XDG_DATA_DIRS").as_deref(),
+        )?,
+    );
+    drop(guard);
+    let status = process.args(args).status()?;
+    Ok(status
+        .code()
+        .and_then(|c| u8::try_from(c).ok())
+        .unwrap_or(1))
+}
+
+type BoxFuture<'a, T = Result<()>> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + 'a>>;
+
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn dispatch_command<'a>(
+    home: &'a Path,
+    config: &'a mut Config,
+    trust: &'a mut Trust,
+    installation: &'a Installation,
+    progress: &'a haps::progress::Progress,
+    bootstrap: Option<haps::bootstrap::Installer>,
+    guard: std::fs::File,
+    command: Command,
+    non_interactive: bool,
+) -> BoxFuture<'a, Result<u8>> {
+    match command {
+        Command::Audit { action } => Box::pin(async move {
+            cli_audit::run(home, config, trust, action, non_interactive).await?;
+            Ok(0)
+        }),
+        Command::Target | Command::Gui | Command::Artwork(_) | Command::Init(_) => {
+            unreachable!()
+        }
+        Command::Add(args) => Box::pin(async move {
+            run_add(home, config, trust, args).await?;
+            Ok(0)
+        }),
+        Command::Catalog { action } => Box::pin(async move {
+            cli_catalogs::run(home, config, trust, action).await?;
+            Ok(0)
+        }),
+        Command::StartingPoint(StartingPointArgs { public_key, clear }) => {
+            let result = (|| -> Result<u8> {
+                if clear {
+                    config.starting_point = None;
+                    save_config(home, config)?;
+                    println!("Starting point disabled");
+                } else if let Some(key) = public_key {
+                    config.starting_point = Some(resolve_key(config, &key)?);
+                    save_config(home, config)?;
+                }
+                println!("{}", config.starting_point.as_deref().unwrap_or("none"));
+                Ok(0)
+            })();
+            Box::pin(std::future::ready(result))
+        }
+        Command::Alias { action } => {
+            let result = (|| -> Result<u8> {
+                match action {
+                    AliasAction::Add { name, public_key } => {
+                        let key = ensure_public_key(&public_key)?;
+                        haps::aliases::add(&name, &key)?;
+                        println!("{name}: {key}");
+                    }
+                    AliasAction::List => {
+                        println!("{}", serde_json::to_string_pretty(&config.aliases)?)
+                    }
+                    AliasAction::Remove { name } => {
+                        haps::aliases::remove(&name)?;
+                    }
+                }
+                Ok(0)
+            })();
+            Box::pin(std::future::ready(result))
+        }
+        Command::Identity { action } => {
+            let result = (|| -> Result<u8> {
+                match action {
+                    IdentityAction::Init => {
+                        let path = home.join("identity.key");
+                        ensure!(
+                            !path.exists(),
+                            "identity already exists; use `haps identity show`"
+                        );
+                        let keys = create_identity_key(home, config)?;
+                        println!("{}", keys.public_key().to_hex());
+                    }
+                    IdentityAction::Use { public_key } => {
+                        config.identity = Some(ensure_public_key(&public_key)?);
+                        save_config(home, config)?;
+                        println!("{}", config.identity.as_deref().unwrap());
+                    }
+                    IdentityAction::Show => {
+                        println!(
+                            "{}",
+                            config
+                                .identity
+                                .as_deref()
+                                .context("no identity configured")?
+                        )
+                    }
+                }
+                Ok(0)
+            })();
+            Box::pin(std::future::ready(result))
+        }
+        Command::Pack(args) => Box::pin(async move {
+            run_pack(home, args).await?;
+            Ok(0)
+        }),
+        Command::Manifest(ManifestArgs {
+            path,
+            package,
+            target: selected_target,
+        }) => {
+            let result = (|| -> Result<u8> {
+                let manifest = haps::build::manifest::Manifest::select(
+                    &read_text(&path)?,
+                    selected_target.as_deref().unwrap_or(target()),
+                    package.as_deref(),
+                )?;
+                manifest.package.validate()?;
+                println!("{}", serde_json::to_string_pretty(&manifest)?);
+                Ok(0)
+            })();
+            Box::pin(std::future::ready(result))
+        }
+        Command::Link(LinkArgs { package, bin_dir }) => {
+            let result = (|| -> Result<u8> {
+                let package = resolve_package(config, &package)?;
+                let directory = installation.link(&package, bin_dir.as_deref())?;
+                println!(
+                    "Linked commands in {}. Add this directory to PATH before other installations.",
+                    directory.display()
+                );
+                Ok(0)
+            })();
+            Box::pin(std::future::ready(result))
+        }
+        Command::Security(SecurityArgs {
+            rules,
+            scanner,
+            disable,
+        }) => {
+            let result =
+                haps::security::configure(home, rules.as_deref(), scanner.as_deref(), disable)
+                    .map(|()| 0);
+            Box::pin(std::future::ready(result))
+        }
+        Command::ImportRelease(args) => Box::pin(async move {
+            run_import_release(home, config, args).await?;
+            Ok(0)
+        }),
+        Command::Publish(args) => Box::pin(async move {
+            run_publish(home, config, args).await?;
+            Ok(0)
+        }),
+        Command::Sync => Box::pin(async move {
+            run_sync(home, config, trust).await?;
+            Ok(0)
+        }),
+        Command::Index { action } => Box::pin(async move {
+            run_index(home, config, trust, action).await?;
+            Ok(0)
+        }),
+        Command::Build(args) => Box::pin(async move {
+            cli_source::execute_build(home, config, trust, installation, args, non_interactive)
+                .await?;
+            Ok(0)
+        }),
+        Command::Source { action } => Box::pin(async move {
+            run_source(home, config, action).await?;
+            Ok(0)
+        }),
+        Command::Search(SearchArgs {
+            query,
+            json,
+            stream,
+            wait_seconds,
+        }) => Box::pin(async move {
+            cli_search::run(home, config, trust, &query, json, stream, wait_seconds).await?;
+            Ok(0)
+        }),
+        Command::Info(args) => Box::pin(async move {
+            run_info(home, config, trust, args, non_interactive).await?;
+            Ok(0)
+        }),
+        Command::Install(args) => Box::pin(async move {
+            cli_install::install(
+                home,
+                config,
+                trust,
+                installation,
+                progress,
+                args,
+                non_interactive,
+            )
+            .await?;
+            Ok(0)
+        }),
+        Command::Update(args) => Box::pin(async move {
+            run_update(
+                home,
+                config,
+                trust,
+                installation,
+                progress,
+                bootstrap,
+                args,
+                non_interactive,
+            )
+            .await?;
+            Ok(0)
+        }),
+        Command::Run(args) => {
+            let result = run_installed(home, installation, guard, args);
+            Box::pin(std::future::ready(result))
+        }
+        Command::Path(PathArgs { package }) => {
+            let result = installation.path(&package).map(|p| {
+                println!("{}", p.display());
+                0
+            });
+            Box::pin(std::future::ready(result))
+        }
+        #[cfg(target_os = "linux")]
+        Command::Omarchy(OmarchyArgs { remove, menu }) => {
+            let result = (|| -> Result<u8> {
+                let mut process = std::process::Command::new("python3");
+                process
+                    .arg("-c")
+                    .arg(include_str!("integrations/omarchy.py"))
+                    .arg(std::env::current_exe()?)
+                    .arg(home);
+                if remove {
+                    process.arg("--remove");
+                } else if menu {
+                    process.arg("--menu");
+                }
+                // Picker actions invoke Haps again with the same home.
+                drop(guard);
+                ensure!(
+                    process.status()?.success(),
+                    "Omarchy menu integration failed"
+                );
+                Ok(0)
+            })();
+            Box::pin(std::future::ready(result))
+        }
+        Command::List(ListArgs { json }) => {
+            let result = run_list(home, config, trust, installation, json).map(|()| 0);
+            Box::pin(std::future::ready(result))
+        }
+        Command::Rollback(RollbackArgs {
+            package,
+            allow_unaudited,
+        }) => Box::pin(async move {
+            run_rollback(home, config, trust, installation, package, allow_unaudited).await?;
+            Ok(0)
+        }),
+        Command::Remove(RemoveArgs {
+            package,
+            if_current,
+        }) => {
+            let result = installation.remove_checked(&package, if_current).map(|()| {
+                println!("Removed {package}");
+                0
+            });
+            Box::pin(std::future::ready(result))
+        }
+        Command::Follow(FollowArgs { public_key, export }) => {
+            let result = run_follow(home, config, trust, public_key, export).map(|()| 0);
+            Box::pin(std::future::ready(result))
+        }
+        Command::Import(ImportArgs { events }) => {
+            let result = (|| -> Result<u8> {
+                let value: serde_json::Value = read_json(&events)?;
+                let events: Vec<Event> = if value.is_array() {
+                    serde_json::from_value(value)?
+                } else {
+                    vec![serde_json::from_value(value)?]
+                };
+                ensure!(events.len() <= 10_000, "too many events");
+                let count = events.len();
+                ingest_feedback_events(home, trust, events)?;
+                println!("Imported {count} signed events");
+                Ok(0)
+            })();
+            Box::pin(std::future::ready(result))
+        }
+        Command::Attest(args) => Box::pin(async move {
+            run_claim(home, config, trust, args, false, non_interactive).await?;
+            Ok(0)
+        }),
+        Command::Warn(args) => Box::pin(async move {
+            run_claim(home, config, trust, args, true, non_interactive).await?;
+            Ok(0)
+        }),
+        Command::Comment(args) => Box::pin(async move {
+            run_comment(home, config, trust, args).await?;
+            Ok(0)
+        }),
+        Command::Comments(CommentsArgs { package, release }) => Box::pin(async move {
+            run_comments(home, config, trust, package, release).await?;
+            Ok(0)
+        }),
     }
 }
 
 async fn execute(mut cli: Cli) -> Result<u8> {
     let non_interactive = cli.non_interactive || cli.command.json();
     haps::progress::Progress::plain_output(non_interactive);
-    let bootstrap = if matches!(&cli.command, Command::Update { package, .. } if package == "haps")
-    {
+    let bootstrap = if matches!(&cli.command, Command::Update(args) if args.package == "haps") {
         let installer = haps::bootstrap::Installer::current()?;
         if installer.is_none() && haps::bootstrap::cargo_installation()? {
             anyhow::bail!(
@@ -2045,25 +3210,24 @@ async fn execute(mut cli: Cli) -> Result<u8> {
         None
     };
     if bootstrap.is_some()
-        && let Command::Update { package, .. } = &mut cli.command
+        && let Command::Update(args) = &mut cli.command
     {
-        *package = haps::bootstrap::package()?;
+        args.package = haps::bootstrap::package()?;
     }
     let (progress, _reporter) = haps::progress::Progress::stderr(
-        !cli.command.json()
-            && matches!(
-                cli.command,
-                Command::Install { .. } | Command::Update { .. }
-            ),
+        !cli.command.json() && matches!(cli.command, Command::Install(_) | Command::Update(_)),
     )?;
     match &cli.command {
-        Command::Install { package, .. } => {
-            progress.stage(format!("Preparing to install {}", terminal_text(package)));
+        Command::Install(args) => {
+            progress.stage(format!(
+                "Preparing to install {}",
+                terminal_text(&args.package)
+            ));
         }
-        Command::Update { package, .. } => {
+        Command::Update(args) => {
             progress.stage(format!(
                 "Checking for updates to {}",
-                terminal_text(package)
+                terminal_text(&args.package)
             ));
         }
         _ => {}
@@ -2089,14 +3253,8 @@ async fn execute(mut cli: Cli) -> Result<u8> {
         println!("{}", target());
         return Ok(0);
     }
-    if let Command::Artwork { url, edge, avatar } = &cli.command {
-        use std::io::Write;
-        let bytes = if *avatar {
-            haps::artwork::download_avatar(url, *edge).await?
-        } else {
-            haps::artwork::download(url, *edge).await?
-        };
-        std::io::stdout().write_all(&bytes)?;
+    if let Command::Artwork(args) = cli.command {
+        Box::pin(run_artwork(args)).await?;
         return Ok(0);
     }
     let home = cli
@@ -2178,887 +3336,53 @@ async fn execute(mut cli: Cli) -> Result<u8> {
     }
     let mut trust = load_trust(&home, &config)?;
     match &mut cli.command {
-        Command::Install { package, .. } if cli_hash::reference(package)?.is_some() => {}
-        Command::Install { package, .. }
-        | Command::Info { package, .. }
-        | Command::Update { package, .. }
-        | Command::Run { package, .. }
-        | Command::Path { package }
-        | Command::Rollback { package, .. }
-        | Command::Remove { package, .. }
-        | Command::Comment { package, .. }
-        | Command::Comments { package, .. } => {
+        Command::Install(args) if cli_hash::reference(&args.package)?.is_some() => {}
+        Command::Install(InstallArgs { package, .. })
+        | Command::Info(InfoArgs { package, .. })
+        | Command::Update(UpdateArgs { package, .. })
+        | Command::Run(RunArgs { package, .. })
+        | Command::Path(PathArgs { package })
+        | Command::Rollback(RollbackArgs { package, .. })
+        | Command::Remove(RemoveArgs { package, .. })
+        | Command::Comment(CommentArgs { package, .. })
+        | Command::Comments(CommentsArgs { package, .. }) => {
             *package = resolve_package(&config, package)?;
         }
         _ => {}
     }
     match &cli.command {
-        Command::Install { package, .. } if cli_hash::reference(package)?.is_some() => {}
-        Command::Install { package, .. }
-        | Command::Info { package, .. }
-        | Command::Update { package, .. }
-        | Command::Comment { package, .. }
-        | Command::Comments { package, .. } => {
+        Command::Install(args) if cli_hash::reference(&args.package)?.is_some() => {}
+        Command::Install(InstallArgs { package, .. })
+        | Command::Info(InfoArgs { package, .. })
+        | Command::Update(UpdateArgs { package, .. })
+        | Command::Comment(CommentArgs { package, .. })
+        | Command::Comments(CommentsArgs { package, .. }) => {
             progress.stage("Looking up packages and social trust");
-            refresh_discovery(
+            Box::pin(refresh_discovery(
                 &home,
                 &mut config,
                 &mut trust,
                 parse_publisher(package)?,
                 Some(package.rsplit('/').next().unwrap()),
                 None,
-            )
+            ))
             .await?;
         }
         _ => {}
     }
     let installation = Installation::new(home.clone())?.with_progress(progress.clone());
-    let is_warning = matches!(&cli.command, Command::Warn(_));
-    match cli.command {
-        Command::Audit { action } => {
-            Box::pin(cli_audit::run(
-                &home,
-                &mut config,
-                &mut trust,
-                action,
-                non_interactive,
-            ))
-            .await?;
-        }
-        Command::Target | Command::Gui | Command::Artwork { .. } | Command::Init(_) => {
-            unreachable!()
-        }
-        Command::Add {
-            package,
-            payload,
-            catalog,
-        } => {
-            let directory = haps::event_catalog::directory(&home, &catalog)?;
-            if let Some(payload) = payload {
-                let spec =
-                    haps::build::manifest::Manifest::parse(&read_text(Path::new(&package))?)?
-                        .package;
-                let keys = publishing_keys(&home, &mut config)?;
-                let repo = Repository::local(directory.join("packages"))?;
-                let release = repo.publish(&keys, spec, &payload).await?;
-                Discovery::open(&directory)?.ingest([release.event]).await?;
-            } else {
-                let package = resolve_package(&config, &package)?;
-                refresh_discovery(
-                    &home,
-                    &mut config,
-                    &mut trust,
-                    parse_publisher(&package)?,
-                    Some(package.rsplit('/').next().unwrap()),
-                    None,
-                )
-                .await?;
-                haps::event_catalog::add_package(&home, &catalog, &package).await?;
-            }
-            println!("Added to catalog {catalog}. Publish with: haps catalog publish {catalog}");
-        }
-        Command::Catalog { action } => {
-            Box::pin(cli_catalogs::run(&home, &mut config, &mut trust, action)).await?;
-        }
-        Command::StartingPoint { public_key, clear } => {
-            if clear {
-                config.starting_point = None;
-                save_config(&home, &config)?;
-                println!("Starting point disabled");
-            } else if let Some(key) = public_key {
-                config.starting_point = Some(resolve_key(&config, &key)?);
-                save_config(&home, &config)?;
-            }
-            println!("{}", config.starting_point.as_deref().unwrap_or("none"));
-        }
-        Command::Alias { action } => match action {
-            AliasAction::Add { name, public_key } => {
-                let key = ensure_public_key(&public_key)?;
-                haps::aliases::add(&name, &key)?;
-                println!("{name}: {key}");
-            }
-            AliasAction::List => println!("{}", serde_json::to_string_pretty(&config.aliases)?),
-            AliasAction::Remove { name } => {
-                haps::aliases::remove(&name)?;
-            }
-        },
-        Command::Identity { action } => match action {
-            IdentityAction::Init => {
-                let path = home.join("identity.key");
-                ensure!(
-                    !path.exists(),
-                    "identity already exists; use `haps identity show`"
-                );
-                let keys = create_identity_key(&home, &mut config)?;
-                println!("{}", keys.public_key().to_hex());
-            }
-            IdentityAction::Use { public_key } => {
-                config.identity = Some(ensure_public_key(&public_key)?);
-                save_config(&home, &config)?;
-                println!("{}", config.identity.unwrap());
-            }
-            IdentityAction::Show => {
-                println!("{}", config.identity.context("no identity configured")?)
-            }
-        },
-        Command::Pack {
-            manifest,
-            package,
-            target: selected_target,
-            payload,
-            out,
-            key_file,
-        } => {
-            let spec = haps::build::manifest::Manifest::select(
-                &read_text(&manifest)?,
-                selected_target.as_deref().unwrap_or(target()),
-                package.as_deref(),
-            )?
-            .package;
-            let keys = load_keys(&key_file.unwrap_or_else(|| home.join("identity.key")))?;
-            let repo = Repository::local(out)?;
-            let release = repo.publish(&keys, spec, &payload).await?;
-            println!("{}", serde_json::to_string_pretty(&release.event)?);
-        }
-        Command::Manifest {
-            path,
-            package,
-            target: selected_target,
-        } => {
-            let manifest = haps::build::manifest::Manifest::select(
-                &read_text(&path)?,
-                selected_target.as_deref().unwrap_or(target()),
-                package.as_deref(),
-            )?;
-            manifest.package.validate()?;
-            println!("{}", serde_json::to_string_pretty(&manifest)?);
-        }
-        Command::Link { package, bin_dir } => {
-            let package = resolve_package(&config, &package)?;
-            let directory = installation.link(&package, bin_dir.as_deref())?;
-            println!(
-                "Linked commands in {}. Add this directory to PATH before other installations.",
-                directory.display()
-            );
-        }
-        Command::Security {
-            rules,
-            scanner,
-            disable,
-        } => {
-            haps::security::configure(&home, rules.as_deref(), scanner.as_deref(), disable)?;
-        }
-        Command::ImportRelease(args) => {
-            if let Some(prepared) = haps::release::prepare(&args, &home).await? {
-                let haps::release::PreparedRelease {
-                    directory: path,
-                    catalog: name,
-                    keys,
-                    releases,
-                    packages,
-                } = prepared;
-                if args.publish {
-                    let discovery = refresh_publisher_listings(&home, &config, &keys).await?;
-                    if !args.expect_listing_head.is_empty() {
-                        let heads = discovery.announcements(Some(keys.public_key())).await?;
-                        for expected in &args.expect_listing_head {
-                            ensure!(
-                                heads.iter().any(|a| a.head.is_some()
-                                    && packages.contains(&a.name)
-                                    && a.event.id == *expected),
-                                "expected listing head {expected} is not current for an imported package"
-                            );
-                        }
-                    }
-                    let mut events = haps::event_catalog::package_events_from_discovery(
-                        &discovery,
-                        &home,
-                        &path,
-                        &keys,
-                        None,
-                        args.config
-                            .canonicalize()?
-                            .parent()
-                            .context("release config has no parent")?,
-                    )
-                    .await?;
-                    let location = haps::event_catalog::upload_index(&home, &events)?;
-                    let previous = discovery.events(vec![nostr::Filter::new()]).await?;
-                    events.push(haps::event_catalog::advance(
-                        &keys,
-                        haps::event_catalog::IndexAnnouncement::sign(&keys, &name, &location)?,
-                        &previous,
-                    )?);
-                    let required: Vec<_> = events
-                        .iter()
-                        .filter(|event| {
-                            releases.contains(&event.id)
-                                || (event.kind == haps::discovery::SOFTWARE_KIND
-                                    && haps::model::tag_value(event, "d")
-                                        .is_ok_and(|name| packages.contains(name)))
-                                || event.kind == haps::event_catalog::INDEX_KIND
-                        })
-                        .cloned()
-                        .collect();
-                    discovery.queue(&required)?;
-                    discovery.ingest(events).await?;
-                    flush_announcements(
-                        &home,
-                        &discovery,
-                        &required,
-                        "Release announcements acknowledged by a relay",
-                        |_| {
-                            "release announcements remain queued; run haps sync before considering publication complete".into()
-                        },
-                    )
-                    .await?;
-                } else {
-                    println!("Prepared catalog {name}; publish with haps catalog publish {name}");
-                }
-            }
-        }
-        Command::Publish {
-            catalog,
-            name,
-            key_file,
-        } => {
-            let path = catalog
-                .canonicalize()
-                .context("catalog directory is missing")?;
-            let keys = load_keys(&key_file.unwrap_or_else(|| home.join("identity.key")))?;
-            let discovery = refresh_publisher_listings(&home, &config, &keys).await?;
-            let events = haps::event_catalog::package_events_from_discovery(
-                &discovery,
-                &home,
-                &path,
-                &keys,
-                Some(&name),
-                &std::env::current_dir()?,
-            )
-            .await?;
-            discovery.queue(&events)?;
-            discovery.ingest(events.clone()).await?;
-            flush_discovery(&home, &discovery, &events).await?;
-        }
-        Command::Sync => {
-            let discovery = Discovery::open(&home)?;
-            let bus = haps::discovery::relay_bus(&home).await?;
-            let pending = discovery.flush(&bus).await?;
-            ensure!(
-                pending == 0,
-                "{pending} announcements remain queued; retry with haps sync"
-            );
-            println!("Announcements acknowledged by a relay");
-            drop(discovery);
-            refresh_discovery(&home, &mut config, &mut trust, None, None, None).await?;
-        }
-        Command::Index { action } => match action {
-            IndexAction::Add {
-                name,
-                location,
-                author,
-            } => add_index(&home, &mut config, name, location, author, false).await?,
-            IndexAction::Remove { name } => {
-                ensure!(config.indexes.remove(&name).is_some(), "index not found");
-                save_config(&home, &config)?;
-            }
-            IndexAction::List => println!("{}", serde_json::to_string_pretty(&config.indexes)?),
-            IndexAction::Build { out, key_file } => {
-                refresh_discovery(&home, &mut config, &mut trust, None, None, None).await?;
-                let keys = load_keys(&key_file.unwrap_or_else(|| home.join("identity.key")))?;
-                Discovery::open(&home)?.export_index(&out, &keys).await?;
-                println!(
-                    "Built signed index in {}. Publish with htree add <directory> --publish <name>.",
-                    out.display()
-                );
-            }
-        },
-        command @ Command::Build { .. } => {
-            Box::pin(cli_source::execute_build(
-                &home,
-                &mut config,
-                &mut trust,
-                &installation,
-                command,
-                non_interactive,
-            ))
-            .await?;
-        }
-        Command::Source { action } => match action {
-            SourceAction::Add {
-                name,
-                location,
-                author,
-            } => {
-                safe_name(&name)?;
-                ensure!(
-                    !config.sources.contains_key(&name),
-                    "source already exists; remove it explicitly before replacing its publisher pin"
-                );
-                let author = resolve_key(&config, &author)?;
-                let location = if location.starts_with("https://")
-                    || location.starts_with("http://")
-                    || location.starts_with("htree://")
-                {
-                    location
-                } else {
-                    Path::new(&location)
-                        .canonicalize()?
-                        .to_str()
-                        .context("non-UTF8 source path")?
-                        .to_string()
-                };
-                let repo = Repository::open(&location, &home.join("cache"))?;
-                let snapshot = repo.catalog(&author).await?;
-                config.sources.insert(
-                    name.clone(),
-                    Source {
-                        location,
-                        author,
-                        sequence: snapshot.head.sequence,
-                        event_id: snapshot.event.id.to_hex(),
-                    },
-                );
-                save_config(&home, &config)?;
-                println!("Added {name}");
-            }
-            SourceAction::List => println!("{}", serde_json::to_string_pretty(&config.sources)?),
-            SourceAction::Remove { name } => {
-                ensure!(config.sources.remove(&name).is_some(), "source not found");
-                save_config(&home, &config)?;
-            }
-        },
-        Command::Search {
-            query,
-            json,
-            stream,
-            wait_seconds,
-        } => {
-            Box::pin(cli_search::run(
-                &home,
-                &mut config,
-                &mut trust,
-                &query,
-                json,
-                stream,
-                wait_seconds,
-            ))
-            .await?;
-        }
-        Command::Info {
-            package, version, ..
-        } => {
-            let choices = candidates_for_version(
-                &home,
-                &mut config,
-                &package,
-                version.as_ref(),
-                target(),
-                None,
-            )
-            .await?;
-            let releases: Vec<_> = choices.iter().map(|c| c.release.clone()).collect();
-            refresh_feedback(&home, &config, &mut trust, &releases).await?;
-            let candidate = select(
-                choices,
-                &package,
-                version.as_ref(),
-                &config.aliases,
-                &trust,
-                target(),
-                Selection {
-                    non_interactive,
-                    include_untrusted: false,
-                    confirm_install: false,
-                },
-            )?;
-            print_release(&candidate.release, &trust, &config.aliases)?;
-        }
-        command @ Command::Install { .. } => {
-            Box::pin(cli_install::install(
-                &home,
-                &mut config,
-                &mut trust,
-                &installation,
-                &progress,
-                command,
-                non_interactive,
-            ))
-            .await?;
-        }
-        Command::Update {
-            package,
-            check,
-            release_id,
-            if_current,
-            allow_untrusted,
-            allow_warnings,
-            allow_unaudited,
-            audit,
-            audit_review,
-            json,
-        } => {
-            let receipt = if bootstrap.is_some() {
-                installation.receipts()?.remove(&package)
-            } else {
-                Some(installation.receipt(&package)?)
-            };
-            let minimum_attestations = receipt
-                .as_ref()
-                .map_or(1, |r| r.minimum_attestations.max(1));
-            let current = receipt.map(|r| Release::verify(r.current)).transpose()?;
-            ensure!(
-                if_current.is_none_or(|id| current.as_ref().is_some_and(|r| r.event.id == id)),
-                "installed release changed; refresh and review the package"
-            );
-            let identity = current
-                .as_ref()
-                .map(Release::identity)
-                .unwrap_or(package.clone());
-            progress.stage("Reading package catalogs");
-            let choices =
-                candidates_for_version(&home, &mut config, &identity, None, target(), None).await?;
-            let releases: Vec<_> = choices.iter().map(|c| c.release.clone()).collect();
-            progress.stage("Checking release attestations and warnings");
-            refresh_feedback(&home, &config, &mut trust, &releases).await?;
-            progress.clear();
-            let candidate = select(
-                choices,
-                &identity,
-                None,
-                &config.aliases,
-                &trust,
-                target(),
-                Selection {
-                    non_interactive,
-                    include_untrusted: true,
-                    confirm_install: false,
-                },
-            )?;
-            ensure!(
-                release_id.is_none_or(|id| id == candidate.release.event.id),
-                "available release changed; check for updates again"
-            );
-            if check {
-                let current = current.context("no signed receipt for this installation")?;
-                let unchanged = current.event.id == candidate.release.event.id;
-                if !unchanged {
-                    haps::update_policy::validate_upgrade(
-                        &current.author(),
-                        &current.data.package.version,
-                        &candidate.release.author(),
-                        &candidate.release.data.package.version,
-                    )
-                    .map_err(anyhow::Error::msg)?;
-                }
-                println!(
-                    "{}",
-                    serde_json::json!({
-                        "status": if unchanged { "current" } else { "available" },
-                        "current": release_json(&current, &trust, &config.aliases),
-                        "release": release_json(&candidate.release, &trust, &config.aliases),
-                        "minimum_attestations": minimum_attestations,
-                    })
-                );
-                return Ok(0);
-            }
-            if let Some(installer) = &bootstrap {
-                installer.validate_release(&candidate.release)?;
-            }
-            let options = AuditOptions {
-                requested: audit,
-                review: &audit_review,
-                non_interactive,
-                allow_untrusted: allow_untrusted || package.contains('/'),
-                allow_warnings,
-                allow_unaudited,
-                minimum: minimum_attestations,
-            };
-            ensure_audited(&home, &mut config, &mut trust, &candidate, options).await?;
-            install_authorized_candidate(
-                &home,
-                &mut config,
-                &mut trust,
-                &installation,
-                &candidate,
-                options,
-                allow_untrusted,
-                &[],
-                if_current,
-                json,
-            )
-            .await?;
-            if let Some(installer) = &bootstrap {
-                progress.stage("Switching to Haps-managed updates");
-                installation.adopt_installer(&identity, installer)?;
-            }
-            progress.clear();
-            print_installed(&candidate.release, &trust, &config.aliases, json)?;
-        }
-        Command::Run {
-            package,
-            command,
-            args,
-        } => {
-            #[cfg(target_os = "macos")]
-            if command.is_none() {
-                let release = Release::verify(installation.receipt(&package)?.current)?;
-                if let Some(app) = release.data.package.app {
-                    let path = installation.path(&package)?.join(safe_path(&app)?);
-                    let mut process = std::process::Command::new("open");
-                    if let Some(runtime) = installation.runtime_path(&package)? {
-                        let mut value = std::ffi::OsString::from("PATH=");
-                        value.push(runtime);
-                        process.arg("--env").arg(value);
-                    }
-                    drop(guard);
-                    let status = process
-                        .arg("-a")
-                        .arg(path)
-                        .arg("--args")
-                        .args(args)
-                        .status()?;
-                    return Ok(if status.success() { 0 } else { 1 });
-                }
-            }
-            let executable = installation.command(&package, command.as_deref())?;
-            let mut process = std::process::Command::new(executable);
-            if let Some(path) = installation.runtime_path(&package)? {
-                process.env("PATH", path);
-            }
-            process.env("HAPS_HOME", &home);
-            #[cfg(target_os = "linux")]
-            process.env(
-                "XDG_DATA_DIRS",
-                haps::launch::linux_data_dirs(
-                    &installation.path(&package)?,
-                    std::env::var_os("XDG_DATA_DIRS").as_deref(),
-                )?,
-            );
-            drop(guard);
-            let status = process.args(args).status()?;
-            return Ok(status
-                .code()
-                .and_then(|c| u8::try_from(c).ok())
-                .unwrap_or(1));
-        }
-        Command::Path { package } => println!("{}", installation.path(&package)?.display()),
-        #[cfg(target_os = "linux")]
-        Command::Omarchy { remove, menu } => {
-            let mut process = std::process::Command::new("python3");
-            process
-                .arg("-c")
-                .arg(include_str!("integrations/omarchy.py"))
-                .arg(std::env::current_exe()?)
-                .arg(&home);
-            if remove {
-                process.arg("--remove");
-            } else if menu {
-                process.arg("--menu");
-            }
-            // Picker actions invoke Haps again with the same home.
-            drop(guard);
-            ensure!(
-                process.status()?.success(),
-                "Omarchy menu integration failed"
-            );
-        }
-        Command::List { json } => {
-            let profiles = if json {
-                load_profiles(&home)?
-            } else {
-                BTreeMap::new()
-            };
-            let mut releases = Vec::new();
-            for (id, receipt) in installation.receipts()? {
-                let release = Release::verify(receipt.current)?;
-                if json {
-                    let mut row = release_json(&release, &trust, &config.aliases);
-                    if let Some(profile) = profiles
-                        .get(&release.author())
-                        .and_then(haps::profile::parse_profile_event)
-                    {
-                        row["publisher_profile"] = serde_json::json!(profile);
-                    }
-                    releases.push(row);
-                } else {
-                    println!(
-                        "{id}\t{}\t{}",
-                        release.data.package.version, release.event.id
-                    );
-                }
-            }
-            if json {
-                println!("{}", serde_json::to_string(&releases)?);
-            }
-        }
-        Command::Rollback {
-            package,
-            allow_unaudited,
-        } => {
-            let plan = installation.rollback_plan(&package)?;
-            refresh_feedback(&home, &config, &mut trust, &plan).await?;
-            for release in &plan {
-                let receipt = installation.receipt(&release.identity())?;
-                if allow_unaudited {
-                    trust.authorize_with_policy(release, true, 0, false)?;
-                } else {
-                    trust.authorize_install(release, true, receipt.minimum_attestations, false)?;
-                }
-            }
-            if allow_unaudited {
-                eprintln!("Warning: bypassing the audit requirement for this operation only.");
-            }
-            installation.rollback_checked(&package, &plan)?;
-            println!("Rolled back {package}");
-        }
-        Command::Remove {
-            package,
-            if_current,
-        } => {
-            installation.remove_checked(&package, if_current)?;
-            println!("Removed {package}");
-        }
-        Command::Follow { public_key, export } => {
-            let keys = own_keys(&home, &config)?;
-            let public_key = nostr::PublicKey::parse(&resolve_key(&config, &public_key)?)?;
-            let old = trust
-                .events()
-                .into_iter()
-                .find(|e| e.kind == Kind::ContactList && e.pubkey == keys.public_key());
-            let mut tags: Vec<Tag> = old
-                .as_ref()
-                .map(|e| e.tags.iter().cloned().collect())
-                .unwrap_or_default();
-            if !tags.iter().any(|t| {
-                t.as_slice().first().is_some_and(|v| v == "p")
-                    && t.as_slice().get(1) == Some(&public_key.to_hex())
-            }) {
-                tags.push(Tag::public_key(public_key));
-            }
-            let previous_next = old
-                .as_ref()
-                .map(|e| {
-                    e.created_at
-                        .as_secs()
-                        .checked_add(1)
-                        .context("follow timestamp overflow")
-                })
-                .transpose()?
-                .unwrap_or(0);
-            let timestamp = Timestamp::from(Timestamp::now().as_secs().max(previous_next));
-            let event = EventBuilder::new(
-                Kind::ContactList,
-                old.as_ref().map(|e| e.content.as_str()).unwrap_or(""),
-            )
-            .tags(tags)
-            .custom_created_at(timestamp)
-            .sign_with_keys(&keys)?;
-            trust.ingest(event.clone())?;
-            save_trust(&home, &trust)?;
-            if let Some(path) = export {
-                atomic_write(&path, &serde_json::to_vec_pretty(&event)?)?;
-            }
-            println!("Following {} locally", public_key.to_hex());
-        }
-        Command::Import { events } => {
-            let value: serde_json::Value = read_json(&events)?;
-            let events: Vec<Event> = if value.is_array() {
-                serde_json::from_value(value)?
-            } else {
-                vec![serde_json::from_value(value)?]
-            };
-            ensure!(events.len() <= 10_000, "too many events");
-            let count = events.len();
-            ingest_feedback_events(&home, &mut trust, events)?;
-            println!("Imported {count} signed events");
-        }
-        Command::Attest(args) | Command::Warn(args) => {
-            let ClaimArgs {
-                release,
-                version,
-                target: requested_target,
-                note,
-                audited,
-                provenance,
-                revoke,
-                out,
-                json,
-            } = args;
-            let keys = own_keys(&home, &config)?;
-            ensure!(
-                !is_warning || !audited,
-                "--audited is only valid for an approval"
-            );
-            let audit_evidence = provenance.map(haps::audit::Evidence::manual).transpose()?;
-            ensure!(
-                !note.trim().is_empty(),
-                "describe your finding or checked work with --note"
-            );
-            let release_id = if let Ok(id) = EventId::parse(&release) {
-                ensure!(
-                    version.is_none(),
-                    "--version is only used with a package name"
-                );
-                id
-            } else {
-                let version = version.context(
-                    "use publisher/package --version VERSION, or an exact release event ID",
-                )?;
-                let package = resolve_package(&config, &release)?;
-                let candidate = select(
-                    candidates_for_version(
-                        &home,
-                        &mut config,
-                        &package,
-                        Some(&version),
-                        requested_target.as_deref().unwrap_or(target()),
-                        None,
-                    )
-                    .await?,
-                    &package,
-                    Some(&version),
-                    &config.aliases,
-                    &trust,
-                    requested_target.as_deref().unwrap_or(target()),
-                    Selection {
-                        non_interactive,
-                        include_untrusted: false,
-                        confirm_install: false,
-                    },
-                )?;
-                if !json {
-                    eprintln!(
-                        "{} {} {} ({})",
-                        if revoke {
-                            "Withdrawing claim for"
-                        } else if is_warning {
-                            "Warning about"
-                        } else {
-                            "Attesting to"
-                        },
-                        release_label(&candidate.release, &config.aliases),
-                        version,
-                        candidate.release.data.package.target
-                    );
-                    eprintln!("  Release: {}", candidate.release.event.id);
-                    eprintln!("  Claim: {}", terminal_text(&note));
-                }
-                candidate.release.event.id
-            };
-            let at = next_claim_time_ms(&trust, &keys.public_key(), &release_id)?;
-            let event = if let Some(evidence) = audit_evidence {
-                haps::trust::attest_audit_at(&keys, release_id, note, &evidence, at)?
-            } else if is_warning {
-                warn_at(&keys, release_id, !revoke, note, at)?
-            } else {
-                attest_at(&keys, release_id, !revoke, note, at)?
-            };
-            trust.ingest(event.clone())?;
-            save_trust(&home, &trust)?;
-            let out =
-                out.unwrap_or_else(|| home.join("attestations").join(format!("{}.json", event.id)));
-            atomic_write(&out, &serde_json::to_vec_pretty(&event)?)?;
-            publish_feedback(&home, &config, &event).await?;
-            if json {
-                println!("{}", serde_json::to_string(&event)?);
-            } else {
-                println!("{}", event.id);
-                eprintln!("Saved signed claim: {}", out.display());
-            }
-        }
-        Command::Comment {
-            package,
-            text,
-            release,
-            reply_to,
-            out,
-        } => {
-            let candidate = select_discussion(
-                candidates(&home, &mut config, None, Some(&package)).await?,
-                &package,
-                release.as_deref(),
-            )?;
-            refresh_feedback(
-                &home,
-                &config,
-                &mut trust,
-                std::slice::from_ref(&candidate.release),
-            )
-            .await?;
-            let mut comments = load_comments(&home)?;
-            let parent = reply_to.as_deref().map(EventId::parse).transpose()?;
-            let parent = parent
-                .map(|id| {
-                    comments
-                        .get(&id)
-                        .context("reply target is unavailable; try haps comments first")
-                })
-                .transpose()?;
-            let root = if release.is_some() {
-                candidate.release.event.clone()
-            } else {
-                let cid = candidate
-                    .package_card
-                    .as_ref()
-                    .context("package card is missing")?;
-                let event: Event = candidate.repository.json(cid).await?;
-                ensure!(
-                    event.pubkey == candidate.release.event.pubkey
-                        && tag_value(&event, "d")?
-                            == format!("haps/package/{}", candidate.release.data.package.name),
-                    "package card publisher/name mismatch"
-                );
-                event
-            };
-            let event = comments::create(
-                &own_keys(&home, &config)?,
-                &root,
-                release.is_some(),
-                parent,
-                text,
-            )?;
-            comments.ingest(event.clone())?;
-            save_comments(&home, &comments)?;
-            if let Some(out) = out {
-                atomic_write(&out, &serde_json::to_vec_pretty(&event)?)?;
-            }
-            publish_feedback(&home, &config, &event).await?;
-            println!("{}", event.id);
-        }
-        Command::Comments { package, release } => {
-            let candidate = select_discussion(
-                candidates(&home, &mut config, None, Some(&package)).await?,
-                &package,
-                release.as_deref(),
-            )?;
-            refresh_feedback(
-                &home,
-                &config,
-                &mut trust,
-                std::slice::from_ref(&candidate.release),
-            )
-            .await?;
-            let scope = if release.is_some() {
-                Scope::release(&candidate.release)
-            } else {
-                Scope::package(&candidate.release)
-            };
-            let comments = load_comments(&home)?;
-            for event in comments.thread(&scope) {
-                if trust.muted(&event.pubkey.to_hex()) {
-                    continue;
-                }
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&serde_json::json!({
-                        "event": event, "follow_distance": trust.distance(&event.pubkey.to_hex()),
-                    }))?
-                );
-            }
-        }
-    }
-    Ok(0)
+    dispatch_command(
+        &home,
+        &mut config,
+        &mut trust,
+        &installation,
+        &progress,
+        bootstrap,
+        guard,
+        cli.command,
+        non_interactive,
+    )
+    .await
 }
 
 fn networking_enabled(config: &Config) -> bool {
@@ -3344,15 +3668,30 @@ mod stack_tests {
 
     #[test]
     fn command_dispatch_runs_on_a_small_stack() {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        let cli = Cli::parse_from(["haps", "--no-defaults", "target"]);
-        // Runtime construction and argument parsing are separate from dispatch.
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().to_path_buf();
+        // Exercise both CLI parsing and command execution inside half of
+        // Windows's 1 MiB default main-thread stack.
         let code = std::thread::Builder::new()
-            .stack_size(768 * 1024)
-            .spawn(move || runtime.block_on(Box::pin(execute(cli))).unwrap())
+            .stack_size(512 * 1024)
+            .spawn(move || {
+                let target_cli = Cli::try_parse_from(["haps", "--no-defaults", "target"]).unwrap();
+                let init_cli = Cli::try_parse_from([
+                    "haps",
+                    "--no-defaults",
+                    "--home",
+                    home.to_str().unwrap(),
+                    "identity",
+                    "init",
+                ])
+                .unwrap();
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                assert_eq!(runtime.block_on(Box::pin(execute(target_cli))).unwrap(), 0);
+                runtime.block_on(Box::pin(execute(init_cli))).unwrap()
+            })
             .unwrap()
             .join()
             .unwrap();

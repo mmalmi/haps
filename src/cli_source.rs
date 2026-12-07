@@ -421,11 +421,11 @@ pub(super) async fn execute_build(
     config: &mut Config,
     trust: &mut Trust,
     installation: &crate::Installation,
-    command: crate::Command,
+    args: crate::BuildArgs,
     non_interactive: bool,
 ) -> Result<()> {
     use crate::*;
-    let Command::Build {
+    let BuildArgs {
         repository,
         rev,
         recipe,
@@ -435,10 +435,7 @@ pub(super) async fn execute_build(
         install,
         audit_review,
         attest_scan,
-    } = command
-    else {
-        unreachable!("build dispatcher")
-    };
+    } = args;
 
     if execute {
         audit_review.build_execution.execution().preflight()?;
