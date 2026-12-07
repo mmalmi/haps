@@ -240,6 +240,35 @@ class ReleaseRecipeTest(unittest.TestCase):
             self.assertIn('upload.iris.to', requested_urls[0])
             self.assertNotIn('github.com', requested_urls[0])
 
+    def test_verify_macho_x86_64_accepts_x64_and_rejects_arm64(self):
+        import struct
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            x64 = root / 'x64'
+            x64.write_bytes(struct.pack('<IIII', 0xFEEDFACF, 0x01000007, 3, 2))
+            bundle.verify_macho_x86_64(x64)
+            arm64 = root / 'arm64'
+            arm64.write_bytes(struct.pack('<IIII', 0xFEEDFACF, 0x0100000C, 0, 2))
+            with self.assertRaisesRegex(ValueError, 'x86_64 Mach-O'):
+                bundle.verify_macho_x86_64(arm64)
+
+    def test_local_release_docker_cmd_installs_git_before_clone_and_sets_pinned_rust_path(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('local_release', ROOT / 'scripts/local-release.py')
+        local_release = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(local_release)
+        captured = []
+        with patch.object(local_release, 'run_checked', side_effect=lambda cmd, **kw: captured.append(cmd)):
+            local_release.build_linux_target_docker(
+                'x86_64-unknown-linux-gnu', 'v0.1.33', 'a' * 40, Path('/tmp/out'),
+            )
+        self.assertEqual(len(captured), 1)
+        script = captured[0][-1]
+        self.assertLess(script.index('apt-get install'), script.index('git clone --shared /src /work'))
+        self.assertIn('safe.directory /src', script)
+        rust_ver = json.loads((ROOT / 'scripts/build-inputs.json').read_text())['rust']['version']
+        self.assertIn(f'haps-pinned-{rust_ver}-x86_64-unknown-linux-gnu/bin', script)
+
 
 if __name__ == '__main__':
     unittest.main()

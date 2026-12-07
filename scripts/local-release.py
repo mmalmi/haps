@@ -2,8 +2,10 @@
 """Build, package, smoke-test, index, and optionally publish Haps locally without GitHub Actions."""
 import argparse
 import concurrent.futures
+import json
 import os
 from pathlib import Path
+import platform
 import re
 import shlex
 import shutil
@@ -72,33 +74,40 @@ def run_checked(cmd, *, cwd=ROOT, env=None, dry_run=False):
 def build_macos_target(target, tag, output, dry_run=False):
     env = dict(os.environ, MACOSX_DEPLOYMENT_TARGET='11.0', CARGO_INCREMENTAL='0')
     run_checked(['cargo', 'build', '--release', '--locked', '--target', target], env=env, dry_run=dry_run)
-    run_checked([sys.executable, str(ROOT / 'scripts/release.py'), 'package',
-                 '--tag', tag, '--target', target, '--output', str(output)], env=env, dry_run=dry_run)
+    pkg_cmd = [sys.executable, str(ROOT / 'scripts/release.py'), 'package',
+               '--tag', tag, '--target', target, '--output', str(output)]
+    if target == 'x86_64-apple-darwin' and sys.platform == 'darwin' and platform.machine() == 'arm64':
+        pkg_cmd.append('--allow-cross')
+    run_checked(pkg_cmd, env=env, dry_run=dry_run)
 
 
 def build_linux_target_docker(target, tag, commit, output, dry_run=False):
     platform_arg = 'linux/amd64' if target.startswith('x86_64-') else 'linux/arm64'
+    rust_version = json.loads((ROOT / 'scripts/build-inputs.json').read_text())['rust']['version']
+    toolchain_bin = f'$HOME/.rustup/toolchains/haps-pinned-{rust_version}-{target}/bin'
     docker_cmd = (
         f'set -euo pipefail; '
+        f'export DEBIAN_FRONTEND=noninteractive CARGO_INCREMENTAL=0; '
         f'apt-get update -qq && apt-get install -y -qq --no-install-recommends '
         f'build-essential pkg-config libssl-dev ca-certificates curl python3 xz-utils git >/dev/null; '
+        f'git config --global --add safe.directory /src; '
+        f'git clone --shared /src /work && git -C /work checkout --detach {shlex.quote(commit)} && cd /work; '
         f'python3 scripts/build-inputs.py rust --target {shlex.quote(target)} --release-only '
         f'--work /tmp/haps-build-inputs --bash /bin/bash; '
-        f'export PATH="/tmp/haps-build-inputs/rust/bin:$PATH"; '
+        f'export PATH="{toolchain_bin}:$PATH"; '
         f'cargo build --release --locked --target {shlex.quote(target)}; '
         f'python3 scripts/release.py package --tag {shlex.quote(tag)} '
         f'--target {shlex.quote(target)} --output /out'
     )
-    run_checked([
-        'docker', 'run', '--rm',
-        '--platform', platform_arg,
+    cmd = ['docker', 'run', '--rm', '--platform', platform_arg]
+    if os.environ.get('CARGO_BUILD_JOBS'):
+        cmd.extend(['-e', f'CARGO_BUILD_JOBS={os.environ["CARGO_BUILD_JOBS"]}'])
+    cmd.extend([
         '-v', f'{ROOT}:/src:ro',
         '-v', f'{output}:/out',
-        '-w', '/work',
-        'ubuntu:22.04', 'bash', '-lc',
-        f'git clone --shared /src /work && git -C /work checkout --detach {shlex.quote(commit)} && '
-        f'cd /work && {docker_cmd}',
-    ], dry_run=dry_run)
+        'ubuntu:22.04', 'bash', '-lc', docker_cmd,
+    ])
+    run_checked(cmd, dry_run=dry_run)
 
 
 def build_linux_target_ssh(host, target, tag, commit, output, dry_run=False):

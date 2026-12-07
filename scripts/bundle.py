@@ -4,7 +4,9 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
@@ -88,7 +90,25 @@ def download_verified_archive(urls, archive, expected_sha256, cache):
         raise last_network_error
 
 
-def stage_helpers(target, destination, cache):
+def verify_macho_x86_64(path):
+    """Verify a cross-packaged macOS x86_64 binary header when host cannot execute it."""
+    header = Path(path).read_bytes()[:16]
+    if len(header) < 16:
+        raise ValueError(f'Binary too small to be a Mach-O executable: {path}')
+    magic, cputype, _cpusubtype, filetype = struct.unpack('<IIII', header)
+    if magic != 0xFEEDFACF or cputype != 0x01000007 or filetype != 2:
+        raise ValueError(f'Expected 64-bit x86_64 Mach-O executable: {path}')
+
+
+def is_macos_x64_cross_host(target):
+    return (
+        target == 'x86_64-apple-darwin'
+        and sys.platform == 'darwin'
+        and platform.machine() == 'arm64'
+    )
+
+
+def stage_helpers(target, destination, cache, allow_cross=False):
     lock = json.loads((ROOT / 'hashtree-bundle.json').read_text())
     asset = lock['assets'][target]
     cache = cache / lock['tag']
@@ -123,15 +143,27 @@ def stage_helpers(target, destination, cache):
             raise ValueError('Git publisher helper checksum mismatch')
         (destination / name).write_bytes(data)
         (destination / name).chmod(0o755)
-    version = subprocess.check_output([str(destination / ('htree' + suffix)), '--version'], text=True).strip()
-    assert version == 'htree ' + lock['tag'][1:], version
-    helper = subprocess.run([str(destination / ('git-remote-htree' + suffix))], capture_output=True, text=True)
-    assert helper.returncode != 0 and 'Usage: git-remote-htree' in helper.stderr
+    htree = destination / ('htree' + suffix)
+    git_helper = destination / ('git-remote-htree' + suffix)
+    try:
+        version = subprocess.check_output([str(htree), '--version'], text=True).strip()
+    except OSError as error:
+        if not (allow_cross and error.errno == 86 and is_macos_x64_cross_host(target)):
+            raise
+        verify_macho_x86_64(htree)
+        verify_macho_x86_64(git_helper)
+    else:
+        assert version == 'htree ' + lock['tag'][1:], version
+        helper = subprocess.run([str(git_helper)], capture_output=True, text=True)
+        assert helper.returncode != 0 and 'Usage: git-remote-htree' in helper.stderr
     shutil.copyfile(ROOT / 'hashtree-LICENSE', destination / 'hashtree-LICENSE')
     return {'hashtree': lock['tag'], 'archive_sha256': asset['sha256']}
 
-def stage_bundle(target, destination, cache):
-    metadata = stage_helpers(target, destination / 'libexec', cache)
+def stage_bundle(target, destination, cache, allow_cross=False):
+    if allow_cross:
+        metadata = stage_helpers(target, destination / 'libexec', cache, allow_cross=True)
+    else:
+        metadata = stage_helpers(target, destination / 'libexec', cache)
     (destination / 'bundle.json').write_text(json.dumps(metadata, indent=2) + '\n')
 
 def stage_desktop(target, destination):

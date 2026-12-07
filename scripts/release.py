@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import subprocess
@@ -12,7 +13,7 @@ import sys
 import tarfile
 import tempfile
 import zipfile
-from bundle import portable, stage_bundle
+from bundle import is_macos_x64_cross_host, portable, stage_bundle, verify_macho_x86_64
 
 TARGETS = [
     'x86_64-unknown-linux-gnu', 'aarch64-unknown-linux-gnu',
@@ -56,20 +57,48 @@ def run(binary, home, *args):
     env.pop('NOSTR_RELAYS', None)
     return subprocess.check_output([str(binary), '--home', str(home), '--no-defaults', *args], env=env, text=True).strip()
 
-def package(tag, target, output):
+def verify_macos_x64_binary(binary, version):
+    verify_macho_x86_64(binary)
+    cargo_toml = Path('Cargo.toml').read_text()
+    assert re.search(rf'(?m)^\[package\]\nname = "haps"\nversion = "{re.escape(version)}"$', cargo_toml), (
+        f'Cargo.toml version does not match {version}'
+    )
+    libs = subprocess.check_output(['otool', '-L', str(binary)], text=True).splitlines()[1:]
+    for line in libs:
+        lib = line.strip().split(' ', 1)[0]
+        if not lib:
+            continue
+        assert lib.startswith(('/usr/lib/', '/System/Library/')), (
+            f'Unexpected non-system dynamic library in {binary}: {lib}'
+        )
+    load_cmds = subprocess.check_output(['otool', '-l', str(binary)], text=True)
+    assert 'minos 11.0' in load_cmds, f'Expected macOS deployment target 11.0 in {binary}'
+
+
+def package(tag, target, output, allow_cross=False):
     assert target in TARGETS
     version = tag.removeprefix('v')
     name = 'haps.exe' if 'windows' in target else 'haps'
     binary = (Path('target') / target / 'release' / name).resolve()
-    assert subprocess.check_output([str(binary), '--version'], text=True).strip() == f'haps {version}'
-    assert subprocess.check_output([str(binary), 'target'], text=True).strip() == target
+    cross_macos_x64 = False
+    try:
+        assert subprocess.check_output([str(binary), '--version'], text=True).strip() == f'haps {version}'
+        assert subprocess.check_output([str(binary), 'target'], text=True).strip() == target
+    except OSError as error:
+        if not (allow_cross and error.errno == 86 and is_macos_x64_cross_host(target)):
+            raise
+        cross_macos_x64 = True
+        verify_macos_x64_binary(binary, version)
     output.mkdir(parents=True, exist_ok=True)
     archive = output / f'haps-{tag}-{target}{".zip" if "windows" in target else ".tar.gz"}'
     with tempfile.TemporaryDirectory() as temp:
         stage = Path(temp)
         shutil.copyfile(binary, stage / name)
         (stage / name).chmod(0o755)
-        stage_bundle(target, stage, Path('work/hashtree-bundle'))
+        if cross_macos_x64:
+            stage_bundle(target, stage, Path('work/hashtree-bundle'), allow_cross=True)
+        else:
+            stage_bundle(target, stage, Path('work/hashtree-bundle'))
         portable(stage, target)
         files = sorted(p for p in stage.rglob('*') if p.is_file())
         if 'windows' in target:
@@ -93,6 +122,29 @@ def package(tag, target, output):
                 bundle.extractall(payload, filter='data')
         extracted = payload / name
         suffix = '.exe' if 'windows' in target else ''
+        if cross_macos_x64:
+            expected_files = {
+                name,
+                'libexec/htree',
+                'libexec/git-remote-htree',
+                'libexec/hashtree-LICENSE',
+                'bundle.json',
+                'Hapstore.command',
+            }
+            actual_files = {p.relative_to(payload).as_posix() for p in payload.rglob('*') if p.is_file()}
+            assert actual_files == expected_files, f'Unexpected archive files: {actual_files}'
+            for rel in (name, 'libexec/htree', 'libexec/git-remote-htree'):
+                item = payload / rel
+                assert os.access(item, os.X_OK), f'Not executable: {rel}'
+                verify_macho_x86_64(item)
+            assert extracted.read_bytes() == binary.read_bytes()
+            ref_launcher = root / 'ref-launcher'
+            ref_launcher.mkdir()
+            portable(ref_launcher, target)
+            assert (payload / 'Hapstore.command').read_bytes() == (ref_launcher / 'Hapstore.command').read_bytes()
+            assert os.access(payload / 'Hapstore.command', os.X_OK)
+            print(f'Packaged and statically verified cross-compiled {archive.name}')
+            return
         subprocess.run([str(payload / 'libexec' / ('htree' + suffix)), '--version'], check=True)
         home = root / 'home'
         author = run(extracted, home, 'identity', 'init')
@@ -135,6 +187,8 @@ if __name__ == '__main__':
     parser.add_argument('--target', choices=TARGETS)
     parser.add_argument('--commit')
     parser.add_argument('--output', type=Path, default=Path('dist'))
+    parser.add_argument('--allow-cross', action='store_true',
+                        help='Allow static Mach-O verification when cross-packaging x86_64-apple-darwin on arm64 macOS without Rosetta')
     args = parser.parse_args()
     if args.action == 'bump':
         if not args.version:
@@ -143,6 +197,6 @@ if __name__ == '__main__':
     else:
         assert args.tag and re.fullmatch(r'v\d+\.\d+\.\d+', args.tag), 'invalid release tag'
         if args.action == 'package':
-            package(args.tag, args.target, args.output)
+            package(args.tag, args.target, args.output, allow_cross=args.allow_cross)
         else:
             index(args.tag, args.commit, args.output)
