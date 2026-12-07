@@ -18,8 +18,8 @@ android {
         applicationId = "to.iris.hapstore"
         minSdk = 31
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.1.2"
+        versionCode = 4
+        versionName = "0.1.3"
         ndk { abiFilters += "arm64-v8a" }
         buildConfigField("String", "CATALOG_RELAY", "\"wss://relay.zapstore.dev\"")
         buildConfigField("String", "SOCIAL_GRAPH_URL", "\"https://appstore.iris.to/socialGraph.bin\"")
