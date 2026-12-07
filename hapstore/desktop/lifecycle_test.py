@@ -10,7 +10,7 @@ import tempfile
 import time
 import tkinter as tk
 
-from hapstore import Haps, Hapstore
+from hapstore import Haps, Hapstore, social_badge
 
 
 class Fixture:
@@ -209,7 +209,21 @@ def journey(binary, directory, screenshot):
         app.search_button.invoke()
         idle()
         assert app.identity_label.cget('text') == 'By fieldwork', app.identity_label.cget('text')
-        print('PASS signed catalog search and publisher names', flush=True)
+        badge = social_badge(app.selected())
+        assert badge and badge[0] == '#0a84ff' and badge[1] == 'check', badge
+        assert app.publisher_avatar.find_all(), 'Publisher avatar and badge were not drawn'
+        app.open_selected_publisher()
+        root.update()
+        assert app.page_stack[-1] == ('publisher', f.publisher)
+        check_visible(root)
+        app.open_listing(app.selected())
+        root.update()
+        assert app.page_stack[-1][0] == 'listing'
+        check_visible(root)
+        app.go_back()
+        app.go_back()
+        assert not app.page_stack
+        print('PASS signed catalog search, publisher avatar/badge, profile and listing pages', flush=True)
         select(first)
         act(app.main_button, False)
         assert not haps.installed()

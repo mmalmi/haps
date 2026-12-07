@@ -19,6 +19,7 @@ mod listing_artwork;
 pub mod lookup;
 pub mod model;
 pub mod package_head;
+pub mod profile;
 pub mod progress;
 mod publication;
 pub mod repository;

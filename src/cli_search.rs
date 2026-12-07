@@ -32,12 +32,15 @@ struct Results {
     releases: BTreeMap<EventId, Release>,
     indexes: BTreeMap<(String, String), IndexAnnouncement>,
     catalogs: BTreeMap<(String, String), Vec<Release>>,
+    profiles: BTreeMap<String, Event>,
+    profiles_dirty: bool,
     seen: BTreeSet<EventId>,
 }
 
 impl Results {
     fn ingest(&mut self, events: &[Event], trust: &mut Trust) -> (Vec<Event>, bool) {
-        let now_limit = Timestamp::now().as_secs().saturating_add(300);
+        let now = Timestamp::now();
+        let now_limit = now.as_secs().saturating_add(300);
         let fact_kind = Kind::from(nostr_identity::FACT_SNAPSHOT_KIND);
         let mut discovery_events = Vec::new();
         let mut trust_events = Vec::new();
@@ -48,6 +51,7 @@ impl Results {
             let relevant_kind = event.kind == SOFTWARE_KIND
                 || event.kind == INDEX_KIND
                 || event.kind == APP_KIND
+                || event.kind == Kind::Metadata
                 || event.kind == Kind::ContactList
                 || event.kind == Kind::MuteList
                 || event.kind == fact_kind;
@@ -87,6 +91,11 @@ impl Results {
                     discovery_events.push(event.clone());
                 } else if tag_value(event, "d").is_ok_and(|d| d.starts_with("haps/attestation/")) {
                     trust_events.push(event.clone());
+                }
+            } else if event.kind == Kind::Metadata {
+                if haps::profile::valid_profile_event(event, now) {
+                    self.seen.insert(event.id);
+                    self.profiles_dirty |= merge_profile_event(&mut self.profiles, event.clone());
                 }
             } else if event.kind == Kind::ContactList
                 || event.kind == Kind::MuteList
@@ -224,6 +233,7 @@ struct Pending {
     catalogs: BTreeSet<(String, String)>,
     social: BTreeSet<PublicKey>,
     index_authors: BTreeSet<PublicKey>,
+    profile_authors: BTreeSet<PublicKey>,
     pointers: BTreeSet<String>,
     fetches: BTreeMap<EventId, futures::future::AbortHandle>,
     feedback: BTreeSet<EventId>,
@@ -418,6 +428,30 @@ impl Pending {
                     .limit(512),
             ]);
         }
+        let remaining_profiles = 256usize.saturating_sub(self.profile_authors.len());
+        let mut profile_keys = Vec::new();
+        for author in results
+            .heads
+            .values()
+            .map(|a| a.event.pubkey)
+            .chain(results.releases.values().map(|r| r.event.pubkey))
+            .chain(results.catalogs.values().flatten().map(|r| r.event.pubkey))
+        {
+            if profile_keys.len() >= remaining_profiles {
+                break;
+            }
+            if self.profile_authors.insert(author) {
+                profile_keys.push(author);
+            }
+        }
+        for chunk in profile_keys.chunks(128) {
+            self.query(vec![
+                Filter::new()
+                    .kind(Kind::Metadata)
+                    .authors(chunk.to_vec())
+                    .limit(256),
+            ]);
+        }
         for source in config.sources.values() {
             if !self
                 .catalogs
@@ -469,7 +503,15 @@ fn emit(
         .iter()
         .map(|release| {
             let mut row = release_json(release, trust, &config.aliases);
-            let coordinate = (release.author(), release.data.package.name.clone());
+            let author = release.author();
+            if let Some(profile) = results
+                .profiles
+                .get(&author)
+                .and_then(haps::profile::parse_profile_event)
+            {
+                row["publisher_profile"] = serde_json::json!(profile);
+            }
+            let coordinate = (author, release.data.package.name.clone());
             if let Some(head) = results
                 .heads
                 .get(&coordinate)
@@ -478,6 +520,14 @@ fn emit(
                 let (icon, images) = head.listing_artwork();
                 if icon.is_some() || !images.is_empty() {
                     row["artwork"] = serde_json::json!({"icon": icon, "images": images});
+                }
+                let (name, summary, description) = head.listing_metadata();
+                if name.is_some() || summary.is_some() || description.is_some() {
+                    row["listing"] = serde_json::json!({
+                        "name": name,
+                        "summary": summary,
+                        "description": description,
+                    });
                 }
             }
             row
@@ -503,7 +553,10 @@ pub(super) async fn run(
 ) -> Result<()> {
     let discovery = Discovery::open(home)?;
     let cached = discovery.events(vec![Filter::new()]).await?;
-    let mut results = Results::default();
+    let mut results = Results {
+        profiles: load_profiles(home)?,
+        ..Default::default()
+    };
     results.ingest(&cached, trust);
     let mut previous = None;
     if streaming {
@@ -625,7 +678,7 @@ pub(super) async fn run(
             )?;
             // Coalesce cache/trust writes during streaming so relay bursts do not
             // stall behind repeated discovery-store rebuilds and fsyncs.
-            if (!pending_discovery.is_empty() || trust_dirty)
+            if (!pending_discovery.is_empty() || trust_dirty || results.profiles_dirty)
                 && last_persisted.elapsed() >= Duration::from_millis(500)
             {
                 if !pending_discovery.is_empty() {
@@ -636,6 +689,10 @@ pub(super) async fn run(
                 if trust_dirty {
                     save_trust(home, trust)?;
                     trust_dirty = false;
+                }
+                if results.profiles_dirty {
+                    save_profiles(home, &results.profiles)?;
+                    results.profiles_dirty = false;
                 }
                 last_persisted = tokio::time::Instant::now();
             }
@@ -649,6 +706,9 @@ pub(super) async fn run(
     }
     if trust_dirty {
         save_trust(home, trust)?;
+    }
+    if results.profiles_dirty {
+        save_profiles(home, &results.profiles)?;
     }
     save_config(home, config)?;
     if !streaming {
@@ -780,9 +840,17 @@ mod tests {
         assert_eq!(String::from_utf8(output.clone()).unwrap(), "[]\n");
         let icon = format!("https://cdn.iris.to/{}.png", "ae".repeat(32));
         let screenshot = format!("https://upload.iris.to/{}.png", "bc".repeat(32));
+        let profile = EventBuilder::new(
+            Kind::Metadata,
+            r#"{"display_name":"Field Notes Studio","picture":"https://blossom.primal.net/avatar.jpg","about":"Tools for surveys."}"#,
+        )
+        .custom_created_at(Timestamp::from(at))
+        .sign_with_keys(&publisher)
+        .unwrap();
         results.ingest(
             &[
                 relations(&me, Kind::ContactList, &[&publisher], at),
+                profile,
                 head_with_artwork(
                     &publisher,
                     &release,
@@ -792,6 +860,7 @@ mod tests {
                         Tag::parse(["image", &screenshot]).unwrap(),
                         Tag::parse(["image", &screenshot]).unwrap(),
                         Tag::parse(["image", "https://unrelated.example/screenshot.png"]).unwrap(),
+                        Tag::parse(["summary", "Field survey notebook"]).unwrap(),
                     ],
                 ),
             ],
@@ -830,6 +899,18 @@ mod tests {
         assert_eq!(
             snapshots[1][0]["artwork"],
             serde_json::json!({"icon": icon, "images": [screenshot]})
+        );
+        assert_eq!(
+            snapshots[1][0]["publisher_profile"],
+            serde_json::json!({
+                "name": "Field Notes Studio",
+                "picture": "https://blossom.primal.net/avatar.jpg",
+                "about": "Tools for surveys."
+            })
+        );
+        assert_eq!(
+            snapshots[1][0]["listing"]["summary"],
+            serde_json::json!("Field survey notebook")
         );
         assert_eq!(snapshots[2], serde_json::json!([]));
     }

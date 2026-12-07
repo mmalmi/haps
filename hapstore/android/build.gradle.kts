@@ -5,7 +5,7 @@ plugins {
 
 val nativeLibraries = layout.buildDirectory.dir("generated/hapstore-jni")
 val buildCatalog by tasks.registering(Exec::class) {
-    inputs.files(fileTree("native") { exclude("target/**") }, fileTree("../../src") { include("android_catalog*.rs", "android_catalog/**", "update_policy.rs", "listing_artwork.rs") })
+    inputs.files(fileTree("native") { exclude("target/**") }, fileTree("../../src") { include("android_catalog*.rs", "android_catalog/**", "update_policy.rs", "listing_artwork.rs", "profile.rs") })
     outputs.dir(nativeLibraries)
     commandLine("bash", "native/build-android.sh", nativeLibraries.get().asFile)
 }
@@ -22,6 +22,8 @@ android {
         versionName = "0.1.1"
         ndk { abiFilters += "arm64-v8a" }
         buildConfigField("String", "CATALOG_RELAY", "\"wss://relay.zapstore.dev\"")
+        buildConfigField("String", "SOCIAL_GRAPH_URL", "\"https://appstore.iris.to/socialGraph.bin\"")
+        buildConfigField("String", "IMGPROXY_URL", "\"https://imgproxy.iris.to\"")
     }
     androidResources {
         localeFilters += listOf("en")
@@ -41,6 +43,8 @@ android {
             // This loopback relay is for acceptance with a task-owned emulator.
             if (providers.gradleProperty("fixture").orNull == "true") {
                 buildConfigField("String", "CATALOG_RELAY", "\"wss://localhost:18448\"")
+                buildConfigField("String", "SOCIAL_GRAPH_URL", "\"\"")
+                buildConfigField("String", "IMGPROXY_URL", "\"\"")
             }
         }
     }

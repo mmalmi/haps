@@ -356,7 +356,12 @@ enum Command {
     /// Open Iris App Store (Python 3 with Tk required).
     Gui,
     #[command(hide = true)]
-    Artwork { url: String, edge: u32 },
+    Artwork {
+        url: String,
+        edge: u32,
+        #[arg(long)]
+        avatar: bool,
+    },
     /// Update an installed package while retaining its publisher and attestation policy.
     Update {
         package: String,
@@ -758,12 +763,21 @@ async fn add_index(
 
 fn ingest_feedback_events(home: &Path, trust: &mut Trust, events: Vec<Event>) -> Result<()> {
     let mut comments = load_comments(home)?;
+    let mut profiles = load_profiles(home)?;
     let mut trust_events = Vec::new();
     let mut comments_changed = false;
+    let mut profiles_changed = false;
+    let now = Timestamp::now();
     for event in events {
         if event.kind == Kind::Comment {
             comments.ingest(event)?;
             comments_changed = true;
+        } else if event.kind == Kind::Metadata {
+            ensure!(
+                haps::profile::valid_profile_event(&event, now),
+                "invalid profile event"
+            );
+            profiles_changed |= merge_profile_event(&mut profiles, event);
         } else {
             trust_events.push(event);
         }
@@ -774,7 +788,47 @@ fn ingest_feedback_events(home: &Path, trust: &mut Trust, events: Vec<Event>) ->
     if comments_changed {
         save_comments(home, &comments)?;
     }
+    if profiles_changed {
+        save_profiles(home, &profiles)?;
+    }
     Ok(())
+}
+
+fn merge_profile_event(profiles: &mut BTreeMap<String, Event>, event: Event) -> bool {
+    let key = event.pubkey.to_hex();
+    let replace = profiles.get(&key).is_none_or(|old| {
+        event.created_at > old.created_at
+            || (event.created_at == old.created_at && event.id < old.id)
+    });
+    if !replace {
+        return false;
+    }
+    if !profiles.contains_key(&key) && profiles.len() >= 512 {
+        return false;
+    }
+    profiles.insert(key, event);
+    true
+}
+
+fn load_profiles(home: &Path) -> Result<BTreeMap<String, Event>> {
+    let file = home.join("profiles.json");
+    let mut profiles = BTreeMap::new();
+    if file.exists() {
+        let events: Vec<Event> = read_json(&file)?;
+        ensure!(events.len() <= 512, "profile cache limit exceeded");
+        let now = Timestamp::now();
+        for event in events {
+            if haps::profile::valid_profile_event(&event, now) {
+                merge_profile_event(&mut profiles, event);
+            }
+        }
+    }
+    Ok(profiles)
+}
+
+fn save_profiles(home: &Path, profiles: &BTreeMap<String, Event>) -> Result<()> {
+    let events: Vec<_> = profiles.values().cloned().collect();
+    atomic_write(&home.join("profiles.json"), &serde_json::to_vec(&events)?)
 }
 
 #[derive(Clone)]
@@ -2035,9 +2089,13 @@ async fn execute(mut cli: Cli) -> Result<u8> {
         println!("{}", target());
         return Ok(0);
     }
-    if let Command::Artwork { url, edge } = &cli.command {
+    if let Command::Artwork { url, edge, avatar } = &cli.command {
         use std::io::Write;
-        let bytes = haps::artwork::download(url, *edge).await?;
+        let bytes = if *avatar {
+            haps::artwork::download_avatar(url, *edge).await?
+        } else {
+            haps::artwork::download(url, *edge).await?
+        };
         std::io::stdout().write_all(&bytes)?;
         return Ok(0);
     }
@@ -2706,11 +2764,23 @@ async fn execute(mut cli: Cli) -> Result<u8> {
             );
         }
         Command::List { json } => {
+            let profiles = if json {
+                load_profiles(&home)?
+            } else {
+                BTreeMap::new()
+            };
             let mut releases = Vec::new();
             for (id, receipt) in installation.receipts()? {
                 let release = Release::verify(receipt.current)?;
                 if json {
-                    releases.push(release_json(&release, &trust, &config.aliases));
+                    let mut row = release_json(&release, &trust, &config.aliases);
+                    if let Some(profile) = profiles
+                        .get(&release.author())
+                        .and_then(haps::profile::parse_profile_event)
+                    {
+                        row["publisher_profile"] = serde_json::json!(profile);
+                    }
+                    releases.push(row);
                 } else {
                     println!(
                         "{id}\t{}\t{}",

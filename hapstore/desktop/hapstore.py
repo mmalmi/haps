@@ -107,28 +107,123 @@ IDENTIFIER = re.compile(
     r'|\b(?:https?|wss?|nostr)://|\b(?:com|org|io|dev)\.[a-z][a-z0-9_]*\.[a-z][a-z0-9_.]*',
     re.I,
 )
+BIDI_CONTROL = re.compile(r'[\u202a-\u202e\u2066-\u2069\x1b]')
+AVATAR_URL = re.compile(r'https://[^\s\\#]{1,2040}', re.I)
 
 
 def display_text(text):
-    if not text or IDENTIFIER.search(text) or any(c in text for c in ('\u202e', '\x1b')):
+    if not isinstance(text, str) or not text or IDENTIFIER.search(text) or BIDI_CONTROL.search(text):
         return ''
     return ' '.join(text.split())
 
 
-def app_name(row):
+def display_multiline(text, limit=2000):
+    if not isinstance(text, str) or not text or IDENTIFIER.search(text) or BIDI_CONTROL.search(text):
+        return ''
+    lines = [' '.join(line.split()) for line in text.replace('\r\n', '\n').replace('\r', '\n').split('\n')]
+    cleaned = '\n'.join(lines).strip()
+    return cleaned[:limit].rstrip()
+
+
+def app_name(row, listing=None):
+    listing = listing if listing is not None else (row.get('listing') or {})
     package = row['package']
     desktop = (package.get('desktop') or {}).get('name')
     bundle = package.get('app') or ''
-    name = display_text(desktop) or display_text(Path(bundle).stem if bundle.endswith('.app') else '')
+    name = (display_text(listing.get('name'))
+            or display_text(desktop)
+            or display_text(Path(bundle).stem if bundle.endswith('.app') else ''))
     if name:
         return name
     words = display_text(package['name']).replace('-', ' ').replace('_', ' ').split()
     return ' '.join(word[:1].upper() + word[1:] for word in words) or 'Unnamed app'
 
 
-def publisher_name(row):
+def app_summary(row, listing=None):
+    listing = listing if listing is not None else (row.get('listing') or {})
+    return display_text(listing.get('summary')) or display_text(row['package'].get('description'))
+
+
+def app_description(row, listing=None):
+    listing = listing if listing is not None else (row.get('listing') or {})
+    return display_multiline(listing.get('description')) or display_multiline(row['package'].get('description'))
+
+
+def publisher_profile(row, cached=None):
+    profile = row.get('publisher_profile') if row else None
+    if isinstance(profile, dict) and profile:
+        return profile
+    return cached if isinstance(cached, dict) else {}
+
+
+def publisher_name(row, cached=None):
     label, _, _ = row.get('label', '').partition('/')
-    return display_text(label)
+    alias = display_text(label)
+    profile_name = display_text(publisher_profile(row, cached).get('name'))
+    if alias and not (alias == 'siriusbusiness' and profile_name):
+        return alias
+    return profile_name or alias
+
+
+def publisher_picture(row, cached=None):
+    url = publisher_profile(row, cached).get('picture')
+    if isinstance(url, str) and '@' not in url and AVATAR_URL.fullmatch(url.strip()):
+        return url.strip()
+    return None
+
+
+def publisher_about(row, cached=None):
+    return display_multiline(publisher_profile(row, cached).get('about'), limit=500)
+
+
+def social_badge(row):
+    """Match @iris/svelte-ui SocialDistanceBadge and catalog-web relationships rules."""
+    if not row:
+        return None
+    distance = row.get('follow_distance')
+    muted = bool(row.get('muted'))
+    overmuted = bool(row.get('overmuted'))
+    friends = len(row.get('followed_by') or [])
+    if muted:
+        return ('#ff453a', 'muted', 'Muted')
+    if distance == 0:
+        return ('#0a84ff', 'check', 'You')
+    if distance == 1:
+        return ('#0a84ff', 'check', 'Following')
+    if overmuted:
+        return ('#d68b00', 'warning', 'More mutes than follows in your network')
+    if distance == 2:
+        color = '#d4a017' if friends > 10 else '#8e8e93'
+        caption = (f'Followed by {friends} ' + ('person' if friends == 1 else 'people') + ' you follow'
+                   if friends else 'Followed by your network')
+        return (color, 'check', caption)
+    return None
+
+
+def social_caption(row):
+    if not row:
+        return ''
+    distance = row.get('follow_distance')
+    muted = bool(row.get('muted'))
+    overmuted = bool(row.get('overmuted'))
+    friends = len(row.get('followed_by') or [])
+    if muted:
+        return 'Muted'
+    if distance == 0:
+        return 'Your profile'
+    if distance == 1:
+        if friends:
+            return f'Direct connection · followed by {friends} in your network'
+        return 'Direct connection in your social graph'
+    if overmuted:
+        return 'More mutes than follows in your network'
+    if friends:
+        return f'Followed by {friends} ' + ('person' if friends == 1 else 'people') + ' you follow'
+    if distance == 2:
+        return 'Followed by your network'
+    if isinstance(distance, int) and distance > 2:
+        return f'{distance} follow steps away'
+    return ''
 
 
 def version_name(row):
@@ -182,10 +277,13 @@ def rounded(canvas, x, y, width, height, radius, color):
 ARTWORK_URL = re.compile(r'https://(cdn\.iris\.to|upload\.iris\.to|cdn\.zapstore\.dev)/([a-f0-9]{64})(?:\.(?:png|webp|jpg|jpeg))?')
 
 
-def download_artwork(binary, url, edge):
+def download_artwork(binary, url, edge, avatar=False):
+    args = [binary, 'artwork']
+    if avatar:
+        args.append('--avatar')
+    args.extend([url, str(edge)])
     try:
-        result = subprocess.run([binary, 'artwork', url, str(edge)], capture_output=True,
-                                stdin=subprocess.DEVNULL, timeout=19,
+        result = subprocess.run(args, capture_output=True, stdin=subprocess.DEVNULL, timeout=19,
                                 creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         if result.returncode == 0 and result.stdout.startswith(b'\x89PNG\r\n\x1a\n'):
             return result.stdout
@@ -195,7 +293,7 @@ def download_artwork(binary, url, edge):
 
 
 class Artwork:
-    """Fetch only visible icons and requested screenshots, without blocking Tk."""
+    """Fetch visible icons, avatars, and requested screenshots without blocking Tk."""
 
     def __init__(self, root, binary, changed):
         self.root, self.binary, self.changed = root, binary, changed
@@ -204,18 +302,23 @@ class Artwork:
         self.data = OrderedDict()
         self.icons = OrderedDict()
 
-    def image(self, url, width, height):
-        if not isinstance(url, str) or not ARTWORK_URL.fullmatch(url):
-            return None
-        key = (url, width, height)
+    def _fetch_photo(self, url, width, height, avatar=False):
+        key = ('avatar' if avatar else 'art', url, width, height)
         if key in self.icons:
             self.icons.move_to_end(key)
             return self.icons[key]
-        request = (url, 96 if max(width, height) <= 96 else 960)
+        if avatar:
+            edge = max(width, height)
+            request_edge = 32 if edge <= 32 else (64 if edge <= 64 else 128)
+            request = ('avatar', url, request_edge)
+        else:
+            request = ('art', url, 96 if max(width, height) <= 96 else 960)
         if request not in self.data:
             if request not in self.pending and len(self.pending) < 16:
                 polling = bool(self.pending)
-                self.pending[request] = self.executor.submit(download_artwork, self.binary, *request)
+                self.pending[request] = self.executor.submit(
+                    download_artwork, self.binary, url, request[2], avatar
+                )
                 if not polling:
                     self.root.after(70, self.poll)
             return None
@@ -230,17 +333,27 @@ class Artwork:
         except tk.TclError:
             self.data[request] = None
             return None
-        if width <= 96 and height <= 96:
+        if width <= 128 and height <= 128:
             self.icons[key] = result
-            if len(self.icons) > 96:
+            if len(self.icons) > 128:
                 self.icons.popitem(last=False)
         return result
 
+    def image(self, url, width, height):
+        if not isinstance(url, str) or not ARTWORK_URL.fullmatch(url):
+            return None
+        return self._fetch_photo(url, width, height, avatar=False)
+
+    def avatar(self, url, size):
+        if not isinstance(url, str) or '@' in url or not AVATAR_URL.fullmatch(url.strip()):
+            return None
+        return self._fetch_photo(url.strip(), size, size, avatar=True)
+
     def poll(self):
-        finished = [url for url, task in self.pending.items() if task.done()]
-        for url in finished:
-            self.data[url] = self.pending.pop(url).result()
-            if len(self.data) > 16:
+        finished = [req for req, task in self.pending.items() if task.done()]
+        for req in finished:
+            self.data[req] = self.pending.pop(req).result()
+            if len(self.data) > 48:
                 self.data.popitem(last=False)
         if self.pending:
             self.root.after(70, self.poll)
@@ -248,18 +361,80 @@ class Artwork:
             self.changed()
 
 
-def tile(canvas, x, y, size, row, family):
+AVATAR_COLORS = [
+    ('#c9adeb', '#44305f'), ('#a4d5c7', '#204a42'), ('#f4c49e', '#633b26'),
+    ('#b1cef3', '#2c496d'), ('#efafcc', '#623349'), ('#d4d69f', '#474c26'),
+]
+
+
+def tile(canvas, x, y, size, row, family, listing=None):
     # The same publisher/package always gets the same tile, across its releases.
-    colors = [('#c9adeb', '#44305f'), ('#a4d5c7', '#204a42'), ('#f4c49e', '#633b26'),
-              ('#b1cef3', '#2c496d'), ('#efafcc', '#623349'), ('#d4d69f', '#474c26')]
-    index = hashlib.sha256(row['identity'].encode()).digest()[0] % len(colors)
-    base, ink = colors[index]
-    name = app_name(row)
+    index = hashlib.sha256(row['identity'].encode()).digest()[0] % len(AVATAR_COLORS)
+    base, ink = AVATAR_COLORS[index]
+    name = app_name(row, listing)
     words = re.findall(r'[A-Za-z0-9]+', name)
     letters = ''.join(word[0] for word in words[:2]).upper() or name[:1].upper()
     rounded(canvas, x, y, size, size, size // 4, base)
     canvas.create_text(x + size / 2, y + size / 2, text=letters, fill=ink,
                        font=(family, -round(size * .44), 'bold'))
+
+
+def draw_social_badge(canvas, cx, cy, diameter, badge, ring_color):
+    color, kind, _ = badge
+    r = diameter / 2
+    ring = max(1.5, diameter * 0.12)
+    canvas.create_oval(cx - r - ring, cy - r - ring, cx + r + ring, cy + r + ring,
+                       fill=ring_color, outline='')
+    canvas.create_oval(cx - r, cy - r, cx + r, cy + r, fill=color, outline='')
+    stroke = max(1.5, diameter * 0.16)
+    if kind == 'check':
+        canvas.create_line(
+            cx - r * 0.44, cy + r * 0.04,
+            cx - r * 0.10, cy + r * 0.36,
+            cx + r * 0.46, cy - r * 0.30,
+            fill='#ffffff', width=stroke, capstyle='round', joinstyle='round',
+        )
+    elif kind == 'warning':
+        canvas.create_line(cx, cy - r * 0.42, cx, cy + r * 0.08,
+                           fill='#ffffff', width=stroke, capstyle='round')
+        dot = max(1.0, stroke * 0.55)
+        canvas.create_oval(cx - dot, cy + r * 0.38 - dot, cx + dot, cy + r * 0.38 + dot,
+                           fill='#ffffff', outline='')
+    elif kind == 'muted':
+        d = r * 0.34
+        canvas.create_line(cx - d, cy - d, cx + d, cy + d, fill='#ffffff', width=stroke, capstyle='round')
+        canvas.create_line(cx + d, cy - d, cx - d, cy + d, fill='#ffffff', width=stroke, capstyle='round')
+
+
+def draw_publisher_avatar(canvas, x, y, size, pubkey, name, picture, badge, family, ring_color, artwork, keep=None):
+    photo = artwork.avatar(picture, size) if picture else None
+    if photo is not None:
+        if keep is not None:
+            keep.append(photo)
+        canvas.create_image(x + size / 2, y + size / 2, image=photo)
+    else:
+        index = hashlib.sha256((pubkey or 'publisher').encode()).digest()[0] % len(AVATAR_COLORS)
+        base, ink = AVATAR_COLORS[index]
+        canvas.create_oval(x, y, x + size, y + size, fill=base, outline='')
+        words = re.findall(r'[A-Za-z0-9]+', name or '')
+        letters = ''.join(word[0] for word in words[:2]).upper()
+        if letters:
+            canvas.create_text(x + size / 2, y + size / 2, text=letters, fill=ink,
+                               font=(family, -max(8, round(size * 0.42)), 'bold'))
+        else:
+            head_r = size * 0.18
+            canvas.create_oval(x + size / 2 - head_r, y + size * 0.22,
+                               x + size / 2 + head_r, y + size * 0.22 + head_r * 2,
+                               fill=ink, outline='')
+            body_r = size * 0.28
+            canvas.create_oval(x + size / 2 - body_r, y + size * 0.56,
+                               x + size / 2 + body_r, y + size * 0.56 + body_r * 1.35,
+                               fill=ink, outline='')
+    if badge is not None:
+        badge_d = max(10, min(22, round(size * 0.44)))
+        cx = x + size - badge_d * 0.32
+        cy = y + badge_d * 0.34
+        draw_social_badge(canvas, cx, cy, badge_d, badge, ring_color)
 
 
 def brand(canvas):
@@ -287,14 +462,16 @@ def brand(canvas):
 
 class ReleaseList(tk.Canvas):
     """Draw only visible rows; a large catalog has the same number of widgets as a small one."""
-    row_height = 77
+    row_height = 82
 
     def __init__(self, parent, app):
         self.app = app
         super().__init__(parent, bg=app.colors['bg'], highlightthickness=0, takefocus=1)
         self.items, self.keys, self.selected_id = [], [], None
+        self.row_images = []
         self.bind('<Configure>', lambda _: self.paint())
         self.bind('<Button-1>', self.click)
+        self.bind('<Double-Button-1>', self.double_click)
         self.bind('<MouseWheel>', self.wheel)
         self.bind('<Button-4>', lambda _: self.scroll(-1))
         self.bind('<Button-5>', lambda _: self.scroll(1))
@@ -328,6 +505,12 @@ class ReleaseList(tk.Canvas):
         index = int(self.canvasy(event.y) // self.row_height)
         if 0 <= index < len(self.keys):
             self.selection_set(self.keys[index])
+
+    def double_click(self, event):
+        index = int(self.canvasy(event.y) // self.row_height)
+        if 0 <= index < len(self.keys):
+            self.selection_set(self.keys[index])
+            self.app.open_listing(self.items[index])
 
     def move(self, count):
         if self.keys:
@@ -367,6 +550,7 @@ class ReleaseList(tk.Canvas):
 
     def paint(self):
         self.delete('all')
+        self.row_images.clear()
         width = self.winfo_width()
         if width < 40 or not self.items:
             return
@@ -377,18 +561,30 @@ class ReleaseList(tk.Canvas):
             row = self.items[i]
             key = row['release_id']
             y = i * self.row_height
-            if key == self.selected_id:
+            selected = key == self.selected_id
+            row_bg = c['select'] if selected else c['bg']
+            if selected:
                 rounded(self, 0, y + 2, width - 2, self.row_height - 4, 12, c['select'])
                 if self.focus_get() is self:
-                    rounded(self, 0, y + 22, 3, 32, 1, c['accent'])
+                    rounded(self, 0, y + 22, 3, 36, 1, c['accent'])
             else:
                 self.create_line(73, y+self.row_height-1, width-6, y+self.row_height-1, fill=c['line'])
-            app.app_tile(self, 12, y+15, 47, row)
-            available = width - 82
-            title = self.fit(app_name(row), app.fonts['row'], available)
-            self.create_text(73, y+15, text=title, fill=c['text'], anchor='nw', font=app.fonts['row'])
-            subtitle = '  ·  '.join(filter(None, (version_name(row), publisher_name(row))))
-            self.create_text(73, y+40, text=self.fit(subtitle, app.fonts['small'], available),
+            app.app_tile(self, 12, y+17, 48, row, keep=self.row_images)
+            available = width - 84
+            title = self.fit(app.row_app_name(row), app.fonts['row'], available)
+            self.create_text(74, y+15, text=title, fill=c['text'], anchor='nw', font=app.fonts['row'])
+
+            pub = row['publisher']
+            cached = app.known_profiles.get(pub)
+            pub_name = publisher_name(row, cached)
+            pic = publisher_picture(row, cached)
+            badge = social_badge(row)
+            draw_publisher_avatar(
+                self, 74, y + 44, 20, pub, pub_name, pic, badge,
+                app.family, row_bg, app.artwork, keep=self.row_images,
+            )
+            subtitle = '  ·  '.join(filter(None, (pub_name or 'Publisher', version_name(row))))
+            self.create_text(102, y+46, text=self.fit(subtitle, app.fonts['small'], max(40, available - 28)),
                              fill=c['muted'], anchor='nw', font=app.fonts['small'])
             state = self.states.get(key, '')
             if state:
@@ -406,6 +602,12 @@ class Hapstore:
         self.executor = ThreadPoolExecutor(max_workers=1)
         self.artwork = Artwork(root, haps.args[0], self.artwork_changed)
         self.listing_artwork = OrderedDict()
+        self.listing_meta = OrderedDict()
+        self.known_profiles = {}
+        self.known_rows = {}
+        self.page_stack = []
+        self.page_images = []
+        self.panel_images = []
         self.gallery_refresh = None
         self.busy = False
         self.closing = False
@@ -424,8 +626,8 @@ class Hapstore:
         self.details = tk.StringVar()
 
         root.title('Iris App Store')
-        root.minsize(800, 540)
-        root.geometry('1050x650')
+        root.minsize(820, 560)
+        root.geometry('1080x680')
         self.style = ttk.Style(root)
         background = self.style.lookup('TFrame', 'background') or root.cget('bg')
         dark = sum(root.winfo_rgb(background)) / 3 < 32768
@@ -438,9 +640,9 @@ class Hapstore:
         c = self.colors
         self.family = tkfont.nametofont('TkDefaultFont').actual('family')
         self.fonts = {name: tkfont.Font(root, family=self.family, size=-size, weight=weight)
-                      for name, size, weight in [('title', 34, 'bold'), ('brand', 18, 'bold'),
-                      ('row', 17, 'bold'), ('name', 24, 'bold'), ('small', 13, 'normal'),
-                      ('body', 15, 'normal'), ('label', 13, 'bold')]}
+                      for name, size, weight in [('title', 32, 'bold'), ('brand', 18, 'bold'),
+                      ('row', 17, 'bold'), ('name', 24, 'bold'), ('subhead', 18, 'bold'),
+                      ('small', 13, 'normal'), ('body', 15, 'normal'), ('label', 13, 'bold')]}
         self.style.theme_use('clam')
         self.style.configure('.', font=self.fonts['body'], foreground=c['text'], background=c['bg'])
         self.style.configure('TButton', background=c['surface'], bordercolor=c['line'],
@@ -478,12 +680,13 @@ class Hapstore:
             tab.pack(fill='x', padx=12, pady=2)
             self.tabs.append(tab)
         tk.Frame(root, bg=c['line'], width=1).pack(side='left', fill='y')
-        area = tk.Frame(root, bg=c['bg'])
+        self.area = area = tk.Frame(root, bg=c['bg'])
         area.pack(side='left', fill='both', expand=True, padx=24, pady=24)
         root.configure(background=c['bg'])
         area.columnconfigure(0, weight=1)
         area.rowconfigure(2, weight=1)
-        self.label(area, '', 'title', variable=self.view).grid(row=0, column=0, sticky='w')
+        self.header_label = self.label(area, '', 'title', variable=self.view)
+        self.header_label.grid(row=0, column=0, sticky='w')
         self.tools = tk.Frame(area, bg=c['bg'])
         self.tools.grid(row=1, column=0, sticky='ew', pady=(13, 18))
         self.search_entry = ttk.Entry(self.tools, textvariable=self.term)
@@ -493,7 +696,7 @@ class Hapstore:
         self.check_button = ttk.Button(self.tools, text='Check for updates', command=self.check)
         self.scope = self.label(self.tools, 'Apps managed by Haps', 'small', foreground='muted')
 
-        content = tk.Frame(area, bg=c['bg'])
+        self.content = content = tk.Frame(area, bg=c['bg'])
         content.grid(row=2, column=0, sticky='nsew')
         content.columnconfigure(0, weight=3, uniform='column')
         content.columnconfigure(1, weight=2, uniform='column')
@@ -525,20 +728,62 @@ class Hapstore:
         self.description = self.label(panel, '', 'body', 'surface')
         self.description.pack(anchor='w', fill='x', pady=(12, 12))
         tk.Frame(panel, bg=c['line'], height=1).pack(fill='x')
-        self.identity_label = self.label(panel, '', 'small', 'surface', 'muted')
-        self.identity_label.pack(anchor='w', fill='x', pady=(10, 4))
+
+        self.publisher_row = tk.Frame(panel, bg=c['surface'], cursor='hand2')
+        self.publisher_row.pack(anchor='w', fill='x', pady=(10, 6))
+        self.publisher_avatar = tk.Canvas(
+            self.publisher_row, width=40, height=40, highlightthickness=0, bg=c['surface'], cursor='hand2'
+        )
+        self.publisher_avatar.pack(side='left', padx=(0, 10))
+        pub_text = tk.Frame(self.publisher_row, bg=c['surface'], cursor='hand2')
+        pub_text.pack(side='left', fill='x', expand=True)
+        self.identity_label = self.label(pub_text, '', 'small', 'surface', 'accent')
+        self.identity_label.configure(cursor='hand2')
+        self.identity_label.pack(anchor='w', fill='x')
+        self.social_label = self.label(pub_text, '', 'small', 'surface', 'muted')
+        self.social_label.configure(cursor='hand2')
+        self.social_label.pack(anchor='w', fill='x')
+        for widget in (self.publisher_row, self.publisher_avatar, pub_text, self.identity_label, self.social_label):
+            widget.bind('<Button-1>', lambda _e: self.open_selected_publisher())
+
         self.trust_label = self.label(panel, '', 'small', 'surface', variable=self.details)
         self.trust_label.pack(anchor='w', fill='x')
-        self.screenshot_button = ttk.Button(panel, text='Screenshots', command=self.show_screenshots)
+        self.panel_links = tk.Frame(panel, bg=c['surface'])
+        self.panel_links.pack(anchor='w', fill='x', pady=(8, 0))
+        self.listing_button = ttk.Button(self.panel_links, text='Open listing', command=self.open_listing)
+        self.screenshot_button = ttk.Button(self.panel_links, text='Screenshots', command=self.show_screenshots)
         self.remove_button = ttk.Button(panel, text='Remove…', command=lambda: self.confirm('Remove'))
         self.main_button = ttk.Button(panel, style='Action.TButton', command=self.primary)
         self.main_button.pack(side='bottom', fill='x', pady=(6, 0))
         self.remove_button.pack(side='bottom', fill='x')
-        panel.bind('<Configure>', lambda event: [label.configure(wraplength=max(100, event.width - 34))
-                   for label in [self.package_name, self.description, self.identity_label, self.trust_label]])
+        panel.bind('<Configure>', lambda event: [
+            self.package_name.configure(wraplength=max(100, event.width - 34)),
+            self.description.configure(wraplength=max(100, event.width - 34)),
+            self.identity_label.configure(wraplength=max(80, event.width - 88)),
+            self.social_label.configure(wraplength=max(80, event.width - 88)),
+            self.trust_label.configure(wraplength=max(100, event.width - 34)),
+        ])
+
+        self.page_container = tk.Frame(area, bg=c['bg'])
+        self.page_canvas = tk.Canvas(self.page_container, bg=c['bg'], highlightthickness=0)
+        self.page_scroll = ttk.Scrollbar(self.page_container, orient='vertical', command=self.page_canvas.yview)
+        self.page_body = tk.Frame(self.page_canvas, bg=c['bg'])
+        self.page_window = self.page_canvas.create_window((0, 0), window=self.page_body, anchor='nw')
+        self.page_canvas.configure(yscrollcommand=self.page_scroll.set)
+        self.page_canvas.pack(side='left', fill='both', expand=True)
+        self.page_scroll.pack(side='right', fill='y')
+        self.page_body.bind('<Configure>', lambda _e: self.page_canvas.configure(
+            scrollregion=self.page_canvas.bbox('all') or (0, 0, 1, 1)
+        ))
+        self.page_canvas.bind('<Configure>', self._resize_page)
+        self.page_canvas.bind('<MouseWheel>', self._page_wheel)
+        self.page_canvas.bind('<Button-4>', lambda _e: self.page_canvas.yview_scroll(-2, 'units'))
+        self.page_canvas.bind('<Button-5>', lambda _e: self.page_canvas.yview_scroll(2, 'units'))
+
         self.status_label = self.label(area, '', 'small', foreground='muted', variable=self.status)
         self.status_label.grid(row=3, column=0, sticky='ew', pady=(12, 0))
         area.bind('<Configure>', lambda event: self.status_label.configure(wraplength=max(320, event.width-6)))
+        root.bind('<Escape>', self._on_escape)
         root.protocol('WM_DELETE_WINDOW', self.close)
         self.switch_view()
         if self.receipts:
@@ -546,10 +791,31 @@ class Hapstore:
         else:
             root.bind('<FocusIn>', self.on_focus)
 
+    def _resize_page(self, event):
+        self.page_canvas.itemconfigure(self.page_window, width=max(320, event.width))
+
+    def _page_wheel(self, event):
+        delta = event.delta if sys.platform == 'darwin' else event.delta / 120
+        self.page_canvas.yview_scroll(-int(delta) or (-1 if event.delta > 0 else 1), 'units')
+        return 'break'
+
+    def _on_escape(self, _event=None):
+        if self.dialog is None and self.gallery_refresh is None and self.page_stack:
+            self.go_back()
+
     def label(self, parent, text, font, background='bg', foreground='text', variable=None):
         return tk.Label(parent, text=text, textvariable=variable, anchor='w', justify='left',
                         font=self.fonts[font], bg=self.colors[background], fg=self.colors[foreground],
                         borderwidth=0, highlightthickness=0, padx=0, pady=0)
+
+    def row_app_name(self, row):
+        return app_name(row, self.listing_meta.get(row['identity']) or row.get('listing'))
+
+    def row_summary(self, row):
+        return app_summary(row, self.listing_meta.get(row['identity']) or row.get('listing'))
+
+    def row_description(self, row):
+        return app_description(row, self.listing_meta.get(row['identity']) or row.get('listing'))
 
     def receipt_stamp(self):
         if self.receipts:
@@ -656,6 +922,8 @@ class Hapstore:
         self.work('Reading the catalog…' if browse else 'Finding installed apps…', load, show)
 
     def switch_view(self):
+        self.page_stack.clear()
+        self._show_split_view()
         for widget in self.tools.winfo_children():
             widget.pack_forget()
         if self.view.get() == 'Browse':
@@ -682,16 +950,28 @@ class Hapstore:
                             (' available.' if not failed else f' available · {failed} check(s) failed.'))
         self.work('Checking for updates…', load, show)
 
+    def _record_metadata(self, entries):
+        for entry in entries:
+            identity = entry['identity']
+            self.known_rows[identity] = entry
+            if artwork := entry.get('artwork'):
+                self.listing_artwork.pop(identity, None)
+                self.listing_artwork[identity] = artwork
+                if len(self.listing_artwork) > 512:
+                    self.listing_artwork.popitem(last=False)
+            if meta := entry.get('listing'):
+                self.listing_meta.pop(identity, None)
+                self.listing_meta[identity] = meta
+                if len(self.listing_meta) > 512:
+                    self.listing_meta.popitem(last=False)
+            if profile := entry.get('publisher_profile'):
+                self.known_profiles[entry['publisher']] = profile
+
     def render(self):
         browse = self.view.get() == 'Browse'
+        self._record_metadata(self.installed.values())
         if browse:
-            for entry in self.catalog:
-                identity = entry['identity']
-                self.listing_artwork.pop(identity, None)
-                if artwork := entry.get('artwork'):
-                    self.listing_artwork[identity] = artwork
-                    if len(self.listing_artwork) > 512:
-                        self.listing_artwork.popitem(last=False)
+            self._record_metadata(self.catalog)
         rows = self.catalog if browse else sorted(self.installed.values(),
                                                  key=lambda r: (r['package']['name'], r['publisher']))
         self.versions = {}
@@ -711,6 +991,8 @@ class Hapstore:
                                'failed': 'Check failed'}.get(self.checks.get(identity, {}).get('status'), '')
         self.tree.set_rows(rows, states)
         self.selection_changed()
+        if self.page_stack:
+            self._render_active_page()
         count = len(rows)
         if browse:
             message = f'{count} app' + ('' if count == 1 else 's')
@@ -730,19 +1012,38 @@ class Hapstore:
     def selected(self):
         return self.rows.get(self.tree.selected_id)
 
-    def app_tile(self, canvas, x, y, size, row):
+    def app_tile(self, canvas, x, y, size, row, keep=None):
         artwork = self.listing_artwork.get(row['identity'], {})
         image = self.artwork.image(artwork.get('icon'), size, size)
         if image:
+            if keep is not None:
+                keep.append(image)
             canvas.create_image(x + size / 2, y + size / 2, image=image)
         else:
-            tile(canvas, x, y, size, row, self.family)
+            tile(canvas, x, y, size, row, self.family, self.listing_meta.get(row['identity']) or row.get('listing'))
+
+    def _paint_panel_publisher(self, row):
+        self.publisher_avatar.delete('all')
+        self.panel_images.clear()
+        if not row:
+            return
+        pub = row['publisher']
+        cached = self.known_profiles.get(pub)
+        draw_publisher_avatar(
+            self.publisher_avatar, 2, 2, 36, pub,
+            publisher_name(row, cached), publisher_picture(row, cached),
+            social_badge(row), self.family, self.colors['surface'], self.artwork,
+            keep=self.panel_images,
+        )
 
     def artwork_changed(self):
         self.tree.paint()
         if row := self.selected():
             self.big_icon.delete('all')
             self.app_tile(self.big_icon, 0, 0, 74, row)
+            self._paint_panel_publisher(row)
+        if self.page_stack:
+            self._render_active_page()
         if self.gallery_refresh:
             self.gallery_refresh()
 
@@ -750,13 +1051,13 @@ class Hapstore:
         artwork = self.listing_artwork.get(row['identity'], {}) if row else {}
         return [url for url in artwork.get('images', []) if ARTWORK_URL.fullmatch(url)]
 
-    def show_screenshots(self):
-        row = self.selected()
+    def show_screenshots(self, row=None, start_index=0):
+        row = row or self.selected()
         images = self.screenshots(row)
         if not images or self.gallery_refresh:
             return
         window = tk.Toplevel(self.root)
-        window.title(f'{app_name(row)} screenshots')
+        window.title(f'{self.row_app_name(row)} screenshots')
         window.transient(self.root)
         width = min(900, max(320, window.winfo_screenwidth() - 80))
         height = min(640, max(260, window.winfo_screenheight() - 140))
@@ -766,7 +1067,7 @@ class Hapstore:
         label.pack(fill='both', expand=True)
         controls = ttk.Frame(window, padding=6)
         controls.pack(side='bottom')
-        index = 0
+        index = max(0, min(start_index, len(images) - 1))
 
         def display():
             url = images[index]
@@ -775,7 +1076,7 @@ class Hapstore:
             if label.image:
                 label.configure(image=label.image, text='')
             else:
-                text = 'Screenshot unavailable' if (url, 960) in self.artwork.data else 'Loading screenshot…'
+                text = 'Screenshot unavailable' if ('art', url, 960) in self.artwork.data else 'Loading screenshot…'
                 label.configure(image='', text=text)
             position.configure(text=f'{index + 1} of {len(images)}')
             previous.state(['!disabled' if index else 'disabled'])
@@ -807,17 +1108,283 @@ class Hapstore:
         self.gallery_refresh = display
         display()
 
+    def _show_split_view(self):
+        self.page_container.grid_remove()
+        self.header_label.grid()
+        self.tools.grid()
+        self.content.grid()
+
+    def _show_page_view(self):
+        self.header_label.grid_remove()
+        self.tools.grid_remove()
+        self.content.grid_remove()
+        self.page_container.grid(row=0, column=0, rowspan=3, sticky='nsew')
+        self.page_canvas.yview_moveto(0)
+
+    def open_listing(self, row=None):
+        row = row or self.selected()
+        if not row:
+            return
+        if row['release_id'] in self.rows:
+            self.tree.selection_set(row['release_id'])
+        target = ('listing', row['identity'], row['release_id'])
+        if not self.page_stack or self.page_stack[-1] != target:
+            self.page_stack.append(target)
+        self._show_page_view()
+        self._render_active_page()
+
+    def open_selected_publisher(self):
+        row = self.selected()
+        if row:
+            self.open_publisher(row['publisher'])
+
+    def open_publisher(self, pubkey):
+        if not pubkey:
+            return
+        target = ('publisher', pubkey)
+        if not self.page_stack or self.page_stack[-1] != target:
+            self.page_stack.append(target)
+        self._show_page_view()
+        self._render_active_page()
+
+    def go_back(self):
+        if self.page_stack:
+            self.page_stack.pop()
+        if self.page_stack:
+            self._show_page_view()
+            self._render_active_page()
+        else:
+            self._show_split_view()
+
+    def _resolve_listing_row(self, identity, release_id):
+        if release_id in self.rows:
+            return self.rows[release_id]
+        for entry in self.catalog:
+            if entry['release_id'] == release_id:
+                return entry
+        if identity in self.installed and self.installed[identity]['release_id'] == release_id:
+            return self.installed[identity]
+        return self.known_rows.get(identity)
+
+    def _publisher_rows(self, pubkey):
+        found = {}
+        for source in (self.installed.values(), self.catalog, self.known_rows.values()):
+            for row in source:
+                if row['publisher'] == pubkey and row['identity'] not in found:
+                    found[row['identity']] = row
+        return sorted(found.values(), key=lambda r: self.row_app_name(r).lower())
+
+    def _render_active_page(self):
+        for child in self.page_body.winfo_children():
+            child.destroy()
+        self.page_images.clear()
+        if not self.page_stack:
+            self._show_split_view()
+            return
+        page = self.page_stack[-1]
+        if page[0] == 'listing':
+            row = self._resolve_listing_row(page[1], page[2])
+            if row is None:
+                self.go_back()
+                return
+            self._render_listing_page(row)
+        elif page[0] == 'publisher':
+            self._render_publisher_page(page[1])
+
+    def _back_label(self):
+        if len(self.page_stack) > 1:
+            prev = self.page_stack[-2]
+            if prev[0] == 'publisher':
+                return '← Back to publisher'
+            if prev[0] == 'listing':
+                return '← Back to app'
+        return f'← Back to {self.view.get()}'
+
+    def _render_listing_page(self, row):
+        c = self.colors
+        body = self.page_body
+        wrap = max(420, self.page_canvas.winfo_width() - 60)
+
+        nav = tk.Frame(body, bg=c['bg'])
+        nav.pack(fill='x', pady=(0, 16))
+        ttk.Button(nav, text=self._back_label(), command=self.go_back).pack(side='left')
+
+        hero = tk.Frame(body, bg=c['bg'])
+        hero.pack(fill='x', pady=(0, 16))
+        icon_canvas = tk.Canvas(hero, width=78, height=78, highlightthickness=0, bg=c['bg'])
+        icon_canvas.pack(side='left', padx=(0, 16))
+        self.app_tile(icon_canvas, 0, 0, 78, row, keep=self.page_images)
+        hero_text = tk.Frame(hero, bg=c['bg'])
+        hero_text.pack(side='left', fill='x', expand=True)
+        self.label(hero_text, self.row_app_name(row), 'title').pack(anchor='w')
+        installed = row['identity'] in self.installed
+        meta_parts = [f"Version {version_name(row)}"]
+        if installed:
+            meta_parts.append('Installed')
+        self.label(hero_text, '  ·  '.join(meta_parts), 'small', foreground='muted').pack(anchor='w', pady=(4, 0))
+
+        actions = tk.Frame(hero, bg=c['bg'])
+        actions.pack(side='right', anchor='n')
+        ready = not self.busy and self.dialog is None and not self.closing
+        if installed:
+            check = self.checks.get(row['identity'], {})
+            if check.get('status') == 'available':
+                btn = ttk.Button(actions, text='Update…', style='Action.TButton',
+                                 command=lambda r=self.installed[row['identity']]: self.confirm('Update', r))
+                btn.state(['!disabled' if ready else 'disabled'])
+                btn.pack(side='left', padx=(0, 8))
+            rm = ttk.Button(actions, text='Remove…',
+                            command=lambda r=self.installed[row['identity']]: self.confirm('Remove', r))
+            rm.state(['!disabled' if ready else 'disabled'])
+            rm.pack(side='left')
+        else:
+            btn = ttk.Button(actions, text='Install…', style='Action.TButton',
+                             command=lambda r=row: self.confirm('Install', r))
+            btn.state(['!disabled' if ready else 'disabled'])
+            btn.pack(side='left')
+
+        summary = self.row_summary(row)
+        if summary:
+            lbl = self.label(body, summary, 'body')
+            lbl.configure(wraplength=wrap)
+            lbl.pack(anchor='w', fill='x', pady=(0, 14))
+
+        images = self.screenshots(row)
+        if images:
+            self.label(body, 'Screenshots', 'subhead').pack(anchor='w', pady=(0, 8))
+            strip = tk.Frame(body, bg=c['bg'])
+            strip.pack(anchor='w', fill='x', pady=(0, 16))
+            for idx, url in enumerate(images[:4]):
+                card = tk.Frame(strip, bg=c['surface'], padx=6, pady=6, cursor='hand2')
+                card.pack(side='left', padx=(0, 10))
+                shot = self.artwork.image(url, 260, 180)
+                if shot is not None:
+                    self.page_images.append(shot)
+                    shot_lbl = tk.Label(card, image=shot, bg=c['surface'], cursor='hand2')
+                else:
+                    msg = 'Screenshot unavailable' if ('art', url, 960) in self.artwork.data else 'Loading screenshot…'
+                    shot_lbl = tk.Label(card, text=msg, width=24, height=9, bg=c['surface'],
+                                        fg=c['muted'], font=self.fonts['small'], cursor='hand2')
+                shot_lbl.pack()
+                for w in (card, shot_lbl):
+                    w.bind('<Button-1>', lambda _e, r=row, i=idx: self.show_screenshots(r, i))
+
+        full_desc = self.row_description(row)
+        if full_desc and full_desc != summary:
+            desc_card = tk.Frame(body, bg=c['surface'], padx=16, pady=14)
+            desc_card.pack(fill='x', pady=(0, 14))
+            lbl = self.label(desc_card, full_desc, 'body', 'surface')
+            lbl.configure(wraplength=max(320, wrap - 32))
+            lbl.pack(anchor='w', fill='x')
+
+        pub = row['publisher']
+        cached = self.known_profiles.get(pub)
+        pub_name = publisher_name(row, cached) or 'Publisher name unavailable'
+        pub_card = tk.Frame(body, bg=c['surface'], padx=16, pady=14, cursor='hand2')
+        pub_card.pack(fill='x', pady=(0, 14))
+        self.label(pub_card, 'Publisher', 'label', 'surface', 'muted').pack(anchor='w', pady=(0, 8))
+        pub_inner = tk.Frame(pub_card, bg=c['surface'], cursor='hand2')
+        pub_inner.pack(fill='x')
+        av = tk.Canvas(pub_inner, width=52, height=52, highlightthickness=0, bg=c['surface'], cursor='hand2')
+        av.pack(side='left', padx=(0, 12))
+        draw_publisher_avatar(
+            av, 2, 2, 46, pub, publisher_name(row, cached), publisher_picture(row, cached),
+            social_badge(row), self.family, c['surface'], self.artwork, keep=self.page_images,
+        )
+        info = tk.Frame(pub_inner, bg=c['surface'], cursor='hand2')
+        info.pack(side='left', fill='x', expand=True)
+        self.label(info, pub_name, 'row', 'surface', 'accent').pack(anchor='w')
+        caption = social_caption(row)
+        if caption:
+            self.label(info, caption, 'small', 'surface', 'muted').pack(anchor='w', pady=(2, 0))
+        view_cue = self.label(pub_inner, 'View profile ›', 'small', 'surface', 'accent')
+        view_cue.pack(side='right')
+        for w in (pub_card, pub_inner, av, info, view_cue, *info.winfo_children()):
+            w.configure(cursor='hand2')
+            w.bind('<Button-1>', lambda _e, p=pub: self.open_publisher(p))
+
+        trust_card = tk.Frame(body, bg=c['surface'], padx=16, pady=14)
+        trust_card.pack(fill='x', pady=(0, 12))
+        self.label(trust_card, 'Verification', 'label', 'surface', 'muted').pack(anchor='w', pady=(0, 4))
+        self.label(trust_card, evidence(row), 'body', 'surface').pack(anchor='w')
+
+    def _render_publisher_page(self, pubkey):
+        c = self.colors
+        body = self.page_body
+        wrap = max(420, self.page_canvas.winfo_width() - 60)
+        pub_rows = self._publisher_rows(pubkey)
+        sample = pub_rows[0] if pub_rows else {'publisher': pubkey, 'label': ''}
+        cached = self.known_profiles.get(pubkey)
+        name = publisher_name(sample, cached)
+        picture = publisher_picture(sample, cached)
+        about = publisher_about(sample, cached)
+        badge = social_badge(sample) if pub_rows else None
+        caption = social_caption(sample) if pub_rows else ''
+
+        nav = tk.Frame(body, bg=c['bg'])
+        nav.pack(fill='x', pady=(0, 16))
+        ttk.Button(nav, text=self._back_label(), command=self.go_back).pack(side='left')
+
+        header = tk.Frame(body, bg=c['surface'], padx=18, pady=18)
+        header.pack(fill='x', pady=(0, 18))
+        top = tk.Frame(header, bg=c['surface'])
+        top.pack(fill='x')
+        av = tk.Canvas(top, width=74, height=74, highlightthickness=0, bg=c['surface'])
+        av.pack(side='left', padx=(0, 16))
+        draw_publisher_avatar(
+            av, 3, 3, 66, pubkey, name, picture, badge,
+            self.family, c['surface'], self.artwork, keep=self.page_images,
+        )
+        title_box = tk.Frame(top, bg=c['surface'])
+        title_box.pack(side='left', fill='x', expand=True)
+        self.label(title_box, name or 'Publisher name unavailable', 'name', 'surface').pack(anchor='w')
+        if caption:
+            self.label(title_box, caption, 'small', 'surface', 'muted').pack(anchor='w', pady=(4, 0))
+        if about:
+            bio = self.label(header, about, 'body', 'surface', 'muted')
+            bio.configure(wraplength=max(320, wrap - 36))
+            bio.pack(anchor='w', fill='x', pady=(14, 0))
+
+        self.label(body, f'Apps ({len(pub_rows)})' if pub_rows else 'Apps', 'subhead').pack(anchor='w', pady=(0, 10))
+        if not pub_rows:
+            self.label(body, 'No apps from this publisher are currently loaded.', 'body', foreground='muted').pack(anchor='w')
+            return
+        for row in pub_rows:
+            card = tk.Frame(body, bg=c['surface'], padx=14, pady=12, cursor='hand2')
+            card.pack(fill='x', pady=(0, 8))
+            icon = tk.Canvas(card, width=48, height=48, highlightthickness=0, bg=c['surface'], cursor='hand2')
+            icon.pack(side='left', padx=(0, 12))
+            self.app_tile(icon, 0, 0, 48, row, keep=self.page_images)
+            info = tk.Frame(card, bg=c['surface'], cursor='hand2')
+            info.pack(side='left', fill='x', expand=True)
+            title_row = tk.Frame(info, bg=c['surface'], cursor='hand2')
+            title_row.pack(fill='x')
+            self.label(title_row, self.row_app_name(row), 'row', 'surface').pack(side='left')
+            state = 'Installed' if row['identity'] in self.installed else version_name(row)
+            self.label(title_row, state, 'small', 'surface', 'accent' if row['identity'] in self.installed else 'muted').pack(side='right')
+            summary = self.row_summary(row)
+            if summary:
+                desc = self.label(info, summary[:180], 'small', 'surface', 'muted')
+                desc.configure(wraplength=max(260, wrap - 120))
+                desc.pack(anchor='w', pady=(3, 0))
+            for w in (card, icon, info, title_row, *title_row.winfo_children(), *info.winfo_children()):
+                w.configure(cursor='hand2')
+                w.bind('<Button-1>', lambda _e, r=row: self.open_listing(r))
+
     def selection_changed(self):
         row = self.selected()
         self.big_icon.delete('all')
+        self.publisher_avatar.delete('all')
+        self.panel_images.clear()
         self.version_picker.pack_forget()
+        self.listing_button.pack_forget()
         self.screenshot_button.pack_forget()
         if row:
-            package = row['package']
             self.app_tile(self.big_icon, 0, 0, 74, row)
+            self.listing_button.pack(side='left', padx=(0, 6))
             if self.screenshots(row):
-                self.screenshot_button.pack(anchor='w', after=self.trust_label, pady=(8, 0))
-            self.title.set(app_name(row))
+                self.screenshot_button.pack(side='left')
+            self.title.set(self.row_app_name(row))
             versions = self.versions.get(row['identity'], [])
             if len(versions) > 1:
                 self.subtitle.configure(text='Version')
@@ -826,8 +1393,12 @@ class Hapstore:
                 self.version_picker.pack(after=self.subtitle, fill='x', pady=(4, 0))
             else:
                 self.subtitle.configure(text=f"Version {version_name(row)}")
-            self.description.configure(text=display_text(package['description'])[:200])
-            self.identity_label.configure(text='By ' + publisher_name(row) if publisher_name(row) else 'Publisher name unavailable')
+            self.description.configure(text=self.row_summary(row)[:200])
+            cached = self.known_profiles.get(row['publisher'])
+            name = publisher_name(row, cached)
+            self.identity_label.configure(text='By ' + name if name else 'Publisher name unavailable')
+            self.social_label.configure(text=social_caption(row))
+            self._paint_panel_publisher(row)
             facts = [evidence(row)]
             check = self.checks.get(row['identity'], {}) if self.view.get() == 'Installed' else {}
             if check.get('status') == 'available':
@@ -841,6 +1412,7 @@ class Hapstore:
             self.subtitle.configure(text='')
             self.description.configure(text='')
             self.identity_label.configure(text='')
+            self.social_label.configure(text='')
             self.details.set('')
         self.controls()
 
@@ -866,8 +1438,8 @@ class Hapstore:
     def primary(self):
         self.confirm('Install' if self.view.get() == 'Browse' else 'Update')
 
-    def confirm(self, action):
-        row = self.selected()
+    def confirm(self, action, target_row=None):
+        row = target_row or self.selected()
         if not row or self.busy or self.dialog is not None:
             return
         current = row
@@ -881,11 +1453,11 @@ class Hapstore:
         version = version_name(row)
         if action == 'Update':
             version = version_name(current) + ' → ' + version
-        ttk.Label(frame, text=f"{action} {app_name(row)} {version}?", font='TkHeadingFont').pack(anchor='w')
+        ttk.Label(frame, text=f"{action} {self.row_app_name(row)} {version}?", font='TkHeadingFont').pack(anchor='w')
         if action == 'Remove':
             values = ['This removes the app and its shortcuts from this computer.']
         else:
-            publisher = publisher_name(row)
+            publisher = publisher_name(row, self.known_profiles.get(row['publisher']))
             values = ['By ' + publisher if publisher else 'Publisher name unavailable', evidence(row)]
         ttk.Label(frame, text='\n'.join(values), wraplength=500, justify='left').pack(anchor='w', pady=12)
         buttons = ttk.Frame(frame)
@@ -909,11 +1481,11 @@ class Hapstore:
             def perform():
                 try:
                     self.haps.run(*args, as_json=action != 'Remove')
-                    return {'Remove': 'Removed', 'Update': 'Updated', 'Install': 'Installed'}[action] + ' ' + app_name(row) + '.'
+                    return {'Remove': 'Removed', 'Update': 'Updated', 'Install': 'Installed'}[action] + ' ' + self.row_app_name(row) + '.'
                 except (OSError, ValueError, RuntimeError) as error:
                     return problem(error)
             self.checks.pop(identity, None)
-            self.work(f"{action} · {app_name(row)}…", perform,
+            self.work(f"{action} · {self.row_app_name(row)}…", perform,
                       lambda message: self.refresh(inventory_only=True, notice=message))
 
         self.cancel_button = ttk.Button(buttons, text='Cancel', command=dismiss)

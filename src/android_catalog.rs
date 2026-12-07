@@ -1,12 +1,17 @@
-//! Signed Zapstore app, release and APK projections for an Android device.
+//! Signed Zapstore app, release, profile, and social graph projections for an Android device.
 //! The Nostr signer identifies the listing. Android independently authenticates the APK signer.
 use crate::listing_artwork::{self, ZAPSTORE_CDN};
+use crate::profile::{self, PublisherProfile, https_url as https, is_hex_digest as digest};
 use nostr::{Event, Timestamp};
+use nostr_social_graph::{NostrEvent as GraphEvent, SocialGraph};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
-use std::net::{Ipv4Addr, Ipv6Addr};
 
 pub const INDEXER: &str = "44dc0ab0606436c14454d7ecf3581b7b4f1b48857fd9851896a07dcf2b72b2bb";
+pub const PUBLIC_GRAPH_ROOT: &str =
+    "4523be58d395b1b196a9b8c82b038b6895cb02b683d0c253a955068dba1facd0";
+const OVERMUTE_THRESHOLD: f64 = 3.0;
+const UNKNOWN_FOLLOW_DISTANCE: u32 = 1000;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -15,8 +20,20 @@ pub struct App {
     pub publisher: String,
     pub name: String,
     pub summary: String,
+    pub description: String,
     pub icon: Option<String>,
     pub images: Vec<String>,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SocialStatus {
+    pub distance: Option<u32>,
+    pub followed_by_friends: usize,
+    pub followers_count: usize,
+    pub muted: bool,
+    pub overmuted: bool,
+    pub is_root: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -50,17 +67,18 @@ fn values<'a>(event: &'a Event, name: &'a str) -> impl Iterator<Item = &'a str> 
     tags(event, name).filter_map(|t| t.get(1).map(String::as_str))
 }
 
-fn digest(hex: &str) -> bool {
-    hex.len() == 64
-        && hex
-            .bytes()
-            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
-}
-
 fn valid(event: &Event, kind: u16, now: Timestamp) -> bool {
     event.kind.as_u16() == kind
         && event.created_at.as_secs() <= now.as_secs().saturating_add(300)
         && event.tags.len() <= 512
+        && event.content.len() <= 128 * 1024
+        && event.verify().is_ok()
+}
+
+fn valid_graph_event(event: &Event, now: Timestamp) -> bool {
+    matches!(event.kind.as_u16(), 3 | 10_000)
+        && event.created_at.as_secs() <= now.as_secs().saturating_add(300)
+        && event.tags.len() <= 20_000
         && event.content.len() <= 128 * 1024
         && event.verify().is_ok()
 }
@@ -118,6 +136,7 @@ pub fn browse(events: &[Event], query: &str, abis: &[String]) -> Vec<App> {
                 .chars()
                 .take(360)
                 .collect();
+            let description = profile::clean_text(&e.content, 4000, true).unwrap_or_default();
             let searchable = format!(
                 "{name} {id} {summary} {} {}",
                 e.content,
@@ -136,39 +155,120 @@ pub fn browse(events: &[Event], query: &str, abis: &[String]) -> Vec<App> {
                         .map(str::to_owned),
                     images: listing_artwork::screenshots(e, listing_artwork::android_screenshot),
                     summary,
+                    description,
                 })
         })
         .collect()
 }
 
+/// Signed kind-0 profiles supply display metadata only. Public keys remain authoritative.
+pub fn publisher_profiles(events: &[Event]) -> BTreeMap<String, PublisherProfile> {
+    profile::profiles_from_events(events)
+}
+
 /// A signed profile supplies a display name only. The caller retains the public key for authorization.
 pub fn publisher_names(events: &[Event]) -> BTreeMap<String, String> {
+    publisher_profiles(events)
+        .into_iter()
+        .filter_map(|(key, profile)| Some((key, profile.name?)))
+        .collect()
+}
+
+/// Ingest verified kind-3 follow lists and kind-10000 mute lists into the social graph.
+pub fn apply_social_events(graph: &mut SocialGraph, events: &[Event]) -> bool {
+    let now = Timestamp::now();
     let mut newest = BTreeMap::new();
-    for event in events.iter().filter(|e| valid(e, 0, Timestamp::now())) {
+    for event in events.iter().filter(|e| valid_graph_event(e, now)) {
+        let key = (event.pubkey, event.kind.as_u16());
         let rank = (event.created_at, std::cmp::Reverse(event.id));
-        let current = newest.entry(event.pubkey).or_insert((rank, event));
+        let current = newest.entry(key).or_insert((rank, event));
         if rank > current.0 {
             *current = (rank, event);
         }
     }
-    newest
-        .into_iter()
-        .filter_map(|(key, (_, event))| {
-            let profile: serde_json::Value = serde_json::from_str(&event.content).ok()?;
-            let name =
-                ["display_name", "name"]
-                    .iter()
-                    .filter_map(|f| profile.get(f)?.as_str().map(str::trim))
-                    .find(|name| {
-                        !name.is_empty() && name.chars().count() <= 80 && !name.chars().any(|c| {
-                            c.is_control()
-                                || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-                        }) && !digest(name) && !name.starts_with("npub1")
-                            && !name.starts_with("nprofile1")
-                    })?;
-            Some((key.to_hex(), name.to_owned()))
-        })
-        .collect()
+    let mut changed = false;
+    for ((pubkey, kind), (_, event)) in newest {
+        let author = pubkey.to_hex();
+        let existing = if kind == 3 {
+            graph.get_follow_list_created_at(&author)
+        } else {
+            graph.get_mute_list_created_at(&author)
+        };
+        if existing.is_some_and(|prev| prev >= event.created_at.as_secs()) {
+            continue;
+        }
+        let converted = GraphEvent {
+            created_at: event.created_at.as_secs(),
+            content: String::new(),
+            tags: event
+                .tags
+                .iter()
+                .map(|tag| tag.as_slice().to_vec())
+                .collect(),
+            kind: u32::from(kind),
+            pubkey: author,
+            id: event.id.to_hex(),
+            sig: event.sig.to_string(),
+        };
+        graph.handle_event(&converted, true, OVERMUTE_THRESHOLD);
+        changed = true;
+    }
+    if changed {
+        graph.recalculate_follow_distances();
+    }
+    changed
+}
+
+/// Compute social-graph distance, friend endorsements, and mute flags for publishers.
+pub fn social_statuses(
+    graph: &SocialGraph,
+    publishers: &[String],
+) -> BTreeMap<String, SocialStatus> {
+    let root = graph.get_root();
+    let root_follows: BTreeSet<String> = graph.get_followed_by_user(root).into_iter().collect();
+    let root_mutes: BTreeSet<String> = graph.get_muted_by_user(root).into_iter().collect();
+    let mut out = BTreeMap::new();
+    for publisher in publishers {
+        if !digest(publisher) || out.contains_key(publisher) {
+            continue;
+        }
+        let is_root = publisher == root;
+        let muted = root_mutes.contains(publisher);
+        let overmuted = !is_root && graph.is_overmuted(publisher, OVERMUTE_THRESHOLD);
+        let raw_distance = if is_root {
+            0
+        } else {
+            graph.get_follow_distance(publisher)
+        };
+        let distance = (raw_distance < UNKNOWN_FOLLOW_DISTANCE).then_some(raw_distance);
+        let mut followers_count = 0usize;
+        let mut followed_by_friends = 0usize;
+        for follower in graph.get_followers_by_user(publisher) {
+            if follower == *publisher
+                || !digest(&follower)
+                || root_mutes.contains(&follower)
+                || (follower != root && graph.is_overmuted(&follower, OVERMUTE_THRESHOLD))
+            {
+                continue;
+            }
+            followers_count += 1;
+            if follower != root && root_follows.contains(&follower) {
+                followed_by_friends += 1;
+            }
+        }
+        out.insert(
+            publisher.clone(),
+            SocialStatus {
+                distance,
+                followed_by_friends,
+                followers_count,
+                muted,
+                overmuted,
+                is_root,
+            },
+        );
+    }
+    out
 }
 
 struct Release<'a> {
@@ -233,70 +333,6 @@ pub fn asset_ids(events: &[Event], package: &str, publisher: &str) -> Vec<String
         .take(256)
         .map(str::to_owned)
         .collect()
-}
-
-fn valid_host(host: &str) -> bool {
-    let trimmed = host.strip_suffix('.').unwrap_or(host);
-    if trimmed.is_empty() || trimmed.len() > 253 {
-        return false;
-    }
-    let mut last_label = "";
-    for label in trimmed.split('.') {
-        if label.is_empty()
-            || label.len() > 63
-            || label.starts_with('-')
-            || label.ends_with('-')
-            || !label
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-        {
-            return false;
-        }
-        last_label = label;
-    }
-    if last_label.bytes().all(|b| b.is_ascii_digit()) {
-        return host.parse::<Ipv4Addr>().is_ok();
-    }
-    true
-}
-
-fn valid_port(port: &str) -> bool {
-    !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok()
-}
-
-fn https(raw: &str) -> bool {
-    if raw.len() > 2048
-        || raw
-            .chars()
-            .any(|c| c.is_control() || c.is_whitespace() || c == '\\' || c == '#')
-    {
-        return false;
-    }
-    let Some(scheme) = raw.get(..8) else {
-        return false;
-    };
-    if !scheme.eq_ignore_ascii_case("https://") {
-        return false;
-    }
-    let after_scheme = &raw[8..];
-    let authority_end = after_scheme.find(['/', '?']).unwrap_or(after_scheme.len());
-    let authority = &after_scheme[..authority_end];
-    if authority.is_empty() || authority.contains('@') {
-        return false;
-    }
-    if let Some(rest) = authority.strip_prefix('[') {
-        let Some((addr, trailing)) = rest.split_once(']') else {
-            return false;
-        };
-        if addr.parse::<Ipv6Addr>().is_err() {
-            return false;
-        }
-        trailing.is_empty() || trailing.strip_prefix(':').is_some_and(valid_port)
-    } else if let Some((host, port)) = authority.split_once(':') {
-        !port.contains(':') && valid_host(host) && valid_port(port)
-    } else {
-        valid_host(authority)
-    }
 }
 
 fn apk(release: &Release, event: &Event, abis: &[String], sdk: i32) -> Option<Apk> {
@@ -692,5 +728,51 @@ mod tests {
         ] {
             assert!(!https(invalid), "expected invalid URL: {invalid}");
         }
+    }
+
+    #[test]
+    fn social_graph_computes_distances_friends_and_mutes() {
+        let root = Keys::generate();
+        let friend = Keys::generate();
+        let second_hop = Keys::generate();
+        let muted = Keys::generate();
+        let stranger = Keys::generate();
+        let root_hex = root.public_key().to_hex();
+        let friend_hex = friend.public_key().to_hex();
+        let second_hex = second_hop.public_key().to_hex();
+        let muted_hex = muted.public_key().to_hex();
+        let stranger_hex = stranger.public_key().to_hex();
+
+        let root_follows = sign(&root, 3, vec![("p", &friend_hex)]);
+        let root_mutes = sign(&root, 10_000, vec![("p", &muted_hex)]);
+        let friend_follows = sign(&friend, 3, vec![("p", &second_hex)]);
+        let mut tampered = sign(&root, 3, vec![("p", &stranger_hex)]);
+        tampered.content = "forged".into();
+
+        let mut graph = SocialGraph::new(&root_hex);
+        assert!(apply_social_events(
+            &mut graph,
+            &[root_follows, root_mutes, friend_follows, tampered]
+        ));
+        let binary = graph.to_binary().unwrap();
+        let restored = SocialGraph::from_binary(&root_hex, &binary).unwrap();
+        let statuses = social_statuses(
+            &restored,
+            &[
+                root_hex.clone(),
+                friend_hex.clone(),
+                second_hex.clone(),
+                muted_hex.clone(),
+                stranger_hex.clone(),
+            ],
+        );
+        assert!(statuses[&root_hex].is_root);
+        assert_eq!(statuses[&root_hex].distance, Some(0));
+        assert_eq!(statuses[&friend_hex].distance, Some(1));
+        assert_eq!(statuses[&friend_hex].followed_by_friends, 0);
+        assert_eq!(statuses[&second_hex].distance, Some(2));
+        assert_eq!(statuses[&second_hex].followed_by_friends, 1);
+        assert!(statuses[&muted_hex].muted);
+        assert_eq!(statuses[&stranger_hex].distance, None);
     }
 }

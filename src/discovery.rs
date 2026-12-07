@@ -90,6 +90,20 @@ impl Announcement {
         (icon, images)
     }
 
+    pub fn listing_metadata(&self) -> (Option<String>, Option<String>, Option<String>) {
+        let name = tag_value(&self.event, "name")
+            .ok()
+            .filter(|value| *value != self.name)
+            .and_then(|value| crate::profile::clean_text(value, 160, false));
+        let summary = tag_value(&self.event, "summary")
+            .ok()
+            .and_then(|value| crate::profile::clean_text(value, 360, false));
+        let description = tag_value(&self.event, "description")
+            .ok()
+            .and_then(|value| crate::profile::clean_text(value, 4000, true));
+        (name, summary, description)
+    }
+
     pub async fn sign_direct(
         keys: &Keys,
         repo: &Repository,

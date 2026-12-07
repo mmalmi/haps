@@ -2,17 +2,28 @@
 mod catalog;
 #[path = "../../../../src/listing_artwork.rs"]
 mod listing_artwork;
+#[path = "../../../../src/profile.rs"]
+mod profile;
 #[path = "../../../../src/update_policy.rs"]
 mod update_policy;
 
 use jni::{
     JNIEnv,
-    objects::{JClass, JString},
-    sys::{jlong, jstring},
+    objects::{JByteArray, JClass, JString},
+    sys::{jboolean, jlong, jstring},
 };
 use nostr::Event;
+use nostr_social_graph::SocialGraph;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::sync::{Mutex, OnceLock};
+
+const MAX_SOCIAL_GRAPH_BYTES: usize = 8 * 1024 * 1024;
+static SOCIAL_GRAPH: OnceLock<Mutex<Option<SocialGraph>>> = OnceLock::new();
+
+fn social_graph() -> &'static Mutex<Option<SocialGraph>> {
+    SOCIAL_GRAPH.get_or_init(|| Mutex::new(None))
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -30,6 +41,10 @@ struct Request {
     package_id: String,
     #[serde(default)]
     publisher: String,
+    #[serde(default)]
+    publishers: Vec<String>,
+    #[serde(default)]
+    root: String,
     #[serde(default)]
     sdk: i32,
 }
@@ -50,6 +65,7 @@ fn project(input: &str) -> Result<Value, &'static str> {
     Ok(match request.op.as_str() {
         "browse" => json!(catalog::browse(&records, &request.query, &request.abis)),
         "names" => json!(catalog::publisher_names(&records)),
+        "profiles" => json!(catalog::publisher_profiles(&records)),
         "assets" => json!(catalog::asset_ids(
             &records,
             &request.package_id,
@@ -64,6 +80,30 @@ fn project(input: &str) -> Result<Value, &'static str> {
             request.sdk
         )),
         "indexer" => json!(catalog::INDEXER),
+        "socialEvents" => {
+            let root = if profile::is_hex_digest(&request.root) {
+                request.root.as_str()
+            } else {
+                catalog::PUBLIC_GRAPH_ROOT
+            };
+            let mut guard = social_graph()
+                .lock()
+                .map_err(|_| "Social graph state unavailable")?;
+            let graph = guard.get_or_insert_with(|| SocialGraph::new(root));
+            if graph.get_root() != root {
+                let _ = graph.set_root(root);
+            }
+            json!(catalog::apply_social_events(graph, &records))
+        }
+        "social" => {
+            let guard = social_graph()
+                .lock()
+                .map_err(|_| "Social graph state unavailable")?;
+            match guard.as_ref() {
+                Some(graph) => json!(catalog::social_statuses(graph, &request.publishers)),
+                None => json!({}),
+            }
+        }
         _ => return Err("Unknown catalog operation"),
     })
 }
@@ -91,6 +131,38 @@ pub extern "system" fn Java_to_iris_hapstore_CatalogNative_project(
             std::ptr::null_mut()
         }
     }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_to_iris_hapstore_CatalogNative_loadSocialGraph(
+    mut env: JNIEnv,
+    _: JClass,
+    root: JString,
+    bytes: JByteArray,
+) -> jboolean {
+    let Some(root) = string(&mut env, &root) else {
+        return 0;
+    };
+    if !profile::is_hex_digest(&root) {
+        return 0;
+    }
+    let Ok(len) = env.get_array_length(&bytes) else {
+        return 0;
+    };
+    if len <= 0 || (len as usize) > MAX_SOCIAL_GRAPH_BYTES {
+        return 0;
+    }
+    let Ok(data) = env.convert_byte_array(&bytes) else {
+        return 0;
+    };
+    let Ok(graph) = SocialGraph::from_binary(&root, &data) else {
+        return 0;
+    };
+    let Ok(mut guard) = social_graph().lock() else {
+        return 0;
+    };
+    *guard = Some(graph);
+    1
 }
 
 #[unsafe(no_mangle)]
