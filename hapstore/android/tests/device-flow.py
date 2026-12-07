@@ -151,7 +151,7 @@ passed("user canceled OS installation")
 tap("Install", pkg=manager)
 system_button("Install")
 assert_version(1)
-wait("Managed by Hapstore")
+wait("Managed by Iris App Store")
 expected_publisher = saved_binding()["publisher"]
 passed("user confirmed installation and publisher binding")
 
@@ -189,12 +189,12 @@ wait(name, pkg=manager)
 normal_screen()
 shot("android-installed")
 tap("Hapstore Fixture", pkg=manager)
-tap("Remove from this profile")
+tap("Uninstall")
 system_button("Cancel")
 assert_version(2)
-wait("Remove from this profile")
+wait("Uninstall")
 passed("user canceled removal")
-tap("Remove from this profile")
+tap("Uninstall")
 system_button("OK")
 assert_version(None)
 passed("confirmed removal through Android")
@@ -214,20 +214,20 @@ try:
     adb("shell", "am", "start", "-n", manager + "/to.iris.hapstore.MainActivity")
     tap("Installed", pkg=manager)
     tap(name, pkg=manager)
-    wait("Installed outside Hapstore", pkg=manager)
+    wait("Installed outside Iris App Store", pkg=manager)
     normal_screen()
     prior = saved_binding()  # May contain an inert receipt for the previously removed installation.
 
     def still_external():
         assert_version(1)
         assert installer_of_record() == fixture_store
-        wait("Installed outside Hapstore", pkg=manager)
+        wait("Installed outside Iris App Store", pkg=manager)
         binding = saved_binding()
         assert binding is None or binding == prior, "Unconfirmed update wrote a publisher binding"
 
     def review():
         tap("Review update", pkg=manager)
-        wait("Manage updates with Hapstore?", pkg=manager)
+        wait("Manage updates with Iris App Store?", pkg=manager)
         normal_screen()
 
     def find_version(number):
@@ -277,7 +277,7 @@ try:
     tap("Update and manage", pkg=manager)
     system_button("Update")
     assert_version(2)
-    wait("Managed by Hapstore", pkg=manager)
+    wait("Managed by Iris App Store", pkg=manager)
     binding = saved_binding()
     assert binding and binding != prior and binding["publisher"] == expected_publisher
     assert installer_of_record() == manager
@@ -326,7 +326,7 @@ if args.process_death:
     tap("Installed", pkg=manager)
     tap("Hapstore Fixture", pkg=manager)
     wait("Installed · 1.1", pkg=manager)
-    wait("Managed by Hapstore", pkg=manager)
+    wait("Managed by Iris App Store", pkg=manager)
     assert adb("shell", "pidof", manager) != old_pid
     passed("Android confirmation and publisher binding survive installer process death")
     adb("uninstall", package)

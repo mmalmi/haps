@@ -87,12 +87,29 @@ internal fun imgproxyAvatarUrl(src: String, edge: Int, proxyBase: String = Build
 }
 
 private object Artwork {
-    private val cache = object : LruCache<String, Bitmap>(12 * 1024 * 1024) {
+    private val cache = object : LruCache<String, Bitmap>(16 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
     }
     private val fetches = Semaphore(4)
     private val http = OkHttpClient.Builder().followRedirects(false)
         .callTimeout(8, TimeUnit.SECONDS).build()
+
+    fun peek(url: String?, edge: Int = 320): Bitmap? = url?.let { cache.get("$edge:$it") }
+
+    fun peekAvatar(url: String?, edge: Int = 128): Bitmap? = url?.let { cache.get("avatar:$edge:$it") }
+
+    fun peekInstalledIcon(packageId: String): Bitmap? = cache.get("pkg:$packageId")
+
+    suspend fun loadInstalledIcon(context: android.content.Context, packageId: String): Bitmap? {
+        val key = "pkg:$packageId"
+        cache.get(key)?.let { return it }
+        return runInterruptible(Dispatchers.IO) {
+            cache.get(key)?.let { return@runInterruptible it }
+            try { context.packageManager.getApplicationIcon(packageId).toBitmap(144, 144) }
+            catch (_: android.content.pm.PackageManager.NameNotFoundException) { null }
+                ?.also { cache.put(key, it) }
+        }
+    }
 
     suspend fun load(url: String, edge: Int = 320): Bitmap? {
         val key = "$edge:$url"
@@ -260,23 +277,28 @@ internal fun PublisherAvatar(
     social: SocialStatus?,
     ringColor: Color = MaterialTheme.colorScheme.surface,
 ) {
-    val bitmap by produceState<Bitmap?>(null, picture) {
-        value = if (picture != null) {
-            try { Artwork.loadAvatar(picture, 128) }
+    val cached = remember(picture) { Artwork.peekAvatar(picture, 128) }
+    val bitmap by produceState<Bitmap?>(cached, picture) {
+        if (value == null && picture != null) {
+            value = try { Artwork.loadAvatar(picture, 128) }
             catch (e: CancellationException) { throw e }
             catch (_: java.io.IOException) { null }
-        } else null
+        } else if (picture == null) {
+            value = null
+        }
     }
     val (start, end) = palette[Math.floorMod(pubkey.hashCode(), palette.size)]
     val badge = socialBadgeVisual(social)
     val badgeSize = (size * 0.46f).coerceIn(12.dp, 22.dp)
     Box(Modifier.size(size)) {
-        Box(
+        val art = bitmap
+        val bgModifier = if (art != null) {
             Modifier.size(size).clip(CircleShape)
-                .background(Brush.linearGradient(listOf(Color(start), Color(end)))),
-            contentAlignment = Alignment.Center,
-        ) {
-            val art = bitmap
+        } else {
+            Modifier.size(size).clip(CircleShape)
+                .background(Brush.linearGradient(listOf(Color(start), Color(end))))
+        }
+        Box(bgModifier, contentAlignment = Alignment.Center) {
             if (art != null) {
                 Image(art.asImageBitmap(), null, Modifier.size(size), contentScale = ContentScale.Crop)
             } else {
@@ -348,7 +370,9 @@ internal fun ListingScreenshots(name: String, images: List<String>) {
         Text("Screenshots", style = MaterialTheme.typography.titleMedium)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             itemsIndexed(images, key = { _, url -> url }) { index, url ->
-                val result by produceState<Result<Bitmap?>?>(null, url) {
+                val cached = remember(url) { Artwork.peek(url, 960) }
+                val result by produceState<Result<Bitmap?>?>(cached?.let { Result.success(it) }, url) {
+                    if (value != null) return@produceState
                     value = try { Result.success(Artwork.load(url, 960)) }
                     catch (e: CancellationException) { throw e }
                     catch (e: java.io.IOException) { Result.failure(e) }
@@ -365,11 +389,13 @@ internal fun ListingScreenshots(name: String, images: List<String>) {
                             }, contentScale = ContentScale.Crop)
                     }
                 } else {
-                    Box(Modifier.width(148.dp).height(224.dp).clip(RoundedCornerShape(12.dp))
+                    Box(Modifier.width(126.dp).height(224.dp).clip(RoundedCornerShape(12.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
-                        Text(if (result == null) "Loading…" else "Unavailable",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (result != null) {
+                            Text("Unavailable",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 }
             }
@@ -392,26 +418,35 @@ private val palette = listOf(
 @Composable
 internal fun AppIcon(name: String, id: String, url: String?, size: Dp, installed: Boolean = false) {
     val context = LocalContext.current
-    val bitmap by produceState<Bitmap?>(null, url, installed, id) {
-        value = null
-        if (installed) {
-            value = runInterruptible(Dispatchers.IO) {
-                try { context.packageManager.getApplicationIcon(id).toBitmap(144, 144) }
-                catch (_: android.content.pm.PackageManager.NameNotFoundException) { null }
-            }
-        }
+    val initial = remember(url, id, installed) {
+        Artwork.peek(url) ?: if (url == null && installed) Artwork.peekInstalledIcon(id) else null
+    }
+    var settled by remember(url, id, installed) { mutableStateOf(initial != null || (url == null && !installed)) }
+    val bitmap by produceState<Bitmap?>(initial, url, id, installed) {
         if (value == null && url != null) {
             value = try { Artwork.load(url) }
             catch (e: CancellationException) { throw e }
             catch (_: java.io.IOException) { null }
         }
+        if (value == null && installed) {
+            value = Artwork.loadInstalledIcon(context, id)
+        }
+        settled = true
     }
+    val art = bitmap
     val (start, end) = palette[Math.floorMod(id.hashCode(), palette.size)]
-    Box(Modifier.size(size).clip(RoundedCornerShape(24)).background(
-        Brush.linearGradient(listOf(Color(start), Color(end)))), contentAlignment = Alignment.Center) {
-        val art = bitmap
-        if (art != null) Image(art.asImageBitmap(), null, Modifier.size(size), contentScale = ContentScale.Crop)
-        else Text(name.take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Bold,
-            fontSize = (size.value * 0.43f).sp)
+    val boxModifier = when {
+        art != null -> Modifier.size(size).clip(RoundedCornerShape(24))
+        !settled -> Modifier.size(size).clip(RoundedCornerShape(24)).background(MaterialTheme.colorScheme.surfaceVariant)
+        else -> Modifier.size(size).clip(RoundedCornerShape(24))
+            .background(Brush.linearGradient(listOf(Color(start), Color(end))))
+    }
+    Box(boxModifier, contentAlignment = Alignment.Center) {
+        if (art != null) {
+            Image(art.asImageBitmap(), null, Modifier.size(size), contentScale = ContentScale.Crop)
+        } else if (settled) {
+            Text(name.take(1).uppercase(), color = Color.White, fontWeight = FontWeight.Bold,
+                fontSize = (size.value * 0.43f).sp)
+        }
     }
 }
