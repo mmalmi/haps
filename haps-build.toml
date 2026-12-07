@@ -3,7 +3,7 @@
 # https://haps.iris.to
 [package]
 name = "haps"
-version = "0.1.30"
+version = "0.1.31"
 target = "host"
 description = "Hashtree Package System"
 
