@@ -3,29 +3,29 @@
   "root": "4523be58d395b1b196a9b8c82b038b6895cb02b683d0c253a955068dba1facd0",
   "source": {
     "tree": "htree://npub1yscmnnadrmvape0mvgzfx9uyl267klnhzy8znsr6ysl8wtxngpqsnx6dm0/social-graph",
-    "eventId": "f2394b8df7fec4f2ed05c527a4b1f8ad6ad386eb371f81cbee844b26e7c2f7b5",
-    "directoryHash": "797831e5645b96e0aded64f1a92724757b73806f543e0e406c7f09200a505994",
+    "eventId": "d6f84ad02cd043de7c902c6642fc060d3eb29aeb003a9454e81f4e01f5a4d3ee",
+    "directoryHash": "abb85c973af290eef1e378ba8bb2304ee2e74d417da37c871ce85ecb125949ff",
     "file": "mobile.bin",
-    "generatedAt": 1796292007,
-    "graphCompletedAt": 1796292006
+    "generatedAt": 1796718597,
+    "graphCompletedAt": 1796718597
   },
   "snapshot": {
-    "sha256": "466d58a9d6ef2155539744666ed34dddec555afd4aec7b76addc401a80a8e519",
-    "bytes": 1419654,
-    "users": 25789,
-    "follows": 177627,
-    "mutes": 2373,
+    "sha256": "caa0e7febb7fd9940b0d8bfc7cec8364e81f2bdbed1b40d60c00242e50833a87",
+    "bytes": 1420536,
+    "users": 25806,
+    "follows": 177710,
+    "mutes": 2290,
     "sizeByDistance": {
       "0": 1,
-      "1": 411,
-      "2": 21016,
-      "3": 4361
+      "1": 412,
+      "2": 21051,
+      "3": 4342
     },
-    "revisions": 2280,
-    "completeRevisions": 1912,
+    "revisions": 2292,
+    "completeRevisions": 1922,
     "rootFollow": {
-      "id": "94be19cc87fe8a410d803a9431f100c33d6124a9e3e74a9edd7c32f206ecc810",
-      "created_at": 1795097131,
+      "id": "bff73422a87ec8028b7b6140ebc409c0eec4a5a4907a8b7062819ee4a58ec42f",
+      "created_at": 1796505281,
       "complete": true
     },
     "rootMute": {
