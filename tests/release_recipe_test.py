@@ -269,6 +269,33 @@ class ReleaseRecipeTest(unittest.TestCase):
         rust_ver = json.loads((ROOT / 'scripts/build-inputs.json').read_text())['rust']['version']
         self.assertIn(f'haps-pinned-{rust_ver}-x86_64-unknown-linux-gnu/bin', script)
 
+    def test_local_release_ssh_cleans_remote_staging_dir_even_on_scp_failure(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('local_release', ROOT / 'scripts/local-release.py')
+        local_release = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(local_release)
+        captured = []
+
+        def fake_run(cmd, **kw):
+            captured.append(cmd)
+            if cmd[0] == 'scp':
+                raise RuntimeError('scp failed')
+
+        with patch.object(local_release, 'run_checked', side_effect=fake_run):
+            with self.assertRaises(RuntimeError):
+                local_release.build_linux_target_ssh(
+                    'ubuntu-dev', 'x86_64-unknown-linux-gnu', 'v0.1.33', 'a' * 40, Path('/tmp/out'),
+                )
+        self.assertEqual(captured[-1], ['ssh', 'ubuntu-dev', 'rm -rf /tmp/haps-release-v0.1.33-x86_64-unknown-linux-gnu'])
+
+        captured.clear()
+        with patch.object(local_release, 'run_checked', side_effect=fake_run):
+            with self.assertRaises(RuntimeError):
+                local_release.build_windows_target_ssh(
+                    'win11-dev', 'x86_64-pc-windows-msvc', 'v0.1.33', 'a' * 40, Path('/tmp/out'),
+                )
+        self.assertIn('Remove-Item -Recurse -Force $work', captured[-1][-1])
+
 
 if __name__ == '__main__':
     unittest.main()

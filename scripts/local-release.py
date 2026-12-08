@@ -129,10 +129,13 @@ def build_linux_target_ssh(host, target, tag, commit, output, dry_run=False):
         f'cp "$HOME/.cache/haps-release-target/{target}/release/haps" target/{shlex.quote(target)}/release/haps; '
         f'python3 scripts/release.py package --tag {shlex.quote(tag)} --target {shlex.quote(target)} --output dist'
     )
-    run_checked(['ssh', host, remote_script], dry_run=dry_run)
-    archive_name = f'haps-{tag}-{target}.tar.gz'
-    run_checked(['scp', f'{host}:{remote_repo}/dist/{archive_name}', str(output / archive_name)],
-                dry_run=dry_run)
+    try:
+        run_checked(['ssh', host, remote_script], dry_run=dry_run)
+        archive_name = f'haps-{tag}-{target}.tar.gz'
+        run_checked(['scp', f'{host}:{remote_repo}/dist/{archive_name}', str(output / archive_name)],
+                    dry_run=dry_run)
+    finally:
+        run_checked(['ssh', host, f'rm -rf {shlex.quote(remote_repo)}'], dry_run=dry_run)
 
 
 def build_windows_target_ssh(host, target, tag, commit, output, dry_run=False):
@@ -154,11 +157,19 @@ def build_windows_target_ssh(host, target, tag, commit, output, dry_run=False):
         f'cargo build --release --locked --target {target}; '
         f'python scripts/release.py package --tag {tag} --target {target} --output dist'
     )
-    run_checked(['ssh', host, f'powershell -NoProfile -ExecutionPolicy Bypass -Command {shlex.quote(ps)}'],
-                dry_run=dry_run)
-    archive_name = f'haps-{tag}-{target}.zip'
-    run_checked(['scp', f'{host}:src/haps-release-{tag}/dist/{archive_name}', str(output / archive_name)],
-                dry_run=dry_run)
+    cleanup_ps = (
+        f'$work = Join-Path $HOME "src\\haps-release-{tag}"; '
+        f'if (Test-Path $work) {{ Remove-Item -Recurse -Force $work }}'
+    )
+    try:
+        run_checked(['ssh', host, f'powershell -NoProfile -ExecutionPolicy Bypass -Command {shlex.quote(ps)}'],
+                    dry_run=dry_run)
+        archive_name = f'haps-{tag}-{target}.zip'
+        run_checked(['scp', f'{host}:src/haps-release-{tag}/dist/{archive_name}', str(output / archive_name)],
+                    dry_run=dry_run)
+    finally:
+        run_checked(['ssh', host, f'powershell -NoProfile -ExecutionPolicy Bypass -Command {shlex.quote(cleanup_ps)}'],
+                    dry_run=dry_run)
 
 
 def main(argv=None):
