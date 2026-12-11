@@ -6,7 +6,7 @@
   import { catalog } from '../lib/catalog.svelte'
   import { imgproxy } from '../lib/imgproxy.svelte'
   import { displayName, npub } from '../lib/names.svelte'
-  import { router } from '../lib/router.svelte'
+  import { router, safeReturnPath } from '../lib/router.svelte'
   import { getSharedLoginBackupUrl, getSharedLoginOrigin } from '../lib/sharedLogin'
 
   let showSecret = $state(false)
@@ -41,8 +41,7 @@
 
   /** Return to the page the visitor came from. */
   function done() {
-    const from = router.url.searchParams.get('from')
-    router.navigate(from && from.startsWith('/') && !from.startsWith('//') ? from : '/')
+    router.navigate(safeReturnPath(router.url.searchParams.get('from'), window.location.origin))
   }
 
   async function run(action: () => Promise<boolean | void> | boolean | void) {

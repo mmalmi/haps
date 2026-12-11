@@ -47,6 +47,20 @@ export function parseRoute(pathname: string): Route {
   return { page: 'not-found' }
 }
 
+/** Resolve a same-origin post-login return path, rejecting off-origin or backslash-smuggled URLs. */
+export function safeReturnPath(from: string | null | undefined, origin: string): string {
+  if (!from || !from.startsWith('/') || from.startsWith('//') || from.startsWith('/\\')) {
+    return '/'
+  }
+  try {
+    const parsed = new URL(from, origin)
+    if (parsed.origin !== origin) return '/'
+    return parsed.pathname + parsed.search + parsed.hash
+  } catch {
+    return '/'
+  }
+}
+
 class Router {
   url = $state(new URL(typeof window !== 'undefined' ? window.location.href : 'https://appstore.iris.to/'))
   route = $derived(parseRoute(this.url.pathname))
@@ -68,6 +82,7 @@ class Router {
 
   navigate(href: string, { replace = false, keepScroll = false } = {}) {
     const next = new URL(href, window.location.href)
+    if (next.protocol !== 'https:' && next.protocol !== 'http:') return
     if (next.origin !== window.location.origin) {
       window.location.assign(next)
       return
