@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte'
+  import { MediaQuery } from 'svelte/reactivity'
   import Icon from '../components/Icon.svelte'
   import HapstoreDownload from '../components/HapstoreDownload.svelte'
   import StoreScreenshots from '../components/StoreScreenshots.svelte'
@@ -16,17 +17,14 @@
 
   void catalog.loadIndex()
 
-  let query = $state(router.url.searchParams.get('q') ?? '')
-  let searchInput = $state<HTMLInputElement>()
+  const narrow = new MediaQuery('max-width: 700px')
+  let previewOpen = $state(false)
+  const query = $derived(router.url.searchParams.get('q')?.trim() ?? '')
   const os = $derived((router.url.searchParams.get('os') ?? '') as OsFamily | '')
   const FILTERS = ['macOS', 'Linux', 'Windows', 'Android'] as const
   const android = $derived(!os || os === 'Android')
-  const filtering = $derived(Boolean(query.trim() || os))
+  const filtering = $derived(Boolean(query || os))
 
-  $effect(() => {
-    const value = query.trim()
-    if ((router.url.searchParams.get('q') ?? '') !== value) router.setParam('q', value || null)
-  })
   $effect(() => {
     if (android) zapstore.search(query)
   })
@@ -78,7 +76,7 @@
   const shown = $derived(presentation.ids.map((key) => byKey.get(key)).filter((item) => item !== undefined))
 
   $effect(() => {
-    const scope = `${os}\n${query.trim()}`
+    const scope = `${os}\n${query}`
     const keys = ranked.map((item) => item.key)
     const loading = settling
     untrack(() => presentation.update(scope, keys, loading))
@@ -92,42 +90,13 @@
   onDestroy(() => {
     presentation.destroy()
   })
-
-  function showUpdated() {
-    presentation.reveal()
-    if (list && list.getBoundingClientRect().top < 0) scrollTo({ top: scrollY + list.getBoundingClientRect().top - 100 })
-  }
-
-  let focusSearchOnKeyup = false
-
-  function onKeydown(event: KeyboardEvent) {
-    if (document.querySelector('dialog[open]')) return
-    const target = event.target as HTMLElement | null
-    const typing = target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
-    if (event.key === 'k' && (event.metaKey || event.ctrlKey)) {
-      event.preventDefault()
-      searchInput?.focus()
-      searchInput?.select()
-    } else if (event.key === '/' && !typing && !event.metaKey && !event.ctrlKey && !event.altKey) {
-      event.preventDefault()
-      focusSearchOnKeyup = true
-    }
-  }
-
-  function onKeyup(event: KeyboardEvent) {
-    if (focusSearchOnKeyup && event.key === '/') {
-      focusSearchOnKeyup = false
-      searchInput?.focus()
-      searchInput?.select()
-    }
-  }
 </script>
 
 <svelte:head>
   <title>Iris App Store — software without gatekeepers</title>
 </svelte:head>
 
-<svelte:window onscroll={presentation.viewportChanged} onresize={presentation.viewportChanged} onkeydown={onKeydown} onkeyup={onKeyup} />
+<svelte:window onscroll={presentation.viewportChanged} onresize={presentation.viewportChanged} />
 
 {#if !filtering}
   <section class="intro">
@@ -136,49 +105,47 @@
       <p class="lead">
         Get desktop and Android apps straight from their makers—no app store lock-in, with safety checks from people you trust.
       </p>
-      <HapstoreDownload />
-      <div class="intro-actions">
-        <a class="text-link" href="/faq">How it works</a>
-        <a class="text-link" href={HAPS_PUBLISH_URL} target="_blank" rel="noopener noreferrer">Publish <Icon name="external" size={12} /></a>
-      </div>
+      <HapstoreDownload>
+        {#snippet preview()}
+          {#if narrow.current}
+            <button class="preview" aria-label="Iris App Store screenshots" aria-expanded={previewOpen} onclick={() => previewOpen = !previewOpen}>
+              <Icon name="image" size={20} />
+            </button>
+          {/if}
+        {/snippet}
+        <div class="intro-actions">
+          <a class="text-link" href="/faq">How it works</a>
+          <a class="text-link" href={HAPS_PUBLISH_URL} target="_blank" rel="noopener noreferrer">Publish <Icon name="external" size={12} /></a>
+        </div>
+      </HapstoreDownload>
     </div>
-    <StoreScreenshots />
+    {#if !narrow.current || previewOpen}
+      <StoreScreenshots />
+    {/if}
   </section>
 {:else}
   <h1 class="visually-hidden">Apps</h1>
 {/if}
 
-<section class="controls">
-  <label class="search">
-    <Icon name="search" size={18} />
-    <span class="visually-hidden">Search apps</span>
-    <input
-      bind:this={searchInput}
-      type="search"
-      bind:value={query}
-      placeholder="Search apps"
-      autocomplete="off"
-      spellcheck="false"
-    />
-    <kbd class="kbd" aria-hidden="true">⌘K</kbd>
-  </label>
-  <div class="filters" role="group" aria-label="Platform">
-    <button class="filter" aria-pressed={!os} onclick={() => router.setParam('os', null)}>All</button>
-    {#each FILTERS as family (family)}
-      <button class="filter" aria-pressed={os === family} onclick={() => router.setParam('os', os === family ? null : family)}>
-        <Icon name={PLATFORM_ICON[family]} size={14} />{family}
-      </button>
-    {/each}
-  </div>
-</section>
-
 <section>
-  <p class="summary muted" role="status">
-    {#if !presentation.painted || (!shown.length && settling)}Loading…{:else}{shown.length} {shown.length === 1 ? 'app' : 'apps'}{/if}
-  </p>
-  {#if presentation.pending}
-    <button class="updated" onclick={showUpdated}>Show updated list</button>
-  {/if}
+  <div class="controls">
+    <div class="heading">
+      <h2 class="summary">
+        <span role="status">{#if !presentation.painted || (!shown.length && settling)}Loading…{:else}{shown.length} {shown.length === 1 ? 'app' : 'apps'}{/if}</span>
+      </h2>
+      {#if presentation.pending}
+        <button class="updated" onclick={() => presentation.reveal()}>Show updated list</button>
+      {/if}
+    </div>
+    <div class="filters" role="group" aria-label="Platform">
+      <button class="filter" aria-pressed={!os} onclick={() => router.setParam('os', null)}>All</button>
+      {#each FILTERS as family (family)}
+        <button class="filter" aria-pressed={os === family} onclick={() => router.setParam('os', os === family ? null : family)}>
+          <Icon name={PLATFORM_ICON[family]} size={14} />{family}
+        </button>
+      {/each}
+    </div>
+  </div>
   <div class="list" bind:this={list}>
     {#each shown as item (item.key)}
       <PackageCard {item} sameName={item.source === 'haps' ? (byName.get(item.name) ?? 1) - 1 : 0} />
@@ -200,136 +167,160 @@
     grid-template-columns: minmax(0, 1fr) minmax(0, .9fr);
     gap: clamp(24px, 5vw, 64px);
     align-items: center;
-    padding: 26px 0 25px;
-  }
-  @media (max-width: 760px) {
-    .intro { grid-template-columns: minmax(0, 1fr); padding: 18px 0 12px; }
+    padding: 40px 0 24px;
   }
   .intro h1 {
-    margin: 0 0 10px;
-    font-size: clamp(32px, 5vw, 48px);
-    letter-spacing: -1.5px;
-    line-height: 1.06;
-    font-weight: 700;
+    margin: 0;
+    font-size: clamp(42px, 5.4vw, 62px);
+    letter-spacing: -.03em;
+    word-spacing: .045em;
+    line-height: 1.04;
+    font-weight: 650;
   }
   .intro h1 em {
-    font-style: italic;
-    font-weight: 500;
+    display: block;
+    font-family: Georgia, 'Times New Roman', serif;
+    font-weight: 400;
+    font-size: 1.12em;
+    letter-spacing: -.045em;
     color: var(--accent);
   }
   .lead {
-    margin: 0 0 18px;
-    font-size: 16px;
-    color: var(--text-muted);
-    max-width: 58ch;
+    margin: 18px 0 24px;
+    font-size: clamp(16px, 1.6vw, 18px);
+    color: var(--text-secondary);
+    max-width: 46ch;
+    line-height: 1.5;
+    text-wrap: balance;
   }
   .intro-actions {
     display: flex;
-    align-items: center;
-    gap: 10px;
-    flex-wrap: wrap;
+    gap: 20px;
+    width: 100%;
   }
   .text-link {
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    padding: 8px 0;
-    font-size: 13px;
+    padding: 10px 0;
+    font-size: 14px;
     color: var(--text-muted);
   }
-  .text-link:hover {
+  .text-link:hover { color: var(--accent); }
+  .preview {
+    display: grid;
+    place-items: center;
+    width: 46px;
+    height: 46px;
+    border: 1px solid var(--control-border);
+    border-radius: 12px;
+    color: var(--text);
+    background: var(--control-bg);
+  }
+  .preview[aria-expanded='true'] {
+    border-color: var(--accent);
     color: var(--accent);
+  }
+  .controls, .heading, .filters, .filter {
+    display: flex;
+    align-items: center;
   }
   .controls {
-    padding: 20px 0 14px;
-    max-width: 720px;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 16px;
+    padding: 28px 0 16px;
   }
-  .search {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    border: 1px solid var(--control-border);
-    background: var(--control-bg);
-    border-radius: 10px;
-    padding: 0 12px 0 14px;
-    color: var(--text-muted);
-  }
-  .search:focus-within {
-    border-color: var(--accent);
-  }
-  .search input {
-    border: 0;
-    background: transparent;
-    padding: 12px 0;
-    outline: none;
-    font-size: 16px;
-  }
-  .kbd {
-    flex: 0 0 auto;
-    font: 11px var(--mono);
-    color: var(--text-muted);
-    border: 1px solid var(--line);
-    border-radius: 5px;
-    padding: 2px 6px;
+  .heading { gap: 18px; min-height: 34px; }
+  .summary {
+    margin: 0;
+    font-size: 25px;
+    letter-spacing: -.025em;
+    font-weight: 640;
+    font-variant-numeric: tabular-nums;
   }
   .filters {
-    display: flex;
-    gap: 8px;
+    gap: 4px;
     flex-wrap: wrap;
-    margin-top: 14px;
   }
   .filter {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    border: 1px solid var(--line);
+    justify-content: center;
+    gap: 6px;
+    min-width: 40px;
+    min-height: 40px;
+    padding-inline: 14px;
+    border: 0;
+    border-radius: 10px;
     background: transparent;
     color: var(--text-muted);
-    border-radius: 999px;
-    padding: 5px 13px;
-    font-size: 13px;
+    font-size: 14px;
+    font-weight: 540;
+  }
+  .filter:hover {
+    color: var(--text);
+    background: var(--control-hover);
   }
   .filter[aria-pressed='true'] {
-    border-color: var(--accent);
-    color: var(--accent);
+    background: var(--accent);
+    color: var(--accent-contrast);
   }
-  @media (max-width: 440px) {
-    .filters { gap: 4px; }
-    .filter { min-height: 34px; padding-inline: 6px; font-size: 12px; }
+  .list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: clamp(28px, 4vw, 40px);
   }
-  .summary {
-    font-size: 13px;
-    margin: 10px 0 6px;
+  @media (max-width: 930px) {
+    .intro-actions { display: contents; }
+  }
+  @media (max-width: 820px) {
+    .list { grid-template-columns: minmax(0, 1fr); }
+    .controls { gap: 12px; }
+    .heading { width: 100%; }
+    .filters { width: 100%; justify-content: space-between; }
+  }
+  @media (max-width: 700px) {
+    .intro {
+      grid-template-columns: minmax(0, 1fr);
+      padding: 24px 0 0;
+      gap: 12px;
+      text-align: center;
+    }
+    .intro h1 { font-size: clamp(38px, 10.8vw, 50px); }
+    .lead { margin: 14px auto 20px; }
+    .controls { padding: 20px 0 10px; gap: 8px; }
+    .summary { font-size: 22px; }
+  }
+  @media (max-width: 520px) {
+    .filters { gap: 2px; }
+    .filter {
+      flex: 1 0 auto;
+      gap: 4px;
+      padding-inline: 3px;
+      font-size: 13px;
+    }
+  }
+  @media (max-width: 374px) {
+    .filter :global(svg) { display: none; }
+    .text-link { font-size: 13px; }
   }
   .empty {
     padding: 30px 0;
     color: var(--text-muted);
   }
   .updated {
-    position: fixed;
-    z-index: 5;
-    bottom: max(20px, env(safe-area-inset-bottom));
-    left: 50%;
-    transform: translateX(-50%);
-    border: 1px solid var(--accent);
-    background: var(--surface);
+    margin-left: auto;
+    border: 0;
+    background: transparent;
     color: var(--accent);
-    border-radius: 999px;
-    padding: 7px 16px;
+    padding: 8px 0;
     font-size: 13px;
-    font-weight: 600;
-    box-shadow: 0 6px 24px rgb(0 0 0 / 0.35);
   }
+  .updated:hover { text-decoration: underline; }
   .more {
     display: block;
     margin: 8px auto 32px;
   }
   .small {
     font-size: 13px;
-  }
-  @media (max-width: 640px) {
-    .kbd {
-      display: none;
-    }
   }
 </style>

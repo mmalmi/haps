@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { onMount, onDestroy } from 'svelte'
+  import { onMount, onDestroy, type Snippet } from 'svelte'
   import Icon from './Icon.svelte'
   import { downloadDevice, downloadDeviceOnClick, type DownloadPlatform } from '../lib/download-device'
   import type { HapstoreDownload } from '../lib/hapstore-downloads'
   import type { DownloadProgress } from '../lib/release-files'
 
+  let { children, preview }: { children?: Snippet; preview?: Snippet } = $props()
   const platforms: DownloadPlatform[] = ['macOS', 'Windows', 'Linux', 'Android']
   let dialog: HTMLDialogElement
   let platform = $state<DownloadPlatform>()
@@ -89,10 +90,12 @@
     <Icon name="download" size={18} />
     Get Iris App Store{platform ? ' for ' + title(platform) : ''}
   </button>
-  {#if platform}<button class="alternatives" onclick={() => open(true)}>All downloads</button>{/if}
+  {@render preview?.()}
+  {#if platform}<button class="alternatives" onclick={() => open(true)}>All downloads <Icon name="chevron" size={16} /></button>{/if}
+  {@render children?.()}
 </div>
 
-<dialog bind:this={dialog} onclose={() => { if (!dialog.open) request?.abort() }} aria-labelledby="hapstore-download-title">
+<dialog bind:this={dialog} onclose={(event) => { if (!event.currentTarget.open) request?.abort() }} aria-labelledby="hapstore-download-title">
   <div class="sheet">
     <img class="mark" src="/mark.svg" alt="" width="42" height="42" />
     <h2 id="hapstore-download-title">Download Iris App Store</h2>
@@ -139,9 +142,22 @@
 
 <style>
   .buttons, .editions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
-  .buttons .primary { padding: 11px 17px; font-size: 15px; }
-  .alternatives { padding: 8px 0; color: var(--text); background: transparent; border: 0; text-decoration: underline; text-underline-offset: 4px; }
+  .buttons { row-gap: 4px; }
+  .buttons .primary { justify-content: center; padding: 14px 20px; font-size: 16px; font-weight: 600; border-radius: 12px; }
+  .alternatives { padding: 10px 0; color: var(--text); background: transparent; border: 0; font-size: 14px; }
   .alternatives:hover { color: var(--accent); }
+  @media (max-width: 930px) {
+    .buttons .primary { width: 100%; font-size: 15px; padding: 13px 15px; }
+    .buttons .alternatives { color: var(--text-muted); }
+  }
+  @media (max-width: 700px) {
+    .buttons { justify-content: center; max-width: 390px; margin-inline: auto; gap: 4px 12px; }
+    .buttons .primary { flex: 1 0 calc(100% - 58px); padding-inline: 6px; }
+  }
+  @media (max-width: 374px) {
+    .buttons .primary { font-size: 14px; }
+    .buttons .alternatives { font-size: 13px; }
+  }
   dialog { width: min(440px, calc(100% - 32px)); max-height: 85dvh; overflow-y: auto; padding: 0; border: 1px solid var(--control-border); border-radius: 20px; background: var(--surface); color: var(--text); }
   dialog::backdrop { background: rgb(0 0 0 / 70%); }
   .sheet { padding: 26px; }

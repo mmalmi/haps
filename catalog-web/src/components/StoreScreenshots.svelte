@@ -195,11 +195,24 @@
 <style>
   .screenshots {
     min-width: 0;
+    position: relative;
+    isolation: isolate;
+    padding-inline: 5%;
+  }
+  .screenshots::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: -18% -30px -8% -18%;
+    background:
+      radial-gradient(ellipse at 75% 32%, #8865ed66, transparent 56%),
+      radial-gradient(ellipse at 30% 54%, #ff70b855, transparent 62%);
+    mask-image: radial-gradient(ellipse, black 44%, transparent 71%);
   }
   .viewport {
     overflow: hidden;
     border-radius: 10px;
-    filter: drop-shadow(0 20px 32px rgb(0 0 0 / 28%));
+    box-shadow: 0 14px 28px rgb(0 0 0 / 28%);
     touch-action: pan-y pinch-zoom;
     user-select: none;
     cursor: grab;
@@ -225,18 +238,20 @@
   }
   .choices {
     display: flex;
-    justify-content: center;
-    gap: 4px;
-    margin-top: 10px;
+    width: fit-content;
+    margin: 16px auto 0;
+    border-radius: 10px;
+    padding: 3px;
+    background: var(--surface);
   }
   button {
-    padding: 6px 12px;
+    padding: 7px 14px;
     border: 0;
     border-radius: 6px;
     background: transparent;
     color: var(--text-muted);
     font: inherit;
-    font-size: 0.875rem;
+    font-size: 13px;
     cursor: pointer;
   }
   button:hover,
@@ -244,7 +259,11 @@
     color: var(--text);
   }
   button[aria-pressed='true'] {
-    background: var(--surface);
+    background: var(--control-hover);
+  }
+  @media (max-width: 700px) {
+    .screenshots { padding-inline: 0; }
+    .screenshots::before { display: none; }
   }
   @media (prefers-reduced-motion: reduce) {
     .slides {

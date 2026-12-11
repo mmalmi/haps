@@ -29,4 +29,11 @@
     gap: 5px;
     white-space: nowrap;
   }
+  /* Let targets wrap alongside the version on each app listing. */
+  .compact { display: contents; }
+  .compact .platform {
+    gap: 4px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 </style>

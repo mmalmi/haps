@@ -1,5 +1,6 @@
 <script lang="ts">
   import Avatar from '@iris/svelte-ui/Avatar.svelte'
+  import CatalogSearch from './CatalogSearch.svelte'
   import Icon from './Icon.svelte'
   import { accounts } from '../lib/accounts.svelte'
   import { catalog } from '../lib/catalog.svelte'
@@ -20,9 +21,12 @@
 
 <header class="wrap header">
   <a class="brand" href="/" aria-label="Iris App Store home">
-    <img src="/mark.svg" width="30" height="30" alt="" />
+    <img src="/mark.svg" width="36" height="36" alt="" />
     <span>Iris</span><span class="brand-sub">App Store</span>
   </a>
+  {#if router.route.page === 'home'}
+    <CatalogSearch />
+  {/if}
   <nav aria-label="Main">
     <a class="get" href="/faq">FAQ</a>
     <a class="get" href={INSTALL_PATH}>CLI</a>
@@ -41,33 +45,35 @@
 
 <style>
   .header {
-    height: 84px;
+    min-height: 84px;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 16px;
+    gap: 20px;
   }
   .brand {
     display: inline-flex;
     align-items: center;
-    gap: 9px;
-    font-size: 26px;
+    gap: 7px;
+    font-size: 24px;
+    white-space: nowrap;
     font-weight: 760;
-    letter-spacing: -1.1px;
+    letter-spacing: -.035em;
     color: var(--text);
   }
   .brand-sub {
     color: var(--accent);
     font-weight: 560;
-    letter-spacing: -0.6px;
+    letter-spacing: -.02em;
   }
   nav {
     display: flex;
     align-items: center;
-    gap: 22px;
-    font-size: 13px;
+    gap: 20px;
+    font-size: 14px;
   }
   .get {
+    padding-block: 10px;
     color: var(--text-muted);
   }
   .get:hover {
@@ -100,23 +106,42 @@
     align-items: center;
     gap: 7px;
   }
-  @media (max-width: 560px) {
+  @media (max-width: 960px) {
+    nav { gap: 12px; }
+  }
+  @media (max-width: 820px) {
     .header {
-      height: auto;
       min-height: 68px;
       flex-wrap: wrap;
+      gap: 10px;
       padding-block: 12px;
     }
+  }
+  @media (max-width: 490px) {
     .brand {
-      font-size: 23px;
-      white-space: nowrap;
+      gap: 6px;
+      font-size: 20px;
     }
     .brand img {
-      width: 26px;
-      height: 26px;
+      width: 30px;
+      height: 30px;
     }
     nav {
-      gap: 14px;
+      gap: 10px;
+      font-size: 13px;
     }
+    .sign-in { padding: 9px 10px; font-size: 13px; }
+    .sign-in :global(svg) { display: none; }
+  }
+  @media (max-width: 389px) {
+    .brand { font-size: 18px; gap: 5px; }
+    nav { gap: 7px; }
+    .sign-in { padding-inline: 7px; }
+  }
+  @media (max-width: 350px) {
+    .header { padding-inline: 12px; }
+    .brand { font-size: 16px; gap: 4px; }
+    .brand img { width: 26px; height: 26px; }
+    nav { gap: 5px; }
   }
 </style>
