@@ -264,16 +264,10 @@
     background: var(--accent);
     color: var(--accent-contrast);
   }
-  .list {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    column-gap: clamp(28px, 4vw, 40px);
-  }
   @media (max-width: 930px) {
     .intro-actions { display: contents; }
   }
   @media (max-width: 820px) {
-    .list { grid-template-columns: minmax(0, 1fr); }
     .controls { gap: 12px; }
     .heading { width: 100%; }
     .filters { width: 100%; justify-content: space-between; }

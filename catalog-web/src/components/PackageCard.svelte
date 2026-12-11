@@ -35,7 +35,7 @@
     position: relative;
     display: flex;
     gap: 15px;
-    padding: 22px 0;
+    padding: 18px 0;
     border-top: 1px solid var(--line);
   }
   .body {
@@ -87,7 +87,7 @@
   .meta {
     display: flex;
     align-items: center;
-    gap: 6px 10px;
+    gap: 6px 16px;
     flex-wrap: wrap;
     margin-bottom: 10px;
   }
@@ -113,7 +113,8 @@
     color: var(--text-muted);
   }
   @media (max-width: 520px) {
-    .card { padding: 18px 0; gap: 12px; }
+    .card { gap: 12px; }
+    .meta { column-gap: 10px; }
     .head-row { gap: 6px; }
     h3 { font-size: 17px; }
   }
