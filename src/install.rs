@@ -324,6 +324,145 @@ impl Installation {
     }
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LocalPublishConfig {
+    pub publisher: Option<nostr::PublicKey>,
+    pub catalog: Option<String>,
+}
+
+fn find_git_config_path(start: &Path) -> Option<PathBuf> {
+    let mut current = start.canonicalize().ok()?;
+    loop {
+        let dot_git = current.join(".git");
+        if dot_git.is_dir() {
+            let config = dot_git.join("config");
+            return config.is_file().then_some(config);
+        }
+        if dot_git.is_file() {
+            let text = fs::read_to_string(&dot_git).ok()?;
+            let raw = text.trim().strip_prefix("gitdir:")?.trim();
+            let git_dir = if Path::new(raw).is_absolute() {
+                PathBuf::from(raw)
+            } else {
+                current.join(raw)
+            };
+            let config = git_dir.join("config");
+            if config.is_file() {
+                return Some(config);
+            }
+            if let Ok(common) = fs::read_to_string(git_dir.join("commondir")) {
+                let common = common.trim();
+                let common_dir = if Path::new(common).is_absolute() {
+                    PathBuf::from(common)
+                } else {
+                    git_dir.join(common)
+                };
+                let common_config = common_dir.join("config");
+                if common_config.is_file() {
+                    return Some(common_config);
+                }
+            }
+            return None;
+        }
+        if !current.pop() {
+            return None;
+        }
+    }
+}
+
+fn read_git_config_file_value(path: &Path, section: &str, key: &str) -> Option<String> {
+    let content = fs::read_to_string(path).ok()?;
+    let mut in_section = false;
+    let mut found = None;
+    for raw_line in content.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            let header = line[1..line.len() - 1].trim();
+            in_section = header.eq_ignore_ascii_case(section);
+            continue;
+        }
+        if !in_section {
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
+        if !k.trim().eq_ignore_ascii_case(key) {
+            continue;
+        }
+        let mut value = v.trim();
+        if let Some(unquoted) = value.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+            value = unquoted;
+        } else if let Some((before, _)) = value.split_once(['#', ';']) {
+            value = before.trim();
+        }
+        if !value.is_empty() {
+            found = Some(value.to_string());
+        }
+    }
+    found
+}
+
+fn read_local_git_config(directory: &Path, key: &str) -> Option<String> {
+    match std::process::Command::new("git")
+        .arg("-C")
+        .arg(directory)
+        .args(["config", "--local", "--get", key])
+        .output()
+    {
+        Ok(output) => {
+            if !output.status.success() {
+                return None;
+            }
+            let value = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            (!value.is_empty()).then_some(value)
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            let (section, field) = key.split_once('.')?;
+            let config = find_git_config_path(directory)?;
+            read_git_config_file_value(&config, section, field)
+        }
+        Err(_) => None,
+    }
+}
+
+/// Read local-only per-checkout publishing settings from `.git/config`
+/// (`haps.publisher`, `haps.catalog`), never from tracked repository files.
+pub fn load_local_publish_config_in(directory: &Path) -> Result<LocalPublishConfig> {
+    let publisher = match read_local_git_config(directory, "haps.publisher") {
+        Some(raw) => {
+            ensure!(
+                !raw.to_ascii_lowercase().starts_with("nsec1"),
+                "git config haps.publisher must be a public key (npub1... or 64-char hex), never a secret key"
+            );
+            Some(
+                nostr::PublicKey::parse(&raw)
+                    .context("invalid public key in git config haps.publisher")?,
+            )
+        }
+        None => None,
+    };
+    let catalog = match read_local_git_config(directory, "haps.catalog") {
+        Some(raw) => {
+            safe_name(&raw).context("invalid catalog name in git config haps.catalog")?;
+            Some(raw)
+        }
+        None => None,
+    };
+    Ok(LocalPublishConfig { publisher, catalog })
+}
+
+pub fn load_local_publish_config(manifest_path: &Path) -> Result<LocalPublishConfig> {
+    let directory = manifest_path
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    load_local_publish_config_in(directory)
+}
+
 pub fn ensure_public_key(value: &str) -> Result<String> {
     Ok(nostr::PublicKey::parse(value)?.to_hex())
 }

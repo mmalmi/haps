@@ -481,9 +481,8 @@ satisfy a policy requiring additional independent reviewers. Installed local bui
 are available in the local build catalog. Repeat source installation from the
 original publisher/package to build a newer upstream release.
 
-A Haps-enabled repository normally has **one `haps.toml`**, with `[package]`,
-an optional `[build]` section, and an optional `[publish]` section (`publisher`
-public key and default `catalog`, ignored by source builds and audits). Root-level package fields are also accepted. Use
+A Haps-enabled repository normally has **one `haps.toml`**, with `[package]` and
+an optional `[build]` section. Root-level package fields are also accepted. Use
 `[targets."TRIPLE".package]` and `[targets."TRIPLE".build]` for platform overrides;
 each override replaces that package/build field, including whole command/artifact
 maps. Additional packages in the same repository use `[packages.NAME.package]`,

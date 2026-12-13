@@ -4,70 +4,13 @@ use crate::model::PackageSpec;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct PublishConfig {
-    /// Expected public Nostr publisher key (`npub1...` or 64-char hex). Never a secret key.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub publisher: Option<String>,
-    /// Default managed catalog name for `haps add` when `--catalog` is omitted.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub catalog: Option<String>,
-}
-
-impl PublishConfig {
-    pub fn publisher_key(&self) -> Result<Option<nostr::PublicKey>> {
-        let Some(raw) = self.publisher.as_deref() else {
-            return Ok(None);
-        };
-        let trimmed = raw.trim();
-        ensure!(!trimmed.is_empty(), "publish.publisher cannot be empty");
-        ensure!(
-            !trimmed.to_ascii_lowercase().starts_with("nsec1"),
-            "publish.publisher must be a public key (npub1... or 64-char hex), never a secret key"
-        );
-        Ok(Some(
-            nostr::PublicKey::parse(trimmed).context("invalid publish.publisher public key")?,
-        ))
-    }
-
-    pub fn validate(&self) -> Result<()> {
-        self.publisher_key()?;
-        if let Some(catalog) = &self.catalog {
-            crate::model::safe_name(catalog)?;
-        }
-        Ok(())
-    }
-
-    fn merge_override(base: Option<Self>, child: Option<Self>) -> Option<Self> {
-        match (base, child) {
-            (None, None) => None,
-            (Some(base), None) => Some(base),
-            (None, Some(child)) => Some(child),
-            (Some(base), Some(child)) => Some(Self {
-                publisher: child.publisher.or(base.publisher),
-                catalog: child.catalog.or(base.catalog),
-            }),
-        }
-    }
-}
-
 #[derive(Debug, Serialize)]
 pub struct Manifest {
     pub package: PackageSpec,
     pub build: Option<Steps>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub publish: Option<PublishConfig>,
 }
 
 impl Manifest {
-    pub fn publisher_key(&self) -> Result<Option<nostr::PublicKey>> {
-        self.publish
-            .as_ref()
-            .and_then(|publish| publish.publisher_key().transpose())
-            .transpose()
-    }
-
     pub fn parse(text: &str) -> Result<Self> {
         Self::for_target(text, crate::model::target())
     }
@@ -78,12 +21,7 @@ impl Manifest {
 
     pub fn select(text: &str, target: &str, package: Option<&str>) -> Result<Self> {
         let mut document: toml::Table = toml::from_str(text)?;
-        let root_publish = document
-            .remove("publish")
-            .map(PublishConfig::deserialize)
-            .transpose()?;
         let packages = document.remove("packages");
-        let mut selected_publish = None;
         if let Some(name) = package {
             let default = document
                 .get("package")
@@ -97,15 +35,7 @@ impl Manifest {
                     .and_then(|p| p.as_table())
                     .with_context(|| format!("source manifest has no package named {name}"))?
                     .clone();
-                selected_publish = document
-                    .remove("publish")
-                    .map(PublishConfig::deserialize)
-                    .transpose()?;
             }
-        }
-        let publish = PublishConfig::merge_override(root_publish, selected_publish);
-        if let Some(publish) = &publish {
-            publish.validate()?;
         }
         if let Some(targets) = document.remove("targets") {
             let targets = targets.as_table().context("targets must be a table")?;
@@ -180,11 +110,7 @@ impl Manifest {
                 .map(|(destination, path)| (expand(destination), expand(path)))
                 .collect();
         }
-        Ok(Self {
-            package,
-            build,
-            publish,
-        })
+        Ok(Self { package, build })
     }
 
     pub fn recipe(self) -> Result<Recipe> {
@@ -247,119 +173,5 @@ artifacts = { "cli{exe}" = "cli{exe}" }
         .unwrap();
         assert!(manifest.build.unwrap().unavailable.is_some());
         assert!(Manifest::parse(&format!("{text}unknown=true\n")).is_err());
-    }
-
-    #[test]
-    fn publish_section_validates_public_key_inherits_and_preserves_recipe_hash() {
-        use nostr::nips::nip19::ToBech32;
-
-        let keys = nostr::Keys::generate();
-        let npub = keys.public_key().to_bech32().unwrap();
-        let other_npub = nostr::Keys::generate().public_key().to_bech32().unwrap();
-        let nsec = keys.secret_key().to_bech32().unwrap();
-
-        let base = r#"
-[package]
-name = "game"
-version = "1.0.0"
-target = "host"
-description = "Fixture"
-commands = { game = "game{exe}" }
-[build]
-commands = [["cargo", "build"]]
-artifacts = { "game{exe}" = "target/game{exe}" }
-"#;
-        let with_publish =
-            format!("{base}\n[publish]\npublisher = \"{npub}\"\ncatalog = \"iris-games\"\n");
-        let plain_manifest = Manifest::for_target(base, "x86_64-unknown-linux-gnu").unwrap();
-        let pub_manifest = Manifest::for_target(&with_publish, "x86_64-unknown-linux-gnu").unwrap();
-        assert_eq!(
-            pub_manifest.publisher_key().unwrap(),
-            Some(keys.public_key())
-        );
-        assert_eq!(
-            pub_manifest
-                .publish
-                .as_ref()
-                .and_then(|p| p.catalog.as_deref()),
-            Some("iris-games")
-        );
-        // Recipe hash and PackageSpec must stay byte-identical when [publish] is added.
-        assert_eq!(plain_manifest.package, pub_manifest.package);
-        assert_eq!(
-            crate::audit::recipe_sha256(&plain_manifest.recipe().unwrap()).unwrap(),
-            crate::audit::recipe_sha256(&pub_manifest.recipe().unwrap()).unwrap()
-        );
-
-        // Multi-package inheritance and per-package override.
-        let multi = format!(
-            r#"
-[package]
-name = "main"
-version = "1.0.0"
-target = "iris-game-v1"
-description = "Main"
-[publish]
-publisher = "{npub}"
-catalog = "games"
-[packages.other.package]
-name = "other"
-version = "1.0.0"
-target = "iris-game-v1"
-description = "Other"
-[packages.other.publish]
-catalog = "alt"
-[packages.third.package]
-name = "third"
-version = "1.0.0"
-target = "iris-game-v1"
-description = "Third"
-[packages.third.publish]
-publisher = "{other_npub}"
-"#
-        );
-        let inherited = Manifest::select(&multi, "iris-game-v1", Some("other")).unwrap();
-        assert_eq!(inherited.publisher_key().unwrap(), Some(keys.public_key()));
-        assert_eq!(
-            inherited
-                .publish
-                .as_ref()
-                .and_then(|p| p.catalog.as_deref()),
-            Some("alt")
-        );
-        let overridden = Manifest::select(&multi, "iris-game-v1", Some("third")).unwrap();
-        assert_eq!(
-            overridden
-                .publisher_key()
-                .unwrap()
-                .unwrap()
-                .to_bech32()
-                .unwrap(),
-            other_npub
-        );
-        assert_eq!(
-            overridden
-                .publish
-                .as_ref()
-                .and_then(|p| p.catalog.as_deref()),
-            Some("games")
-        );
-
-        // Secret keys and unsafe catalog names are rejected immediately.
-        let secret_err = Manifest::parse(&format!(
-            "name='hello'\nversion='1.0.0'\ntarget='iris-game-v1'\ndescription='x'\n[publish]\npublisher='{nsec}'\n"
-        ))
-        .unwrap_err()
-        .to_string();
-        assert!(
-            secret_err.contains("never a secret key"),
-            "unexpected error: {secret_err}"
-        );
-        assert!(
-            Manifest::parse(&format!(
-                "name='hello'\nversion='1.0.0'\ntarget='iris-game-v1'\ndescription='x'\n[publish]\npublisher='{npub}'\ncatalog='../escape'\n"
-            ))
-            .is_err()
-        );
     }
 }

@@ -253,7 +253,7 @@ async fn direct_head_cannot_change_publisher_release_or_platform() -> anyhow::Re
 }
 
 #[test]
-fn publish_config_matches_hashtree_keys_defaults_catalog_and_rejects_mismatches()
+fn local_git_publish_config_matches_hashtree_keys_defaults_catalog_and_rejects_mismatches()
 -> anyhow::Result<()> {
     use nostr::nips::nip19::ToBech32;
 
@@ -261,6 +261,15 @@ fn publish_config_matches_hashtree_keys_defaults_catalog_and_rejects_mismatches(
     let home = temp.path().join("home");
     let htree_dir = home.join("htree");
     fs::create_dir_all(&htree_dir)?;
+    let repo_dir = temp.path().join("repo");
+    fs::create_dir(&repo_dir)?;
+    assert!(
+        Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&repo_dir)
+            .status()?
+            .success()
+    );
     let payload = temp.path().join("payload");
     fs::create_dir(&payload)?;
     fs::write(payload.join("game.json"), b"{}")?;
@@ -269,15 +278,28 @@ fn publish_config_matches_hashtree_keys_defaults_catalog_and_rejects_mismatches(
     let games = Keys::generate();
     let other = Keys::generate();
     let games_npub = games.public_key().to_bech32()?;
+    let games_nsec = games.secret_key().to_bech32()?;
     let other_npub = other.public_key().to_bech32()?;
 
-    let manifest = temp.path().join("haps.toml");
+    // Tracked haps.toml stays publisher-neutral (no publisher key committed in repo files).
+    let manifest = repo_dir.join("haps.toml");
     fs::write(
         &manifest,
-        format!(
-            "name='voxel-demo'\nversion='1.0.0'\ntarget='iris-game-v1'\ndescription='Voxel demo'\n\n[publish]\npublisher='{games_npub}'\ncatalog='iris-games'\n"
-        ),
+        "name='voxel-demo'\nversion='1.0.0'\ntarget='iris-game-v1'\ndescription='Voxel demo'\n",
     )?;
+    let git_cfg = |dir: &Path, key: &str, value: &str| {
+        assert!(
+            Command::new("git")
+                .arg("-C")
+                .arg(dir)
+                .args(["config", "--local", key, value])
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    git_cfg(&repo_dir, "haps.publisher", &games_npub);
+    git_cfg(&repo_dir, "haps.catalog", "iris-games");
 
     // 1. Fails fast when no matching key exists and does NOT auto-create a random identity.key.
     let missing = cli(
@@ -291,23 +313,23 @@ fn publish_config_matches_hashtree_keys_defaults_catalog_and_rejects_mismatches(
     );
     assert!(
         !missing.status.success(),
-        "expected add to fail when pinned publisher key is unavailable"
+        "expected add to fail when local haps.publisher key is unavailable"
     );
     assert!(
         !home.join("identity.key").exists(),
-        "pinned publisher failure must not auto-generate a throwaway identity.key"
+        "local haps.publisher failure must not auto-generate a throwaway identity.key"
     );
 
     // 2. Multi-key ~/.hashtree/keys (personal first, games second, plus a public npub alias).
     let keys_content = format!(
         "# Shared keyring\n{} self\n{} iris-games\n{} bob\n",
         personal.secret_key().to_bech32()?,
-        games.secret_key().to_bech32()?,
+        games_nsec,
         other_npub,
     );
     fs::write(htree_dir.join("keys"), &keys_content)?;
 
-    // `haps add` automatically selects `games` key and defaults catalog to `iris-games`.
+    // `haps add` reads repo_dir/.git/config even when invoked from outside repo_dir.
     let added = ok(
         &home,
         &[
@@ -327,7 +349,7 @@ fn publish_config_matches_hashtree_keys_defaults_catalog_and_rejects_mismatches(
     let release = haps::model::Release::verify(events[0].clone())?;
     assert_eq!(release.event.pubkey, games.public_key());
 
-    // Explicit --catalog overrides [publish].catalog while still enforcing publisher key.
+    // Explicit --catalog overrides git config haps.catalog while still enforcing publisher key.
     ok(
         &home,
         &[
@@ -344,7 +366,7 @@ fn publish_config_matches_hashtree_keys_defaults_catalog_and_rejects_mismatches(
     assert_eq!(custom_events.len(), 1);
     assert_eq!(custom_events[0].pubkey, games.public_key());
 
-    // 3. `haps pack` rejects wrong explicit --key-file and accepts matching ~/.hashtree/keys or HAPS_KEY_FILE.
+    // 3. `haps pack` rejects wrong explicit --key-file and accepts matching ~/.hashtree/keys.
     let wrong_key = temp.path().join("wrong.key");
     fs::write(&wrong_key, personal.secret_key().to_bech32()?)?;
     let out = temp.path().join("packed");
@@ -389,14 +411,22 @@ fn publish_config_matches_hashtree_keys_defaults_catalog_and_rejects_mismatches(
     let packed_event: Event = serde_json::from_str(&packed_stdout)?;
     assert_eq!(packed_event.pubkey, games.public_key());
 
-    // 4. Packing a different publisher into the same catalog directory is rejected.
-    let other_manifest = temp.path().join("other.toml");
+    // 4. Packing a different configured publisher into the same catalog directory is rejected.
+    let other_repo = temp.path().join("other-repo");
+    fs::create_dir(&other_repo)?;
+    assert!(
+        Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&other_repo)
+            .status()?
+            .success()
+    );
+    let other_manifest = other_repo.join("haps.toml");
     fs::write(
         &other_manifest,
-        format!(
-            "name='voxel-other'\nversion='1.0.0'\ntarget='iris-game-v1'\ndescription='Other'\n\n[publish]\npublisher='{other_npub}'\n"
-        ),
+        "name='voxel-other'\nversion='1.0.0'\ntarget='iris-game-v1'\ndescription='Other'\n",
     )?;
+    git_cfg(&other_repo, "haps.publisher", &other_npub);
     let mismatch = cli(
         &home,
         &[
@@ -413,16 +443,44 @@ fn publish_config_matches_hashtree_keys_defaults_catalog_and_rejects_mismatches(
     assert!(!mismatch.status.success());
     assert!(
         String::from_utf8_lossy(&mismatch.stderr)
-            .contains("manifest publisher does not match existing catalog signer"),
+            .contains("configured publisher does not match existing catalog signer"),
         "unexpected stderr: {}",
         String::from_utf8_lossy(&mismatch.stderr)
     );
 
-    // 5. `haps manifest` emits the publish block only when configured.
-    let parsed_json: serde_json::Value =
-        serde_json::from_str(&ok(&home, &["manifest", manifest.to_str().unwrap()]))?;
-    assert_eq!(parsed_json["publish"]["publisher"], games_npub);
-    assert_eq!(parsed_json["publish"]["catalog"], "iris-games");
+    // 5. Reject secret keys in git config haps.publisher and unsafe catalog names in haps.catalog.
+    git_cfg(&other_repo, "haps.publisher", &games_nsec);
+    let bad_secret = cli(
+        &home,
+        &[
+            "pack",
+            other_manifest.to_str().unwrap(),
+            "--target",
+            "iris-game-v1",
+            "--payload",
+            payload.to_str().unwrap(),
+            "--out",
+            temp.path().join("unused").to_str().unwrap(),
+        ],
+    );
+    assert!(!bad_secret.status.success());
+    assert!(
+        String::from_utf8_lossy(&bad_secret.stderr).contains("never a secret key"),
+        "unexpected stderr: {}",
+        String::from_utf8_lossy(&bad_secret.stderr)
+    );
+    git_cfg(&other_repo, "haps.publisher", &games_npub);
+    git_cfg(&other_repo, "haps.catalog", "../escape");
+    let bad_catalog = cli(
+        &home,
+        &[
+            "add",
+            other_manifest.to_str().unwrap(),
+            "--payload",
+            payload.to_str().unwrap(),
+        ],
+    );
+    assert!(!bad_catalog.status.success());
 
     Ok(())
 }

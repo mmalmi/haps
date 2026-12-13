@@ -174,24 +174,26 @@ identity is created on the first staged `add` if none is configured. Keep that
 identity for subsequent releases. An identity configured with `identity use`
 contains only a public key and cannot sign releases.
 
-A repository's `haps.toml` can optionally declare its canonical public publisher
-key and default managed catalog in a `[publish]` section (never commit a secret
-key):
+Each checkout can optionally configure its own local publishing key and default
+managed catalog in `.git/config` (untracked by Git, so different owners and
+forks keep their own publisher without modifying `haps.toml`; never store a
+secret key in Git config):
 
-```toml
-[publish]
-publisher = "npub1..."
-catalog = "my-catalog"
+```sh
+git config haps.publisher npub1...
+git config haps.catalog my-catalog
 ```
 
-When `[publish].publisher` is set, `haps pack` and `haps add --payload` enforce
-that public key instead of auto-generating a new identity or signing with a
-different key. Without `--key-file` / `HAPS_KEY_FILE`, Haps checks
-`<HAPS_HOME>/identity.key` first and then `~/.hashtree/keys` (`HTREE_CONFIG_DIR/keys`)
-for the matching secret key; `haps publish`, `haps catalog publish`, and
-`haps import-release` use the same lookup against the existing catalog signer or
-`haps-release.json` publisher. Source builds and audits (`haps build`,
-`haps install --from-source`) ignore `[publish]` and preserve exact recipe hashes.
+When `haps.publisher` is set in `.git/config`, `haps pack` and
+`haps add --payload` enforce that public key instead of auto-generating a new
+identity or signing with a different key. Without `--key-file` /
+`HAPS_KEY_FILE`, Haps checks `<HAPS_HOME>/identity.key` first and then
+`~/.hashtree/keys` (`HTREE_CONFIG_DIR/keys`) for the matching secret key;
+`haps publish`, `haps catalog publish`, and `haps import-release` use the same
+lookup against the existing catalog signer or `haps-release.json` publisher.
+When `haps.catalog` is set in `.git/config`, `haps add --payload` and
+`haps catalog publish` default to that catalog when none is passed on the
+command line.
 
 To publish an already prepared catalog with an external signing key, use
 `haps catalog publish NAME --key-file PATH` (or `HAPS_KEY_FILE`, also accepted

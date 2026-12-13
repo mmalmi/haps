@@ -243,8 +243,8 @@ fn main() {
     );
     drop(discoveries);
     drop(selected);
-    // A second publisher declared in [publish] can add and publish from shared ~/.hashtree/keys
-    // without passing --key-file or altering the home's own identity.key.
+    // A second publisher configured locally in `.git/config` can add and publish from shared
+    // `~/.hashtree/keys` without passing --catalog/--key-file or altering identity.key.
     let games_keys = nostr::Keys::generate();
     let games_npub = games_keys.public_key().to_bech32()?;
     fs::create_dir_all(temp.path().join("hashtree"))?;
@@ -257,11 +257,36 @@ fn main() {
             keys.secret_key().to_bech32()?,
         ),
     )?;
-    let games_manifest = temp.path().join("games.toml");
+    let games_repo = temp.path().join("games-repo");
+    fs::create_dir(&games_repo)?;
+    assert!(
+        Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&games_repo)
+            .status()?
+            .success()
+    );
+    assert!(
+        Command::new("git")
+            .arg("-C")
+            .arg(&games_repo)
+            .args(["config", "--local", "haps.publisher", &games_npub])
+            .status()?
+            .success()
+    );
+    assert!(
+        Command::new("git")
+            .arg("-C")
+            .arg(&games_repo)
+            .args(["config", "--local", "haps.catalog", "games"])
+            .status()?
+            .success()
+    );
+    let games_manifest = games_repo.join("haps.toml");
     fs::write(
         &games_manifest,
         format!(
-            "name='voxel'\nversion='1.0.0'\ntarget='{}'\ndescription='Voxel'\n[commands]\nvoxel='hello'\n\n[publish]\npublisher='{games_npub}'\ncatalog='games'\n",
+            "name='voxel'\nversion='1.0.0'\ntarget='{}'\ndescription='Voxel'\n[commands]\nvoxel='hello'\n",
             target()
         ),
     )?;
@@ -279,7 +304,20 @@ fn main() {
         "{}",
         String::from_utf8_lossy(&games_added.stderr)
     );
-    let games_published = managed_run(&["catalog", "publish", "games"], false);
+    // Running `haps catalog publish` without a name inside `games_repo` picks `haps.catalog` from `.git/config`.
+    let games_published = Command::new(&haps)
+        .current_dir(&games_repo)
+        .env("PATH", &empty)
+        .env("PUBLISH_MARKER", &marker)
+        .env("TEST_HOST", keys.public_key().to_bech32()?)
+        .env("TEST_ROOT", hashtree_core::nhash_encode(&[1; 32])?)
+        .env("NOSTR_RELAYS", &relay)
+        .env("HTREE_PREFER_LOCAL_DAEMON", "false")
+        .env("HTREE_CONFIG_DIR", temp.path().join("hashtree"))
+        .env("HAPS_HOME", &managed)
+        .env("HAPS_NO_DEFAULTS", "true")
+        .args(["catalog", "publish"])
+        .output()?;
     assert!(
         games_published.status.success(),
         "{}",

@@ -79,6 +79,12 @@ pub(super) async fn run(
             author,
         } => add_index(home, config, name, location, author, true).await?,
         CatalogAction::Publish { name, key_file } => {
+            let name = match name {
+                Some(name) => name,
+                None => load_local_publish_config_in(&std::env::current_dir()?)?
+                    .catalog
+                    .unwrap_or_else(|| "default".into()),
+            };
             let path = directory(home, &name)?;
             ensure!(path.exists(), "catalog does not exist; add a package first");
             let expected = existing_catalog_signer(&path.join("packages")).await?;
