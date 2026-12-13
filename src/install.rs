@@ -330,6 +330,12 @@ pub struct LocalPublishConfig {
     pub catalog: Option<String>,
 }
 
+#[derive(Clone, Debug)]
+pub struct LocalSigningKey {
+    pub keys: nostr::Keys,
+    pub label: String,
+}
+
 fn find_git_config_path(start: &Path) -> Option<PathBuf> {
     let mut current = start.canonicalize().ok()?;
     loop {
@@ -461,6 +467,77 @@ pub fn load_local_publish_config(manifest_path: &Path) -> Result<LocalPublishCon
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
     load_local_publish_config_in(directory)
+}
+
+/// Save a chosen publisher public key into the repository's local `.git/config` (`haps.publisher`).
+/// Returns `Ok(true)` if saved, or `Ok(false)` when not inside a Git repository.
+pub fn save_local_git_publisher(manifest_path: &Path, publisher: nostr::PublicKey) -> Result<bool> {
+    use nostr::nips::nip19::ToBech32;
+    let directory = manifest_path
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    if find_git_config_path(directory).is_none() {
+        return Ok(false);
+    }
+    let npub = publisher.to_bech32()?;
+    let status = match std::process::Command::new("git")
+        .arg("-C")
+        .arg(directory)
+        .args(["config", "--local", "haps.publisher", &npub])
+        .status()
+    {
+        Ok(status) => status,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(err) => return Err(err.into()),
+    };
+    Ok(status.success())
+}
+
+/// List distinct local signing keys available across `<home>/identity.key` and
+/// `~/.hashtree/keys` (`HTREE_CONFIG_DIR/keys`), without exposing secrets.
+pub fn list_local_signing_keys(home: &Path) -> Vec<LocalSigningKey> {
+    let mut found: Vec<LocalSigningKey> = Vec::new();
+    let mut hashtree_entries: Vec<(nostr::Keys, Option<String>)> = Vec::new();
+    let hashtree_keys = hashtree_config::get_keys_path();
+    if let Ok(content) = fs::read_to_string(&hashtree_keys) {
+        for entry in hashtree_config::parse_keys_file(&content) {
+            if entry.secret.starts_with("npub1") {
+                continue;
+            }
+            if let Ok(parsed) = nostr::Keys::parse(&entry.secret) {
+                hashtree_entries.push((parsed, entry.alias.filter(|a| !a.is_empty())));
+            }
+        }
+    }
+
+    let identity_path = home.join("identity.key");
+    if identity_path.exists()
+        && let Ok(keys) = load_keys(&identity_path)
+    {
+        let alias = hashtree_entries
+            .iter()
+            .find(|(other, _)| other.public_key() == keys.public_key())
+            .and_then(|(_, alias)| alias.clone());
+        let label = match alias {
+            Some(alias) => format!("Haps home, {alias}"),
+            None => "Haps home".to_string(),
+        };
+        found.push(LocalSigningKey { keys, label });
+    }
+
+    for (keys, alias) in hashtree_entries {
+        if found
+            .iter()
+            .any(|existing| existing.keys.public_key() == keys.public_key())
+        {
+            continue;
+        }
+        let label = alias.unwrap_or_else(|| "~/.hashtree/keys".to_string());
+        found.push(LocalSigningKey { keys, label });
+    }
+
+    found
 }
 
 pub fn ensure_public_key(value: &str) -> Result<String> {

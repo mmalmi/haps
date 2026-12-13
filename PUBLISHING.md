@@ -193,7 +193,11 @@ identity or signing with a different key. Without `--key-file` /
 lookup against the existing catalog signer or `haps-release.json` publisher.
 When `haps.catalog` is set in `.git/config`, `haps add --payload` and
 `haps catalog publish` default to that catalog when none is passed on the
-command line.
+command line. If `haps.publisher` is not set and multiple local signing keys
+exist across `<HAPS_HOME>/identity.key` and `~/.hashtree/keys` (without an
+explicit `--key-file` or initialized `--home`/`HAPS_HOME`), an interactive
+terminal prompts you to pick one and saves it to `.git/config`; non-interactive
+runs fail fast listing the available public keys and the `git config` command.
 
 To publish an already prepared catalog with an external signing key, use
 `haps catalog publish NAME --key-file PATH` (or `HAPS_KEY_FILE`, also accepted

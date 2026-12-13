@@ -482,5 +482,67 @@ fn local_git_publish_config_matches_hashtree_keys_defaults_catalog_and_rejects_m
     );
     assert!(!bad_catalog.status.success());
 
+    // 6. Without git config haps.publisher, multiple keys in ~/.hashtree/keys fail fast
+    // non-interactively (listing available npubs without secrets) instead of guessing,
+    // while an explicit initialized HAPS_HOME uses its own identity.key unambiguously.
+    let unpinned_repo = temp.path().join("unpinned-repo");
+    fs::create_dir(&unpinned_repo)?;
+    assert!(
+        Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&unpinned_repo)
+            .status()?
+            .success()
+    );
+    let unpinned_manifest = unpinned_repo.join("haps.toml");
+    fs::write(
+        &unpinned_manifest,
+        "name='unpinned'\nversion='1.0.0'\ntarget='iris-game-v1'\ndescription='Unpinned'\n",
+    )?;
+    let ambiguous = cli(
+        &home,
+        &[
+            "add",
+            unpinned_manifest.to_str().unwrap(),
+            "--payload",
+            payload.to_str().unwrap(),
+        ],
+    );
+    assert!(
+        !ambiguous.status.success(),
+        "expected unpinned multi-key add without identity.key to fail fast non-interactively"
+    );
+    let ambiguous_stderr = String::from_utf8_lossy(&ambiguous.stderr);
+    assert!(
+        ambiguous_stderr.contains("multiple local signing keys")
+            && ambiguous_stderr.contains(&personal.public_key().to_bech32()?)
+            && ambiguous_stderr.contains(&games_npub)
+            && ambiguous_stderr.contains("iris-games")
+            && !ambiguous_stderr.contains("nsec1"),
+        "unexpected ambiguous stderr: {ambiguous_stderr}"
+    );
+    assert!(
+        !home.join("identity.key").exists(),
+        "ambiguous key error must not auto-generate identity.key"
+    );
+
+    // Once HAPS_HOME has its own identity.key, explicit HAPS_HOME selects it unambiguously.
+    let initialized_author = ok(&home, &["identity", "init"]).trim().to_string();
+    ok(
+        &home,
+        &[
+            "add",
+            unpinned_manifest.to_str().unwrap(),
+            "--payload",
+            payload.to_str().unwrap(),
+            "--catalog",
+            "explicit-home-test",
+        ],
+    );
+    let explicit_events: Vec<Event> =
+        serde_json::from_str(&ok(&home, &["catalog", "show", "explicit-home-test"]))?;
+    assert_eq!(explicit_events.len(), 1);
+    assert_eq!(explicit_events[0].pubkey.to_hex(), initialized_author);
+
     Ok(())
 }

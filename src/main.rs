@@ -13,8 +13,9 @@ use haps::comments::{self, Comments, Scope};
 use haps::{
     discovery::{Announcement, Discovery},
     install::{
-        Installation, ensure_public_key, load_keys, load_local_publish_config,
-        load_local_publish_config_in, resolve_publisher_keys,
+        Installation, ensure_public_key, list_local_signing_keys, load_keys,
+        load_local_publish_config, load_local_publish_config_in, resolve_publisher_keys,
+        save_local_git_publisher,
     },
     model::*,
     repository::{Repository, Snapshot},
@@ -2161,7 +2162,72 @@ fn merge_expected_publisher(
     Ok(configured_publisher.or(catalog_signer))
 }
 
-async fn run_add(home: &Path, config: &mut Config, trust: &mut Trust, args: AddArgs) -> Result<()> {
+fn select_unpinned_publisher_keys(
+    home: &Path,
+    manifest_path: &Path,
+    explicit_home: bool,
+    non_interactive: bool,
+) -> Result<Option<Keys>> {
+    use nostr::nips::nip19::ToBech32;
+    if explicit_home && home.join("identity.key").exists() {
+        return Ok(None);
+    }
+    let candidates = list_local_signing_keys(home);
+    if candidates.len() <= 1 {
+        return Ok(None);
+    }
+    let options: Vec<String> = candidates
+        .iter()
+        .map(|candidate| {
+            let npub = candidate
+                .keys
+                .public_key()
+                .to_bech32()
+                .unwrap_or_else(|_| candidate.keys.public_key().to_hex());
+            format!("{npub} ({})", candidate.label)
+        })
+        .collect();
+    if !is_interactive(non_interactive) {
+        let lines = options
+            .iter()
+            .map(|line| format!("  {line}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        anyhow::bail!(
+            "multiple local signing keys are available; choose one explicitly:\n{lines}\nSet `git config haps.publisher <npub>` in this repository, or pass --key-file / HAPS_KEY_FILE (or --home / HAPS_HOME)."
+        );
+    }
+    eprintln!("Multiple local signing keys found. Choose publisher:");
+    eprintln!("↑/↓ move · Enter select · Esc cancel");
+    let theme = dialoguer::theme::ColorfulTheme {
+        active_item_style: dialoguer::console::Style::new().for_stderr().green(),
+        ..Default::default()
+    };
+    let index = dialoguer::Select::with_theme(&theme)
+        .items(&options)
+        .default(0)
+        .max_length(8)
+        .interact_opt()?
+        .context("cancelled; no publisher selected")?;
+    let chosen = &candidates[index].keys;
+    if save_local_git_publisher(manifest_path, chosen.public_key()).unwrap_or(false) {
+        let npub = chosen
+            .public_key()
+            .to_bech32()
+            .unwrap_or_else(|_| chosen.public_key().to_hex());
+        eprintln!("Saved publisher {npub} to .git/config (haps.publisher)");
+    }
+    Ok(Some(chosen.clone()))
+}
+
+async fn run_add(
+    home: &Path,
+    config: &mut Config,
+    trust: &mut Trust,
+    args: AddArgs,
+    explicit_home: bool,
+    non_interactive: bool,
+) -> Result<()> {
     let AddArgs {
         package,
         payload,
@@ -2183,6 +2249,10 @@ async fn run_add(home: &Path, config: &mut Config, trust: &mut Trust, args: AddA
         )?;
         let keys = if key_file.is_some() || expected.is_some() {
             resolve_publisher_keys(home, key_file.as_deref(), expected)?
+        } else if let Some(chosen) =
+            select_unpinned_publisher_keys(home, manifest_path, explicit_home, non_interactive)?
+        {
+            chosen
         } else {
             publishing_keys(home, config)?
         };
@@ -2210,7 +2280,12 @@ async fn run_add(home: &Path, config: &mut Config, trust: &mut Trust, args: AddA
     Ok(())
 }
 
-async fn run_pack(home: &Path, args: PackArgs) -> Result<()> {
+async fn run_pack(
+    home: &Path,
+    args: PackArgs,
+    explicit_home: bool,
+    non_interactive: bool,
+) -> Result<()> {
     let PackArgs {
         manifest,
         package,
@@ -2230,7 +2305,15 @@ async fn run_pack(home: &Path, args: PackArgs) -> Result<()> {
         local_publish.publisher,
         existing_catalog_signer(&out).await?,
     )?;
-    let keys = resolve_publisher_keys(home, key_file.as_deref(), expected)?;
+    let keys = if key_file.is_some() || expected.is_some() {
+        resolve_publisher_keys(home, key_file.as_deref(), expected)?
+    } else if let Some(chosen) =
+        select_unpinned_publisher_keys(home, &manifest, explicit_home, non_interactive)?
+    {
+        chosen
+    } else {
+        resolve_publisher_keys(home, None, None)?
+    };
     let repo = Repository::local(out)?;
     let release = repo.publish(&keys, spec, &payload).await?;
     println!("{}", serde_json::to_string_pretty(&release.event)?);
@@ -2966,6 +3049,7 @@ fn dispatch_command<'a>(
     bootstrap: Option<haps::bootstrap::Installer>,
     guard: std::fs::File,
     command: Command,
+    explicit_home: bool,
     non_interactive: bool,
 ) -> BoxFuture<'a, Result<u8>> {
     match command {
@@ -2977,7 +3061,7 @@ fn dispatch_command<'a>(
             unreachable!()
         }
         Command::Add(args) => Box::pin(async move {
-            run_add(home, config, trust, args).await?;
+            run_add(home, config, trust, args, explicit_home, non_interactive).await?;
             Ok(0)
         }),
         Command::Catalog { action } => Box::pin(async move {
@@ -3050,7 +3134,7 @@ fn dispatch_command<'a>(
             Box::pin(std::future::ready(result))
         }
         Command::Pack(args) => Box::pin(async move {
-            run_pack(home, args).await?;
+            run_pack(home, args, explicit_home, non_interactive).await?;
             Ok(0)
         }),
         Command::Manifest(ManifestArgs {
@@ -3314,6 +3398,7 @@ async fn execute(mut cli: Cli) -> Result<u8> {
         Box::pin(run_artwork(args)).await?;
         return Ok(0);
     }
+    let explicit_home = cli.home.is_some();
     let home = cli
         .home
         .or_else(|| dirs::data_local_dir().map(|p| p.join("haps")))
@@ -3437,6 +3522,7 @@ async fn execute(mut cli: Cli) -> Result<u8> {
         bootstrap,
         guard,
         cli.command,
+        explicit_home,
         non_interactive,
     )
     .await
