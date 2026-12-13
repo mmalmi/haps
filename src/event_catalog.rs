@@ -77,13 +77,16 @@ pub fn decode_root(location: &str) -> Result<Cid> {
 }
 
 pub fn root_url(root: &Cid) -> Result<String> {
-    Ok(format!(
-        "htree://{}",
-        hashtree_core::nhash_encode_full(&hashtree_core::NHashData {
+    Ok(format!("htree://{}", root_hash(root)?))
+}
+
+pub(crate) fn root_hash(root: &Cid) -> Result<String> {
+    Ok(hashtree_core::nhash_encode_full(
+        &hashtree_core::NHashData {
             hash: root.hash,
-            decrypt_key: root.key
-        })?
-    ))
+            decrypt_key: root.key,
+        },
+    )?)
 }
 
 /// Import selected events into an isolated native htree store and push its DAG.

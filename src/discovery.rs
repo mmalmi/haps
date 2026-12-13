@@ -139,16 +139,27 @@ impl Announcement {
             Tag::parse(["haps_head", "1"])?,
         ];
         let mut game_tags = Vec::new();
-        if head.releases.iter().any(|r| r.target == IRIS_GAME_TARGET) {
+        if let Some(pointer) = head
+            .releases
+            .iter()
+            .filter(|r| r.target == IRIS_GAME_TARGET)
+            .max_by_key(|r| &r.version)
+        {
+            let game = head.verify_release(
+                pointer,
+                repo.json(&pointer.cid).await?,
+                &keys.public_key().to_hex(),
+                name,
+            )?;
             game_tags.push(Tag::hashtag("iris-game"));
-            game_tags.push(game_play_tag(keys.public_key(), name, None)?);
+            game_tags.push(game_play_tag(keys.public_key(), &game.data)?);
         }
         if let Some(listing) = previous.filter(|a| a.head.is_some()) {
             ensure!(
                 listing.name == name && listing.event.pubkey == keys.public_key(),
                 "listing predecessor belongs to a different package"
             );
-            // Republish a pre-link game listing once even if its payload has not changed.
+            // Upgrade old Play links once even if the package head content is unchanged.
             if listing.event.content == content
                 && game_tags
                     .iter()
@@ -860,10 +871,9 @@ mod tests {
         let repo = Repository::local(tmp.path().join("catalog"))?;
         let keys = Keys::generate();
         let publisher = keys.public_key();
-        assert!(game_play_tag(publisher, "pond&version=1.0.0", None).is_err());
         let mut package: PackageSpec = toml::from_str(
             r#"name = "pond-hop"
-            version = "1.0.0-rc.2+build.15"
+            version = "10.0.0"
             target = "native-test"
             description = "Hop across the pond""#,
         )?;
@@ -876,22 +886,38 @@ mod tests {
         assert_eq!(tag_value(&head, "t")?, "haps");
 
         package.target = "iris-game-v1".into();
-        let game = repo.publish(&keys, package, &payload).await?;
-        let play = format!(
-            "https://games.iris.to/?game={}/pond-hop",
+        package.version = "1.10.0".parse()?;
+        fs::write(payload.join("game.json"), r#"{"title":"Pond Hop"}"#)?;
+        let game = repo.publish(&keys, package.clone(), &payload).await?;
+        let mut invalid = game.data.clone();
+        invalid.package.name = "pond&nhash=other".into();
+        assert!(game_play_tag(publisher, &invalid).is_err());
+        let manifest = Cid::parse(&game.data.manifest)?;
+        assert!(manifest.key.is_some());
+        let prefix = format!(
+            "https://games.iris.to/?game={}/pond-hop&nhash=",
             publisher.to_bech32()?
         );
-        assert_eq!(
-            tag_value(&game.event, "r")?,
-            format!("{play}&version=1.0.0-rc.2%2Bbuild.15")
-        );
+        let play = tag_value(&game.event, "r")?;
+        let nhash = play
+            .strip_prefix(&prefix)
+            .context("incorrect Play address")?;
+        assert_eq!(crate::event_catalog::decode_root(nhash)?, manifest);
+        package.version = "1.10.1".parse()?;
+        let same_files = repo.publish(&keys, package.clone(), &payload).await?;
+        assert_eq!(tag_value(&same_files.event, "r")?, play);
+        // The last packed game is older and the highest release is native.
+        package.version = "1.9.0".parse()?;
+        fs::write(payload.join("game.json"), r#"{"title":"Pond"}"#)?;
+        let older = repo.publish(&keys, package, &payload).await?;
+        assert_ne!(tag_value(&older.event, "r")?, play);
         let snapshot = repo.catalog(&publisher.to_hex()).await?;
         let mixed =
             Announcement::sign_direct(&keys, &repo, &snapshot, "pond-hop", location).await?;
         assert_eq!(tag_value(&mixed, "r")?, play);
         assert!(mixed.tags.as_slice().contains(&Tag::hashtag("iris-game")));
 
-        // A pre-link listing has the same head content and editor-supplied metadata.
+        // An older listing already has a Play tag, but it does not pin the manifest.
         let prior = Announcement::verify(
             EventBuilder::new(SOFTWARE_KIND, mixed.content)
                 .tags([
@@ -900,6 +926,11 @@ mod tests {
                     Tag::hashtag("haps"),
                     Tag::parse(["haps_head", "1"])?,
                     Tag::parse(["summary", "Make a splash"])?,
+                    Tag::hashtag("iris-game"),
+                    Tag::reference(format!(
+                        "https://games.iris.to/?game={}/pond-hop",
+                        publisher.to_bech32()?
+                    )),
                 ])
                 .sign_with_keys(&keys)?,
         )?;

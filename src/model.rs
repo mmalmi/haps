@@ -237,22 +237,16 @@ pub fn release_tag(package: &PackageSpec) -> String {
 
 pub(crate) const IRIS_GAME_TARGET: &str = "iris-game-v1";
 
-/// Keep the slash readable and encode SemVer build metadata as a query value.
-pub(crate) fn game_play_tag(
-    publisher: PublicKey,
-    name: &str,
-    version: Option<&Version>,
-) -> Result<Tag> {
-    safe_name(name)?;
-    let mut url = reqwest::Url::parse(&format!(
-        "https://games.iris.to/?game={}/{name}",
-        publisher.to_bech32()?
-    ))?;
-    if let Some(version) = version {
-        url.query_pairs_mut()
-            .append_pair("version", &version.to_string());
-    }
-    Ok(Tag::reference(url.as_str()))
+/// Pin the game files, independent of package metadata and hosting location.
+pub(crate) fn game_play_tag(publisher: PublicKey, data: &ReleaseData) -> Result<Tag> {
+    safe_name(&data.package.name)?;
+    let manifest = hashtree_core::Cid::parse(&data.manifest)?;
+    Ok(Tag::reference(format!(
+        "https://games.iris.to/?game={}/{}&nhash={}",
+        publisher.to_bech32()?,
+        data.package.name,
+        crate::event_catalog::root_hash(&manifest)?
+    )))
 }
 
 /// Sign release metadata with backward-readable platform extensions.
@@ -263,11 +257,7 @@ pub fn sign_release(keys: &Keys, data: &ReleaseData) -> Result<Event> {
     let mut tags = vec![Tag::identifier(release_tag(package))];
     tags.extend(desktop_tag::extract(&mut content.package)?);
     if package.target == IRIS_GAME_TARGET {
-        tags.push(game_play_tag(
-            keys.public_key(),
-            &package.name,
-            Some(&package.version),
-        )?);
+        tags.push(game_play_tag(keys.public_key(), data)?);
     }
     Ok(
         EventBuilder::new(APP_KIND, serde_json::to_string(&content)?)

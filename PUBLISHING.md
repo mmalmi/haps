@@ -98,12 +98,17 @@ description = "Jump from pad to pad."
 
 In the next step, pack with
 `haps pack haps.toml --target iris-game-v1 --payload stage --out catalog`.
-After publication, players can share the package head’s `r` tag,
-`https://games.iris.to/?game=<publisher-npub>/pond-hop`. Clients can find
-these heads with the `iris-game` hashtag on kind 32267. Each new kind 30078
-game release carries its own `r` link with `&version=1.0.0` for that version.
-These links use the package signer’s public key, even if a different account
-hosts the files.
+After publication, share the URL in the `r` tag of the game release (kind 30078)
+or the package head (kind 32267, hashtag `iris-game`).
+
+```text
+https://games.iris.to/?game=<publisher-npub>/pond-hop&nhash=<manifest-nhash>
+```
+
+The link uses the package signer’s public key and pins the file manifest,
+including its Hashtree decryption key. The head links to the latest browser
+game in the package, even when it also contains native releases. Republishing
+a catalog upgrades older head links and preserves signed release history.
 
 ## 3. Sign and test locally
 
