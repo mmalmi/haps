@@ -174,11 +174,33 @@ identity is created on the first staged `add` if none is configured. Keep that
 identity for subsequent releases. An identity configured with `identity use`
 contains only a public key and cannot sign releases.
 
+A repository's `haps.toml` can optionally declare its canonical public publisher
+key and default managed catalog in a `[publish]` section (never commit a secret
+key):
+
+```toml
+[publish]
+publisher = "npub1..."
+catalog = "my-catalog"
+```
+
+When `[publish].publisher` is set, `haps pack` and `haps add --payload` enforce
+that public key instead of auto-generating a new identity or signing with a
+different key. Without `--key-file` / `HAPS_KEY_FILE`, Haps checks
+`<HAPS_HOME>/identity.key` first and then `~/.hashtree/keys` (`HTREE_CONFIG_DIR/keys`)
+for the matching secret key; `haps publish`, `haps catalog publish`, and
+`haps import-release` use the same lookup against the existing catalog signer or
+`haps-release.json` publisher. Source builds and audits (`haps build`,
+`haps install --from-source`) ignore `[publish]` and preserve exact recipe hashes.
+
 To publish an already prepared catalog with an external signing key, use
-`haps catalog publish NAME --key-file PATH` (or `HAPS_KEY_FILE`). The key must
-match the catalog signer. This preserves the prepared releases and does not
-create or change the local publishing identity. Keep the same Haps home,
-uploader, storage, and file-server configuration to reuse upload checkpoints.
+`haps catalog publish NAME --key-file PATH` (or `HAPS_KEY_FILE`, also accepted
+by `pack`, `add`, `publish`, `import-release`, and `index build`). The key file
+may be a single raw secret key (`identity.key`) or a multi-key `~/.hashtree/keys`
+file; the selected key must match the catalog signer. This preserves the
+prepared releases and does not create or change the local publishing identity.
+Keep the same Haps home, uploader, storage, and file-server configuration to
+reuse upload checkpoints.
 
 Adding a staged release does not upload or install it. Publishing uploads its
 content, signs package heads that reference exact releases and immutable

@@ -251,3 +251,178 @@ async fn direct_head_cannot_change_publisher_release_or_platform() -> anyhow::Re
     assert_eq!(IndexAnnouncement::verify(good)?.name, "apps");
     Ok(())
 }
+
+#[test]
+fn publish_config_matches_hashtree_keys_defaults_catalog_and_rejects_mismatches()
+-> anyhow::Result<()> {
+    use nostr::nips::nip19::ToBech32;
+
+    let temp = tempfile::tempdir()?;
+    let home = temp.path().join("home");
+    let htree_dir = home.join("htree");
+    fs::create_dir_all(&htree_dir)?;
+    let payload = temp.path().join("payload");
+    fs::create_dir(&payload)?;
+    fs::write(payload.join("game.json"), b"{}")?;
+
+    let personal = Keys::generate();
+    let games = Keys::generate();
+    let other = Keys::generate();
+    let games_npub = games.public_key().to_bech32()?;
+    let other_npub = other.public_key().to_bech32()?;
+
+    let manifest = temp.path().join("haps.toml");
+    fs::write(
+        &manifest,
+        format!(
+            "name='voxel-demo'\nversion='1.0.0'\ntarget='iris-game-v1'\ndescription='Voxel demo'\n\n[publish]\npublisher='{games_npub}'\ncatalog='iris-games'\n"
+        ),
+    )?;
+
+    // 1. Fails fast when no matching key exists and does NOT auto-create a random identity.key.
+    let missing = cli(
+        &home,
+        &[
+            "add",
+            manifest.to_str().unwrap(),
+            "--payload",
+            payload.to_str().unwrap(),
+        ],
+    );
+    assert!(
+        !missing.status.success(),
+        "expected add to fail when pinned publisher key is unavailable"
+    );
+    assert!(
+        !home.join("identity.key").exists(),
+        "pinned publisher failure must not auto-generate a throwaway identity.key"
+    );
+
+    // 2. Multi-key ~/.hashtree/keys (personal first, games second, plus a public npub alias).
+    let keys_content = format!(
+        "# Shared keyring\n{} self\n{} iris-games\n{} bob\n",
+        personal.secret_key().to_bech32()?,
+        games.secret_key().to_bech32()?,
+        other_npub,
+    );
+    fs::write(htree_dir.join("keys"), &keys_content)?;
+
+    // `haps add` automatically selects `games` key and defaults catalog to `iris-games`.
+    let added = ok(
+        &home,
+        &[
+            "add",
+            manifest.to_str().unwrap(),
+            "--payload",
+            payload.to_str().unwrap(),
+        ],
+    );
+    assert!(added.contains("iris-games"), "unexpected output: {added}");
+    assert!(
+        !home.join("identity.key").exists(),
+        "matching ~/.hashtree/keys should not create or overwrite identity.key"
+    );
+    let events: Vec<Event> = serde_json::from_str(&ok(&home, &["catalog", "show", "iris-games"]))?;
+    assert_eq!(events.len(), 1);
+    let release = haps::model::Release::verify(events[0].clone())?;
+    assert_eq!(release.event.pubkey, games.public_key());
+
+    // Explicit --catalog overrides [publish].catalog while still enforcing publisher key.
+    ok(
+        &home,
+        &[
+            "add",
+            manifest.to_str().unwrap(),
+            "--payload",
+            payload.to_str().unwrap(),
+            "--catalog",
+            "custom-games",
+        ],
+    );
+    let custom_events: Vec<Event> =
+        serde_json::from_str(&ok(&home, &["catalog", "show", "custom-games"]))?;
+    assert_eq!(custom_events.len(), 1);
+    assert_eq!(custom_events[0].pubkey, games.public_key());
+
+    // 3. `haps pack` rejects wrong explicit --key-file and accepts matching ~/.hashtree/keys or HAPS_KEY_FILE.
+    let wrong_key = temp.path().join("wrong.key");
+    fs::write(&wrong_key, personal.secret_key().to_bech32()?)?;
+    let out = temp.path().join("packed");
+    let bad_pack = cli(
+        &home,
+        &[
+            "pack",
+            manifest.to_str().unwrap(),
+            "--target",
+            "iris-game-v1",
+            "--payload",
+            payload.to_str().unwrap(),
+            "--out",
+            out.to_str().unwrap(),
+            "--key-file",
+            wrong_key.to_str().unwrap(),
+        ],
+    );
+    assert!(
+        !bad_pack.status.success(),
+        "expected pack to reject mismatched explicit --key-file"
+    );
+    assert!(
+        String::from_utf8_lossy(&bad_pack.stderr).contains("does not match configured publisher"),
+        "unexpected stderr: {}",
+        String::from_utf8_lossy(&bad_pack.stderr)
+    );
+
+    let packed_stdout = ok(
+        &home,
+        &[
+            "pack",
+            manifest.to_str().unwrap(),
+            "--target",
+            "iris-game-v1",
+            "--payload",
+            payload.to_str().unwrap(),
+            "--out",
+            out.to_str().unwrap(),
+        ],
+    );
+    let packed_event: Event = serde_json::from_str(&packed_stdout)?;
+    assert_eq!(packed_event.pubkey, games.public_key());
+
+    // 4. Packing a different publisher into the same catalog directory is rejected.
+    let other_manifest = temp.path().join("other.toml");
+    fs::write(
+        &other_manifest,
+        format!(
+            "name='voxel-other'\nversion='1.0.0'\ntarget='iris-game-v1'\ndescription='Other'\n\n[publish]\npublisher='{other_npub}'\n"
+        ),
+    )?;
+    let mismatch = cli(
+        &home,
+        &[
+            "pack",
+            other_manifest.to_str().unwrap(),
+            "--target",
+            "iris-game-v1",
+            "--payload",
+            payload.to_str().unwrap(),
+            "--out",
+            out.to_str().unwrap(),
+        ],
+    );
+    assert!(!mismatch.status.success());
+    assert!(
+        String::from_utf8_lossy(&mismatch.stderr)
+            .contains("manifest publisher does not match existing catalog signer"),
+        "unexpected stderr: {}",
+        String::from_utf8_lossy(&mismatch.stderr)
+    );
+
+    // 5. `haps manifest` emits the publish block only when configured.
+    let parsed_json: serde_json::Value =
+        serde_json::from_str(&ok(&home, &["manifest", manifest.to_str().unwrap()]))?;
+    assert_eq!(parsed_json["publish"]["publisher"], games_npub);
+    assert_eq!(parsed_json["publish"]["catalog"], "iris-games");
+
+    Ok(())
+}

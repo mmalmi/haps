@@ -241,6 +241,82 @@ fn main() {
         haps::event_catalog::IndexAnnouncement::verify(announcements[0].clone())?.name,
         "default"
     );
+    drop(discoveries);
+    drop(selected);
+    // A second publisher declared in [publish] can add and publish from shared ~/.hashtree/keys
+    // without passing --key-file or altering the home's own identity.key.
+    let games_keys = nostr::Keys::generate();
+    let games_npub = games_keys.public_key().to_bech32()?;
+    fs::create_dir_all(temp.path().join("hashtree"))?;
+    fs::write(
+        temp.path().join("hashtree/keys"),
+        format!(
+            "{} self\n{} games\n{} legacy\n",
+            nostr::Keys::generate().secret_key().to_bech32()?,
+            games_keys.secret_key().to_bech32()?,
+            keys.secret_key().to_bech32()?,
+        ),
+    )?;
+    let games_manifest = temp.path().join("games.toml");
+    fs::write(
+        &games_manifest,
+        format!(
+            "name='voxel'\nversion='1.0.0'\ntarget='{}'\ndescription='Voxel'\n[commands]\nvoxel='hello'\n\n[publish]\npublisher='{games_npub}'\ncatalog='games'\n",
+            target()
+        ),
+    )?;
+    let games_added = managed_run(
+        &[
+            "add",
+            games_manifest.to_str().unwrap(),
+            "--payload",
+            payload.to_str().unwrap(),
+        ],
+        false,
+    );
+    assert!(
+        games_added.status.success(),
+        "{}",
+        String::from_utf8_lossy(&games_added.stderr)
+    );
+    let games_published = managed_run(&["catalog", "publish", "games"], false);
+    assert!(
+        games_published.status.success(),
+        "{}",
+        String::from_utf8_lossy(&games_published.stderr)
+    );
+    let games_heads = haps::discovery::Discovery::open(&managed.join("catalogs/games"))?
+        .announcements(Some(games_keys.public_key()))
+        .await?;
+    assert_eq!(games_heads.len(), 1);
+    assert_eq!(games_heads[0].name, "voxel");
+    assert_eq!(
+        nostr::PublicKey::parse(
+            String::from_utf8(managed_run(&["identity", "show"], false).stdout)?.trim()
+        )?,
+        own_key,
+        "publishing via ~/.hashtree/keys must preserve the home's existing identity.key"
+    );
+    // `haps publish` also resolves the catalog's existing signer from ~/.hashtree/keys without --key-file.
+    let auto_dir_publish = Command::new(&haps)
+        .env("PATH", &empty)
+        .env("PUBLISH_MARKER", &marker)
+        .env("TEST_HOST", keys.public_key().to_bech32()?)
+        .env("TEST_ROOT", hashtree_core::nhash_encode(&[1; 32])?)
+        .env("NOSTR_RELAYS", &relay)
+        .env("HTREE_PREFER_LOCAL_DAEMON", "false")
+        .env("HTREE_CONFIG_DIR", temp.path().join("hashtree"))
+        .args(["--no-defaults", "--home"])
+        .arg(temp.path().join("home-auto"))
+        .arg("publish")
+        .arg(&catalog)
+        .args(["--name", "my-packages"])
+        .output()?;
+    assert!(
+        auto_dir_publish.status.success(),
+        "{}",
+        String::from_utf8_lossy(&auto_dir_publish.stderr)
+    );
     fs::remove_file(&marker)?;
     let file = catalog.join("catalog.json");
     let mut event: serde_json::Value = serde_json::from_slice(&fs::read(&file)?)?;

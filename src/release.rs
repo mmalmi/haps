@@ -1,5 +1,5 @@
 //! Adapt the shared Hashtree/Iris Git release directory to signed Haps packages.
-use crate::{install::load_keys, model::*, repository::Repository};
+use crate::{install::resolve_publisher_keys, model::*, repository::Repository};
 use anyhow::{Context, Result, ensure};
 use clap::Args;
 use nostr::Keys;
@@ -57,16 +57,16 @@ pub struct PreparedRelease {
 pub async fn prepare(args: &ReleaseArgs, home: &Path) -> Result<Option<PreparedRelease>> {
     let config: Config = read_json(&args.config)?;
     safe_name(&config.catalog)?;
-    let keys = load_keys(
-        &args
-            .key_file
-            .clone()
-            .unwrap_or_else(|| home.join("identity.key")),
-    )?;
     ensure!(
-        keys.public_key() == nostr::PublicKey::parse(&config.publisher)?,
-        "release signer does not match configured publisher"
+        !config
+            .publisher
+            .trim()
+            .to_ascii_lowercase()
+            .starts_with("nsec1"),
+        "release config publisher must be a public key (npub1... or 64-char hex), never a secret key"
     );
+    let expected_publisher = nostr::PublicKey::parse(config.publisher.trim())?;
+    let keys = resolve_publisher_keys(home, args.key_file.as_deref(), Some(expected_publisher))?;
     let stage = tempfile::tempdir()?;
     let python = std::env::var_os("HAPS_PYTHON").unwrap_or_else(|| "python3".into());
     let status = Command::new(python)

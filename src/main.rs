@@ -12,7 +12,7 @@ use clap::{Args, Parser, Subcommand};
 use haps::comments::{self, Comments, Scope};
 use haps::{
     discovery::{Announcement, Discovery},
-    install::{Installation, ensure_public_key, load_keys},
+    install::{Installation, ensure_public_key, load_keys, resolve_publisher_keys},
     model::*,
     repository::{Repository, Snapshot},
     trust::{Trust, attest_at, warn_at},
@@ -184,8 +184,12 @@ struct AddArgs {
     /// With a manifest path, sign a release from this staged directory.
     #[arg(long)]
     payload: Option<PathBuf>,
-    #[arg(long, default_value = "default")]
-    catalog: String,
+    /// Managed catalog name (defaults to [publish].catalog in haps.toml, else "default").
+    #[arg(long)]
+    catalog: Option<String>,
+    /// Use an existing publisher key without changing the local identity.
+    #[arg(long, env = "HAPS_KEY_FILE")]
+    key_file: Option<PathBuf>,
 }
 
 #[derive(Args)]
@@ -199,7 +203,7 @@ struct PackArgs {
     payload: PathBuf,
     #[arg(long)]
     out: PathBuf,
-    #[arg(long)]
+    #[arg(long, env = "HAPS_KEY_FILE")]
     key_file: Option<PathBuf>,
 }
 
@@ -219,8 +223,8 @@ struct PublishArgs {
     /// Hashtree name to create or update under your hosting identity.
     #[arg(long)]
     name: String,
-    /// Catalog publisher's signing key (defaults to the local Haps identity).
-    #[arg(long)]
+    /// Catalog publisher's signing key (defaults to the local Haps identity or matching ~/.hashtree/keys entry).
+    #[arg(long, env = "HAPS_KEY_FILE")]
     key_file: Option<PathBuf>,
 }
 
@@ -642,7 +646,7 @@ enum IndexAction {
     Build {
         #[arg(long)]
         out: PathBuf,
-        #[arg(long)]
+        #[arg(long, env = "HAPS_KEY_FILE")]
         key_file: Option<PathBuf>,
     },
 }
@@ -2128,21 +2132,62 @@ async fn run_artwork(args: ArtworkArgs) -> Result<()> {
     Ok(())
 }
 
+async fn existing_catalog_signer(path: &Path) -> Result<Option<nostr::PublicKey>> {
+    if !path.join("catalog.json").exists() {
+        return Ok(None);
+    }
+    Ok(Some(
+        Repository::local(path.to_path_buf())?
+            .signed_catalog()
+            .await?
+            .event
+            .pubkey,
+    ))
+}
+
+fn merge_expected_publisher(
+    manifest_publisher: Option<nostr::PublicKey>,
+    catalog_signer: Option<nostr::PublicKey>,
+) -> Result<Option<nostr::PublicKey>> {
+    if let (Some(manifest_pub), Some(catalog_pub)) = (manifest_publisher, catalog_signer) {
+        ensure!(
+            manifest_pub == catalog_pub,
+            "manifest publisher does not match existing catalog signer"
+        );
+    }
+    Ok(manifest_publisher.or(catalog_signer))
+}
+
 async fn run_add(home: &Path, config: &mut Config, trust: &mut Trust, args: AddArgs) -> Result<()> {
     let AddArgs {
         package,
         payload,
         catalog,
+        key_file,
     } = args;
-    let directory = haps::event_catalog::directory(home, &catalog)?;
-    if let Some(payload) = payload {
-        let spec =
-            haps::build::manifest::Manifest::parse(&read_text(Path::new(&package))?)?.package;
-        let keys = publishing_keys(home, config)?;
-        let repo = Repository::local(directory.join("packages"))?;
-        let release = repo.publish(&keys, spec, &payload).await?;
+    let catalog = if let Some(payload) = payload {
+        let manifest = haps::build::manifest::Manifest::parse(&read_text(Path::new(&package))?)?;
+        let catalog = catalog
+            .or_else(|| manifest.publish.as_ref().and_then(|p| p.catalog.clone()))
+            .unwrap_or_else(|| "default".into());
+        let directory = haps::event_catalog::directory(home, &catalog)?;
+        let packages_dir = directory.join("packages");
+        let expected = merge_expected_publisher(
+            manifest.publisher_key()?,
+            existing_catalog_signer(&packages_dir).await?,
+        )?;
+        let keys = if key_file.is_some() || expected.is_some() {
+            resolve_publisher_keys(home, key_file.as_deref(), expected)?
+        } else {
+            publishing_keys(home, config)?
+        };
+        let repo = Repository::local(packages_dir)?;
+        let release = repo.publish(&keys, manifest.package, &payload).await?;
         Discovery::open(&directory)?.ingest([release.event]).await?;
+        catalog
     } else {
+        let catalog = catalog.unwrap_or_else(|| "default".into());
+        let _directory = haps::event_catalog::directory(home, &catalog)?;
         let package = resolve_package(config, &package)?;
         refresh_discovery(
             home,
@@ -2154,7 +2199,8 @@ async fn run_add(home: &Path, config: &mut Config, trust: &mut Trust, args: AddA
         )
         .await?;
         haps::event_catalog::add_package(home, &catalog, &package).await?;
-    }
+        catalog
+    };
     println!("Added to catalog {catalog}. Publish with: haps catalog publish {catalog}");
     Ok(())
 }
@@ -2168,15 +2214,18 @@ async fn run_pack(home: &Path, args: PackArgs) -> Result<()> {
         out,
         key_file,
     } = args;
-    let spec = haps::build::manifest::Manifest::select(
+    let parsed = haps::build::manifest::Manifest::select(
         &read_text(&manifest)?,
         selected_target.as_deref().unwrap_or(target()),
         package.as_deref(),
-    )?
-    .package;
-    let keys = load_keys(&key_file.unwrap_or_else(|| home.join("identity.key")))?;
+    )?;
+    let expected = merge_expected_publisher(
+        parsed.publisher_key()?,
+        existing_catalog_signer(&out).await?,
+    )?;
+    let keys = resolve_publisher_keys(home, key_file.as_deref(), expected)?;
     let repo = Repository::local(out)?;
-    let release = repo.publish(&keys, spec, &payload).await?;
+    let release = repo.publish(&keys, parsed.package, &payload).await?;
     println!("{}", serde_json::to_string_pretty(&release.event)?);
     Ok(())
 }
@@ -2265,7 +2314,8 @@ async fn run_publish(home: &Path, config: &Config, args: PublishArgs) -> Result<
     let path = catalog
         .canonicalize()
         .context("catalog directory is missing")?;
-    let keys = load_keys(&key_file.unwrap_or_else(|| home.join("identity.key")))?;
+    let expected = existing_catalog_signer(&path).await?;
+    let keys = resolve_publisher_keys(home, key_file.as_deref(), expected)?;
     let discovery = refresh_publisher_listings(home, config, &keys).await?;
     let events = haps::event_catalog::package_events_from_discovery(
         &discovery,

@@ -328,10 +328,99 @@ pub fn ensure_public_key(value: &str) -> Result<String> {
     Ok(nostr::PublicKey::parse(value)?.to_hex())
 }
 
+fn parse_signing_keys(content: &str, strict: bool) -> Result<Vec<nostr::Keys>> {
+    let mut keys = Vec::new();
+    for entry in hashtree_config::parse_keys_file(content) {
+        // Ignore read-only public aliases stored alongside signing keys.
+        if entry.secret.starts_with("npub1") {
+            continue;
+        }
+        match nostr::Keys::parse(&entry.secret) {
+            Ok(parsed) => keys.push(parsed),
+            Err(err) if strict => {
+                return Err(err).context("invalid secret key file");
+            }
+            Err(_) => {}
+        }
+    }
+    Ok(keys)
+}
+
 pub fn load_keys(path: &Path) -> Result<nostr::Keys> {
-    let key = fs::read_to_string(path)
+    let content = fs::read_to_string(path)
         .context("signing key unavailable; run `haps identity init` or provide --key-file")?;
-    nostr::Keys::parse(key.trim()).context("invalid secret key file")
+    parse_signing_keys(&content, true)?
+        .into_iter()
+        .next()
+        .context("invalid secret key file")
+}
+
+fn load_matching_key(
+    path: &Path,
+    expected: nostr::PublicKey,
+    strict: bool,
+) -> Result<Option<nostr::Keys>> {
+    let content = fs::read_to_string(path)
+        .context("signing key unavailable; run `haps identity init` or provide --key-file")?;
+    Ok(parse_signing_keys(&content, strict)?
+        .into_iter()
+        .find(|keys| keys.public_key() == expected))
+}
+
+/// Resolve signing keys for publication, enforcing an expected public publisher key when pinned.
+/// Explicit `--key-file` / `HAPS_KEY_FILE` is checked exclusively; otherwise checks
+/// `<home>/identity.key` first and falls back to `~/.hashtree/keys` (`HTREE_CONFIG_DIR/keys`)
+/// when an expected publisher public key is specified.
+pub fn resolve_publisher_keys(
+    home: &Path,
+    key_file: Option<&Path>,
+    expected: Option<nostr::PublicKey>,
+) -> Result<nostr::Keys> {
+    use nostr::nips::nip19::ToBech32;
+
+    if let Some(path) = key_file {
+        if let Some(expected) = expected {
+            return load_matching_key(path, expected, true)?.with_context(|| {
+                let npub = expected.to_bech32().unwrap_or_else(|_| expected.to_hex());
+                format!(
+                    "release signer does not match configured publisher {npub} (checked {})",
+                    path.display()
+                )
+            });
+        }
+        return load_keys(path);
+    }
+
+    let identity_path = home.join("identity.key");
+    let Some(expected) = expected else {
+        return load_keys(&identity_path);
+    };
+
+    let identity_exists = identity_path.exists();
+    if identity_exists && let Some(keys) = load_matching_key(&identity_path, expected, true)? {
+        return Ok(keys);
+    }
+
+    let hashtree_keys = hashtree_config::get_keys_path();
+    if hashtree_keys.exists()
+        && let Some(keys) = load_matching_key(&hashtree_keys, expected, false)?
+    {
+        return Ok(keys);
+    }
+
+    let npub = expected.to_bech32().unwrap_or_else(|_| expected.to_hex());
+    if identity_exists {
+        bail!(
+            "release signer does not match configured publisher {npub} (checked {} and {}); pass --key-file / HAPS_KEY_FILE or add the key to ~/.hashtree/keys",
+            identity_path.display(),
+            hashtree_keys.display()
+        );
+    }
+    bail!(
+        "signing key for configured publisher {npub} not found (checked {} and {}); pass --key-file / HAPS_KEY_FILE or add the key to ~/.hashtree/keys",
+        identity_path.display(),
+        hashtree_keys.display()
+    );
 }
 
 #[cfg(all(test, unix))]

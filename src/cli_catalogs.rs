@@ -81,8 +81,9 @@ pub(super) async fn run(
         CatalogAction::Publish { name, key_file } => {
             let path = directory(home, &name)?;
             ensure!(path.exists(), "catalog does not exist; add a package first");
-            let keys = if let Some(path) = key_file {
-                load_keys(&path)?
+            let expected = existing_catalog_signer(&path.join("packages")).await?;
+            let keys = if key_file.is_some() || expected.is_some() {
+                resolve_publisher_keys(home, key_file.as_deref(), expected)?
             } else {
                 publishing_keys(home, config)?
             };
