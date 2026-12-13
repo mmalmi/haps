@@ -83,6 +83,28 @@ or package-provided installation scripts are used.
 
 Declared commands run directly, with no shell or install hooks.
 
+### Browser games
+
+For [Iris Games](https://games.iris.to/), stage the exported game files with
+`game.json` at the payload root. Leave out `[commands]` and use this manifest
+alongside the payload directory.
+
+```toml
+name = "pond-hop"
+version = "1.0.0"
+target = "iris-game-v1"
+description = "Jump from pad to pad."
+```
+
+In the next step, pack with
+`haps pack haps.toml --target iris-game-v1 --payload stage --out catalog`.
+After publication, players can share the package head’s `r` tag,
+`https://games.iris.to/?game=<publisher-npub>/pond-hop`. Clients can find
+these heads with the `iris-game` hashtag on kind 32267. Each new kind 30078
+game release carries its own `r` link with `&version=1.0.0` for that version.
+These links use the package signer’s public key, even if a different account
+hosts the files.
+
 ## 3. Sign and test locally
 
 Create a signing identity once, then keep using it for future versions:

@@ -1,6 +1,6 @@
 mod desktop_tag;
 use anyhow::{Context, Result, bail, ensure};
-use nostr::{Event, EventBuilder, Keys, Kind, Tag};
+use nostr::{Event, EventBuilder, Keys, Kind, PublicKey, Tag, nips::nip19::ToBech32};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -235,9 +235,45 @@ pub fn release_tag(package: &PackageSpec) -> String {
     )
 }
 
+pub(crate) const IRIS_GAME_TARGET: &str = "iris-game-v1";
+
+/// Keep the slash readable and encode SemVer build metadata as a query value.
+pub(crate) fn game_play_tag(
+    publisher: PublicKey,
+    name: &str,
+    version: Option<&Version>,
+) -> Result<Tag> {
+    safe_name(name)?;
+    let mut url = reqwest::Url::parse(&format!(
+        "https://games.iris.to/?game={}/{name}",
+        publisher.to_bech32()?
+    ))?;
+    if let Some(version) = version {
+        url.query_pairs_mut()
+            .append_pair("version", &version.to_string());
+    }
+    Ok(Tag::reference(url.as_str()))
+}
+
 /// Sign release metadata with backward-readable platform extensions.
 pub fn sign_release(keys: &Keys, data: &ReleaseData) -> Result<Event> {
-    desktop_tag::sign_release(keys, data)
+    let package = &data.package;
+    package.validate()?;
+    let mut content = data.clone();
+    let mut tags = vec![Tag::identifier(release_tag(package))];
+    tags.extend(desktop_tag::extract(&mut content.package)?);
+    if package.target == IRIS_GAME_TARGET {
+        tags.push(game_play_tag(
+            keys.public_key(),
+            &package.name,
+            Some(&package.version),
+        )?);
+    }
+    Ok(
+        EventBuilder::new(APP_KIND, serde_json::to_string(&content)?)
+            .tags(tags)
+            .sign_with_keys(keys)?,
+    )
 }
 
 pub fn sign(keys: &Keys, identifier: &str, content: &impl Serialize) -> Result<Event> {

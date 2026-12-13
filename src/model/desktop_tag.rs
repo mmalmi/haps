@@ -38,25 +38,18 @@ pub(super) fn hydrate(event: &Event, package: &mut PackageSpec) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn sign_release(keys: &Keys, data: &ReleaseData) -> Result<Event> {
-    data.package.validate()?;
-    let mut content = data.clone();
-    let mut tags = vec![Tag::identifier(release_tag(&data.package))];
-    if content.package.target.ends_with("-windows-msvc")
-        && let Some(desktop) = content.package.desktop.take()
+pub(super) fn extract(package: &mut PackageSpec) -> Result<Option<Tag>> {
+    if package.target.ends_with("-windows-msvc")
+        && let Some(desktop) = package.desktop.take()
     {
         let value = serde_json::to_string(&desktop)?;
         ensure!(
             value.len() <= MAX_BYTES,
             "Windows desktop extension exceeds limit"
         );
-        tags.push(Tag::parse([NAME, &value])?);
+        return Ok(Some(Tag::parse([NAME, &value])?));
     }
-    Ok(
-        EventBuilder::new(APP_KIND, serde_json::to_string(&content)?)
-            .tags(tags)
-            .sign_with_keys(keys)?,
-    )
+    Ok(None)
 }
 
 #[cfg(test)]

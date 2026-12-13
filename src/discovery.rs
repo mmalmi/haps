@@ -138,12 +138,22 @@ impl Announcement {
             Tag::hashtag("haps"),
             Tag::parse(["haps_head", "1"])?,
         ];
+        let mut game_tags = Vec::new();
+        if head.releases.iter().any(|r| r.target == IRIS_GAME_TARGET) {
+            game_tags.push(Tag::hashtag("iris-game"));
+            game_tags.push(game_play_tag(keys.public_key(), name, None)?);
+        }
         if let Some(listing) = previous.filter(|a| a.head.is_some()) {
             ensure!(
                 listing.name == name && listing.event.pubkey == keys.public_key(),
                 "listing predecessor belongs to a different package"
             );
-            if listing.event.content == content {
+            // Republish a pre-link game listing once even if its payload has not changed.
+            if listing.event.content == content
+                && game_tags
+                    .iter()
+                    .all(|tag| listing.event.tags.as_slice().contains(tag))
+            {
                 return Ok(listing.event.clone());
             }
             tags[1] = Tag::parse(["name", tag_value(&listing.event, "name")?])?;
@@ -161,6 +171,7 @@ impl Announcement {
                     .cloned(),
             );
         }
+        tags.extend(game_tags);
         let event = EventBuilder::new(SOFTWARE_KIND, content)
             .tags(tags)
             .sign_with_keys(keys)?;
@@ -838,6 +849,78 @@ pub async fn relay_bus(home: &Path) -> Result<RelayEventBus> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nostr::nips::nip19::ToBech32;
+
+    #[tokio::test]
+    async fn iris_game_links_follow_the_publisher_and_preserve_the_listing() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let payload = tmp.path().join("payload");
+        fs::create_dir(&payload)?;
+        fs::write(payload.join("game.json"), "{}")?;
+        let repo = Repository::local(tmp.path().join("catalog"))?;
+        let keys = Keys::generate();
+        let publisher = keys.public_key();
+        assert!(game_play_tag(publisher, "pond&version=1.0.0", None).is_err());
+        let mut package: PackageSpec = toml::from_str(
+            r#"name = "pond-hop"
+            version = "1.0.0-rc.2+build.15"
+            target = "native-test"
+            description = "Hop across the pond""#,
+        )?;
+        let location = "https://example.test/catalog";
+        let native = repo.publish(&keys, package.clone(), &payload).await?;
+        assert!(tag_value(&native.event, "r").is_err());
+        let snapshot = repo.catalog(&publisher.to_hex()).await?;
+        let head = Announcement::sign_direct(&keys, &repo, &snapshot, "pond-hop", location).await?;
+        assert!(tag_value(&head, "r").is_err());
+        assert_eq!(tag_value(&head, "t")?, "haps");
+
+        package.target = "iris-game-v1".into();
+        let game = repo.publish(&keys, package, &payload).await?;
+        let play = format!(
+            "https://games.iris.to/?game={}/pond-hop",
+            publisher.to_bech32()?
+        );
+        assert_eq!(
+            tag_value(&game.event, "r")?,
+            format!("{play}&version=1.0.0-rc.2%2Bbuild.15")
+        );
+        let snapshot = repo.catalog(&publisher.to_hex()).await?;
+        let mixed =
+            Announcement::sign_direct(&keys, &repo, &snapshot, "pond-hop", location).await?;
+        assert_eq!(tag_value(&mixed, "r")?, play);
+        assert!(mixed.tags.as_slice().contains(&Tag::hashtag("iris-game")));
+
+        // A pre-link listing has the same head content and editor-supplied metadata.
+        let prior = Announcement::verify(
+            EventBuilder::new(SOFTWARE_KIND, mixed.content)
+                .tags([
+                    Tag::identifier("pond-hop"),
+                    Tag::parse(["name", "Pond Hop"])?,
+                    Tag::hashtag("haps"),
+                    Tag::parse(["haps_head", "1"])?,
+                    Tag::parse(["summary", "Make a splash"])?,
+                ])
+                .sign_with_keys(&keys)?,
+        )?;
+        let sign = |previous| {
+            Announcement::sign_direct_with_listing(
+                &keys,
+                &repo,
+                &snapshot,
+                "pond-hop",
+                location,
+                Some(previous),
+            )
+        };
+        let updated = Announcement::verify(sign(&prior).await?)?;
+        assert_eq!(updated.event.content, prior.event.content);
+        assert_eq!(tag_value(&updated.event, "r")?, play);
+        assert_eq!(tag_value(&updated.event, "name")?, "Pond Hop");
+        assert_eq!(tag_value(&updated.event, "summary")?, "Make a splash");
+        assert_eq!(sign(&updated).await?, updated.event);
+        Ok(())
+    }
 
     #[test]
     fn package_relays_extend_only_unchanged_hashtree_defaults() {
