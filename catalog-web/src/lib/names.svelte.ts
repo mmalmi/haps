@@ -76,6 +76,7 @@ export function plainSummary(raw: string, max = 240) {
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
     .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
     .replace(/^#{1,6}\s+/gm, '')
+    .replace(/^\s*[-*+]\s+/gm, '')
     .replace(/[*_`~>]+/g, '')
     .replace(/\s+/g, ' ')
     .trim()

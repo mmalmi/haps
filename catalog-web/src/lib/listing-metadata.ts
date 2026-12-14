@@ -30,3 +30,65 @@ export function nativeListingMetadata(tags: string[][]) {
     images: [...new Set(tags.filter(t => t[0] === 'image' && listingImage(t[1])).map(t => t[1]))].slice(0, 8),
   }
 }
+
+export function hasMarkdownSyntax(text: string): boolean {
+  return (
+    /\r?\n/.test(text) ||
+    /(?:^|\s)(?:#{1,6}\s|[-*+]\s|\d+\.\s|>\s)/.test(text) ||
+    /(?:\*\*|__|~~|`[^`]+`|\[[^\]]+\]\([^)]+\)|https?:\/\/)/.test(text) ||
+    /(?:^|[\s(])(?:\*[^*\s]|_[^_\s])/.test(text)
+  )
+}
+
+export function resolvePackageDescriptions(
+  input: {
+    nativeSummary?: string
+    nativeDescription?: string
+    headDescription?: string
+    zapSummary?: string
+    zapDescription?: string
+  },
+  summarize: (raw: string, max?: number) => string,
+): { summaryText: string; longDescription?: string } {
+  const zapSummaryIsTruncatedDesc = Boolean(
+    input.zapDescription && input.zapSummary && input.zapDescription.startsWith(input.zapSummary.slice(0, 120)),
+  )
+  const head = input.headDescription?.trim() || undefined
+  const nativeSummary = input.nativeSummary?.trim() || undefined
+  const nativeDescription = input.nativeDescription?.trim() || undefined
+  const zapDescription = input.zapDescription?.trim() || undefined
+  const zapSummary = input.zapSummary?.trim() || undefined
+
+  if (nativeDescription) {
+    const rawSummary = nativeSummary ?? (head && !nativeDescription.startsWith(head.slice(0, 120)) ? head : '')
+    const summaryText = rawSummary ? summarize(rawSummary, 360) : ''
+    return {
+      summaryText,
+      longDescription: nativeDescription !== summaryText ? nativeDescription : undefined,
+    }
+  }
+
+  if (head) {
+    if (!nativeSummary && hasMarkdownSyntax(head)) {
+      return { summaryText: '', longDescription: head }
+    }
+    if (nativeSummary) {
+      const summaryText = summarize(nativeSummary, 360)
+      const longDescription = head !== nativeSummary && !head.startsWith(nativeSummary.slice(0, 120)) ? head : undefined
+      return { summaryText, longDescription }
+    }
+    return { summaryText: head, longDescription: undefined }
+  }
+
+  if (nativeSummary) {
+    return { summaryText: summarize(nativeSummary, 360), longDescription: zapDescription }
+  }
+
+  const summaryText = zapSummary && !zapSummaryIsTruncatedDesc ? summarize(zapSummary, 360) : ''
+  const longDescription =
+    zapDescription && (zapSummaryIsTruncatedDesc || zapDescription !== zapSummary) ? zapDescription : undefined
+  return {
+    summaryText,
+    longDescription: longDescription && longDescription !== summaryText ? longDescription : undefined,
+  }
+}

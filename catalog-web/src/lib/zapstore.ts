@@ -50,7 +50,7 @@ export function parseApp(event: Event) {
     id,
     name,
     summary: (field(event, 'summary') || event.content).slice(0, 360),
-    description: event.content.trim().slice(0, 4096),
+    description: event.content.trim().slice(0, 16384),
     icon: CDN_IMAGE.test(icon) || isIrisIcon(icon) ? icon : undefined,
     images,
     license,
@@ -73,7 +73,7 @@ export function parseRelease(event: Event, app: ZapApp) {
   if (!version || version.length > 160 || field(event, 'd') !== app.id + '@' + version) return
   const assets = [...new Set(values(event, 'e').filter(isCanonicalEventId))]
   if (!assets.length || assets.length > 64) return
-  return { event, version, channel: field(event, 'c'), notes: event.content.trim().slice(0, 4096), assets }
+  return { event, version, channel: field(event, 'c'), notes: event.content.trim().slice(0, 16384), assets }
 }
 export type ZapRelease = NonNullable<ReturnType<typeof parseRelease>>
 

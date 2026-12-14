@@ -43,6 +43,7 @@
   import GamePlayLink from '../components/GamePlayLink.svelte'
   import Icon from '../components/Icon.svelte'
   import Identity from '../components/Identity.svelte'
+  import MarkdownContent from '../components/MarkdownContent.svelte'
   import PackageTile from '../components/PackageTile.svelte'
   import Platforms from '../components/Platforms.svelte'
   import Statements from '../components/Statements.svelte'
@@ -52,7 +53,7 @@
   import { routeHref } from '../lib/router.svelte'
   import { GAME_TARGET, platformName } from '../lib/haps/platforms'
   import { isStable } from '../lib/haps/semver'
-  import { nativeListingMetadata } from '../lib/listing-metadata'
+  import { nativeListingMetadata, resolvePackageDescriptions } from '../lib/listing-metadata'
   import { imgproxy } from '../lib/imgproxy.svelte'
   import { displayName, formatBytes, formatDate, plainSummary, shortId } from '../lib/names.svelte'
   import { INDEXER, preferredApkUrl, type ZapAsset } from '../lib/zapstore'
@@ -220,13 +221,23 @@
   }
 
   const displayTitle = $derived(nativeListing?.name && nativeListing.name !== name ? nativeListing.name : zapApp?.name ?? name)
-  const zapSummaryIsTruncatedDesc = $derived(
-    Boolean(zapApp?.description && zapApp.summary && zapApp.description.startsWith(zapApp.summary.slice(0, 120))),
+  const descriptions = $derived(
+    resolvePackageDescriptions(
+      {
+        nativeSummary: nativeListing?.summary,
+        nativeDescription: nativeListing?.description,
+        headDescription: announcement?.head.description,
+        zapSummary: zapApp?.summary,
+        zapDescription: zapApp?.description,
+      },
+      plainSummary,
+    ),
   )
-  const summaryText = $derived(
-    nativeListing?.summary || announcement?.head.description || (zapApp && !zapSummaryIsTruncatedDesc ? plainSummary(zapApp.summary, 360) : ''),
+  const summaryText = $derived(descriptions.summaryText)
+  const longDescription = $derived(descriptions.longDescription)
+  const isLongNotes = $derived(
+    Boolean(selectedZapRelease?.notes && (selectedZapRelease.notes.length > 320 || selectedZapRelease.notes.split('\n').length > 5)),
   )
-  const longDescription = $derived(nativeListing?.description ?? (zapSummaryIsTruncatedDesc || zapApp?.description !== zapApp?.summary ? zapApp?.description : undefined))
   const primaryAsset = $derived(zapAssets.find((a) => a.event.id === selectedZapAssetId) ?? defaultAsset(zapAssets))
   const downloadUrl = $derived(preferredApkUrl(primaryAsset))
   const downloadName = $derived(
@@ -341,7 +352,7 @@
 
   {#if longDescription && longDescription !== summaryText}
     <section class="block about-text">
-      <p class="long-desc">{longDescription}</p>
+      <MarkdownContent text={longDescription} />
     </section>
   {/if}
 
@@ -473,10 +484,10 @@
             Release signed by {selectedZapRelease.event.pubkey === INDEXER ? 'a catalog indexer' : 'the listing signer'}.
           </p>
           {#if selectedZapRelease.notes}
-            <div class="notes" class:clamped={!showFullNotes && selectedZapRelease.notes.length > 320}>
-              <p>{selectedZapRelease.notes}</p>
+            <div class="notes" class:clamped={!showFullNotes && isLongNotes}>
+              <MarkdownContent text={selectedZapRelease.notes} compact />
             </div>
-            {#if selectedZapRelease.notes.length > 320}
+            {#if isLongNotes}
               <button type="button" class="ghost small-btn" onclick={() => (showFullNotes = !showFullNotes)}>
                 {showFullNotes ? 'Show less' : 'Show full release notes'}
               </button>
@@ -753,13 +764,6 @@
     background: var(--surface);
     box-shadow: 0 20px 60px rgb(0 0 0 / 0.65);
   }
-  .long-desc {
-    margin: 0;
-    font-size: 14px;
-    color: var(--text-muted);
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-  }
   .block {
     max-width: 820px;
     padding: 22px 0;
@@ -886,19 +890,14 @@
     font: inherit;
     font-size: 13px;
   }
-  .notes p {
-    margin: 0;
-    font-size: 13px;
-    color: var(--text-muted);
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
+  .notes {
+    min-width: 0;
   }
-  .notes.clamped p {
-    display: -webkit-box;
-    -webkit-line-clamp: 5;
-    line-clamp: 5;
-    -webkit-box-orient: vertical;
+  .notes.clamped {
+    max-height: 11rem;
     overflow: hidden;
+    -webkit-mask-image: linear-gradient(to bottom, #000 68%, transparent);
+    mask-image: linear-gradient(to bottom, #000 68%, transparent);
   }
   .details-grid {
     margin: 0;

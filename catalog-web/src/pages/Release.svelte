@@ -15,7 +15,7 @@
   import { packagePath, publisherPath, releasePath } from '../lib/haps/install'
   import { GAME_TARGET, comparePlatforms, guessVisitorPlatform, platformName, preferredTarget } from '../lib/haps/platforms'
   import { isStable } from '../lib/haps/semver'
-  import { displayName, formatBytes } from '../lib/names.svelte'
+  import { displayName, formatBytes, plainSummary } from '../lib/names.svelte'
   import {
     downloadReleaseFiles,
     fileBasename,
@@ -36,7 +36,8 @@
   })
   const announcement = $derived(catalog.packages.get(packageKey(publisher, name)))
   const listing = $derived(announcement && nativeListingMetadata(announcement.event.tags))
-  const summary = $derived(listing?.summary ?? announcement?.head.description)
+  const rawSummary = $derived(listing?.summary ?? announcement?.head.description)
+  const summary = $derived(rawSummary ? plainSummary(rawSummary, 360) : undefined)
   const loaded = $derived(catalog.packageStatus.get(packageKey(publisher, name)) === 'ready')
   const group = $derived(announcement && versionGroups(announcement).find((g) => g.version.raw === version))
   const latest = $derived(announcement && latestGroup(announcement))

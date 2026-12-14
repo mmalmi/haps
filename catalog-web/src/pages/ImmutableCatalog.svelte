@@ -3,6 +3,7 @@
   import Icon from '../components/Icon.svelte'
   import Identity from '../components/Identity.svelte'
   import InstallBox from '../components/InstallBox.svelte'
+  import MarkdownContent from '../components/MarkdownContent.svelte'
   import PackageTile from '../components/PackageTile.svelte'
   import { loadImmutableCatalog, type ImmutableCatalogSnapshot } from '../lib/haps/immutable'
   import { directGamePlayUrl } from '../lib/haps/install'
@@ -213,7 +214,7 @@
         {#if snapshot.truncated}<span class="chip">First 64 releases</span>{/if}
       </div>
       {#if selectedRelease.package.description}
-        <p class="description">{selectedRelease.package.description}</p>
+        <div class="description"><MarkdownContent text={selectedRelease.package.description} /></div>
       {/if}
     </div>
   </header>
