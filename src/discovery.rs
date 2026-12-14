@@ -154,13 +154,14 @@ impl Announcement {
             game_tags.push(Tag::hashtag("iris-game"));
             game_tags.push(game_play_tag(keys.public_key(), &game.data)?);
         }
-        if let Some(listing) = previous.filter(|a| a.head.is_some()) {
+        if let Some(listing) = previous {
             ensure!(
                 listing.name == name && listing.event.pubkey == keys.public_key(),
                 "listing predecessor belongs to a different package"
             );
             // Upgrade old Play links once even if the package head content is unchanged.
-            if listing.event.content == content
+            if listing.head.is_some()
+                && listing.event.content == content
                 && game_tags
                     .iter()
                     .all(|tag| listing.event.tags.as_slice().contains(tag))
@@ -168,16 +169,29 @@ impl Announcement {
                 return Ok(listing.event.clone());
             }
             tags[1] = Tag::parse(["name", tag_value(&listing.event, "name")?])?;
+            // The publisher owns the listing. Replace the routing tags generated
+            // above, keeping ordered artwork, categories and other metadata.
             tags.extend(
                 listing
                     .event
                     .tags
                     .iter()
                     .filter(|tag| {
-                        matches!(
-                            tag.as_slice()[0].as_str(),
-                            "summary" | "description" | "icon" | "image"
-                        )
+                        let fields = tag.as_slice();
+                        let value = fields.get(1).map(String::as_str);
+                        match fields[0].as_str() {
+                            "d" | "name" | "haps_catalog" | "haps_head" => false,
+                            "t" => !matches!(value, Some("haps" | "iris-game")),
+                            "r" => !value.is_some_and(|url| {
+                                url.starts_with("https://games.iris.to/?game=")
+                                    || (url.starts_with("https://games.iris.to/#/")
+                                        && url
+                                            .split('?')
+                                            .next()
+                                            .is_some_and(|path| path.ends_with("/play")))
+                            }),
+                            _ => true,
+                        }
                     })
                     .cloned(),
             );
@@ -957,6 +971,14 @@ mod tests {
                     Tag::hashtag("haps"),
                     Tag::parse(["haps_head", "1"])?,
                     Tag::parse(["summary", "Make a splash"])?,
+                    Tag::parse(["description", "A longer description"])?,
+                    Tag::parse(["icon", "icon.png"])?,
+                    Tag::parse(["image", "first.png"])?,
+                    Tag::parse(["image", "second.png"])?,
+                    Tag::hashtag("action"),
+                    Tag::hashtag("multiplayer"),
+                    Tag::parse(["website", "https://example.test/pond"])?,
+                    Tag::reference("https://example.test/source"),
                     Tag::hashtag("iris-game"),
                     Tag::reference(format!(
                         "https://games.iris.to/?game={}/pond-hop",
@@ -977,7 +999,32 @@ mod tests {
         };
         let updated = Announcement::verify(sign(&prior).await?)?;
         assert_eq!(updated.event.content, prior.event.content);
-        assert_eq!(tag_value(&updated.event, "r")?, play);
+        let metadata = |event: &Event| {
+            event
+                .tags
+                .iter()
+                .filter(|t| {
+                    let v = t.as_slice();
+                    !(v[0] == "r" && v[1].starts_with("https://games.iris.to/"))
+                })
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(metadata(&updated.event), metadata(&prior.event));
+        assert!(
+            updated
+                .event
+                .tags
+                .as_slice()
+                .contains(&Tag::reference(play))
+        );
+        assert!(
+            !updated
+                .event
+                .tags
+                .as_slice()
+                .contains(prior.event.tags.last().unwrap())
+        );
         assert_eq!(tag_value(&updated.event, "name")?, "Pond Hop");
         assert_eq!(tag_value(&updated.event, "summary")?, "Make a splash");
         assert_eq!(sign(&updated).await?, updated.event);

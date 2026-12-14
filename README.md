@@ -306,6 +306,15 @@ haps pack haps.toml --payload stage --out catalog
 `pack` signs a local catalog. Test it locally, then publish it
 with `haps publish catalog --name my-packages` or serve the directory over HTTPS.
 
+When updating a listing, Haps reads the publisher’s signed listings from the
+configured publishing relays, indexes and cache. It keeps the display name,
+description, artwork, screenshot order and categories, and updates the game’s
+Play link. Use `haps publish catalog --name my-packages --expect-listing-head EVENT_ID`
+to require the signed listing you reviewed. Repeat the flag for each package.
+A missing or mismatched ID stops publication before upload. A game catalog
+containing multiple versions also needs a previous listing. If it is missing,
+check that your publishing relays carry the existing listing.
+
 The **[publishing guide](https://appstore.iris.to/publish/)** ([Markdown](PUBLISHING.md)) covers staging, testing, Hashtree setup,
 sharing install commands, multiple platforms, ignore rules, and updates. No
 registry account or submission is required. Readers find packages by name or publisher through preset indexes and signed

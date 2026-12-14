@@ -222,6 +222,9 @@ struct ManifestArgs {
 
 #[derive(Args)]
 struct PublishArgs {
+    /// Require a specific signed listing for a package in this catalog before upload (repeatable).
+    #[arg(long, value_name = "EVENT_ID")]
+    expect_listing_head: Vec<nostr::EventId>,
     #[arg(value_name = "DIRECTORY")]
     catalog: PathBuf,
     /// Hashtree name to create or update under your hosting identity.
@@ -2397,6 +2400,7 @@ async fn run_import_release(
 
 async fn run_publish(home: &Path, config: &Config, args: PublishArgs) -> Result<()> {
     let PublishArgs {
+        expect_listing_head,
         catalog,
         name,
         key_file,
@@ -2407,13 +2411,14 @@ async fn run_publish(home: &Path, config: &Config, args: PublishArgs) -> Result<
     let expected = existing_catalog_signer(&path).await?;
     let keys = resolve_publisher_keys(home, key_file.as_deref(), expected)?;
     let discovery = refresh_publisher_listings(home, config, &keys).await?;
-    let events = haps::event_catalog::package_events_from_discovery(
+    let events = haps::event_catalog::package_events_with_heads(
         &discovery,
         home,
         &path,
         &keys,
         Some(&name),
         &std::env::current_dir()?,
+        &expect_listing_head,
     )
     .await?;
     discovery.queue(&events)?;
@@ -3604,7 +3609,9 @@ async fn refresh_publisher_listings(
     keys: &Keys,
 ) -> Result<Discovery> {
     let discovery = Discovery::open(home)?;
-    let relay = optional_relay_bus(home, config, "publisher listings").await;
+    // Publication explicitly writes to these relays even without discovery
+    // presets. Read the same destinations before replacing a signed listing.
+    let relay = haps::discovery::relay_bus(home).await?.map(Arc::new);
     let indexes = configured_indexes(config);
     if relay.is_some() || !indexes.is_empty() {
         let lookup = discovery

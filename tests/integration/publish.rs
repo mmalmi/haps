@@ -7,15 +7,46 @@ use std::{collections::BTreeMap, fs, process::Command};
 
 use crate::support::network;
 
+#[tokio::test]
+async fn game_update_requires_a_verified_listing_before_upload() -> anyhow::Result<()> {
+    use haps::{discovery::Discovery, event_catalog::package_events};
+    let temp = tempfile::tempdir()?;
+    let keys = nostr::Keys::generate();
+    let catalog = temp.path().join("catalog");
+    let payload = temp.path().join("payload");
+    let home = temp.path().join("home");
+    fs::create_dir(&payload)?;
+    fs::write(payload.join("game.json"), "{}")?;
+    let repo = Repository::local(catalog.clone())?;
+    for version in ["1.0.0", "1.1.0"] {
+        let spec: PackageSpec = toml::from_str(&format!(
+            "name='pond-hop'\nversion='{version}'\ntarget='iris-game-v1'\ndescription='Hop'"
+        ))?;
+        repo.publish(&keys, spec, &payload).await?;
+    }
+    // An invalid upload name ensures a failed guard cannot actually publish.
+    let err = package_events(&home, &catalog, &keys, Some("-invalid"))
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("missing previous listing for pond-hop"),
+        "{err}"
+    );
+    assert_eq!(Discovery::open(&home)?.pending()?, 0);
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn publish_checks_catalog_before_using_existing_or_bundled_htree() -> anyhow::Result<()> {
     let temp = tempfile::tempdir()?;
     let accept = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let events = std::sync::Arc::new(tokio::sync::Mutex::new(Vec::new()));
     let app = axum::Router::new()
         .route("/", axum::routing::get(network::relay))
         .route("/catalog/*path", axum::routing::get(network::catalog_file))
         .with_state(network::RelayState {
-            events: Default::default(),
+            events: events.clone(),
             catalog: temp.path().into(),
             accept: accept.clone(),
         });
@@ -97,7 +128,10 @@ fn main() {
     let haps = bundle.join(format!("haps{suffix}"));
     fs::copy(env!("CARGO_BIN_EXE_haps"), &haps)?;
     let marker = temp.path().join("marker");
-    let run = |binary: &std::path::Path, path: &std::path::Path, fail: bool| {
+    let publish = |binary: &std::path::Path,
+                   path: &std::path::Path,
+                   fail: bool,
+                   expected: Option<nostr::EventId>| {
         let mut command = Command::new(binary);
         command
             .env("PATH", path)
@@ -113,11 +147,16 @@ fn main() {
             .arg(&catalog)
             .args(["--name", "my-packages", "--key-file"])
             .arg(&key_file);
+        if let Some(head) = expected {
+            command.arg("--expect-listing-head").arg(head.to_hex());
+        }
         if fail {
             command.env("PUBLISH_FAIL", "1");
         }
         command.output().unwrap()
     };
+    let run =
+        |binary: &std::path::Path, path: &std::path::Path, fail| publish(binary, path, fail, None);
     let empty = temp.path().join("empty");
     fs::create_dir(&empty)?;
     let bundled = run(&haps, &empty, false);
@@ -136,6 +175,23 @@ fn main() {
         .await?;
     assert_eq!(announcements[0].name, "hello");
     assert!(announcements[0].head.is_some());
+    let original = announcements[0].event.clone();
+    fs::remove_file(&marker)?;
+    let wrong = nostr::EventId::from_byte_array([0; 32]);
+    let mismatch = publish(&haps, &empty, false, Some(wrong));
+    assert!(!mismatch.status.success());
+    assert!(String::from_utf8_lossy(&mismatch.stderr).contains("expected listing head"));
+    assert!(
+        !marker.exists(),
+        "unexpected listing must fail before upload"
+    );
+    let pinned = publish(&haps, &empty, false, Some(announcements[0].event.id));
+    assert!(
+        pinned.status.success(),
+        "{}",
+        String::from_utf8_lossy(&pinned.stderr)
+    );
+    assert!(marker.exists());
     let existing = temp.path().join("existing");
     fs::create_dir(&existing)?;
     fs::copy(&helper, existing.join(format!("htree{suffix}")))?;
@@ -336,25 +392,48 @@ fn main() {
         "publishing via ~/.hashtree/keys must preserve the home's existing identity.key"
     );
     // `haps publish` also resolves the catalog's existing signer from ~/.hashtree/keys without --key-file.
+    // A cold publisher with no discovery presets must still read the same
+    // configured relay it will write to, including edits from another tool.
+    let old = &original;
+    let edit = nostr::EventBuilder::new(old.kind, old.content.clone())
+        .tags(
+            old.tags
+                .iter()
+                .cloned()
+                .chain([nostr::Tag::hashtag("multiplayer")]),
+        )
+        .custom_created_at(nostr::Timestamp::from(old.created_at.as_secs() + 1))
+        .sign_with_keys(&keys)?;
+    let edited_id = edit.id;
+    events.lock().await.push(edit);
+    fs::write(
+        temp.path().join("hashtree/config.toml"),
+        format!("[nostr]\nrelays = ['{relay}']\n"),
+    )?;
     let auto_dir_publish = Command::new(&haps)
         .env("PATH", &empty)
         .env("PUBLISH_MARKER", &marker)
         .env("TEST_HOST", keys.public_key().to_bech32()?)
         .env("TEST_ROOT", hashtree_core::nhash_encode(&[1; 32])?)
-        .env("NOSTR_RELAYS", &relay)
+        .env_remove("NOSTR_RELAYS")
         .env("HTREE_PREFER_LOCAL_DAEMON", "false")
         .env("HTREE_CONFIG_DIR", temp.path().join("hashtree"))
         .args(["--no-defaults", "--home"])
         .arg(temp.path().join("home-auto"))
         .arg("publish")
         .arg(&catalog)
-        .args(["--name", "my-packages"])
+        .args(["--name", "my-packages", "--expect-listing-head"])
+        .arg(edited_id.to_hex())
         .output()?;
     assert!(
         auto_dir_publish.status.success(),
         "{}",
         String::from_utf8_lossy(&auto_dir_publish.stderr)
     );
+    let fresh = haps::discovery::Discovery::open(&temp.path().join("home-auto"))?
+        .announcements(Some(keys.public_key()))
+        .await?;
+    assert_eq!(fresh[0].event.id, edited_id);
     fs::remove_file(&marker)?;
     let file = catalog.join("catalog.json");
     let mut event: serde_json::Value = serde_json::from_slice(&fs::read(&file)?)?;

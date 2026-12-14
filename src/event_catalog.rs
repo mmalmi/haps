@@ -305,9 +305,57 @@ pub async fn package_events_from_discovery(
     legacy_name: Option<&str>,
     source_repository: &Path,
 ) -> Result<Vec<Event>> {
+    package_events_with_heads(
+        discovery,
+        home,
+        path,
+        keys,
+        legacy_name,
+        source_repository,
+        &[],
+    )
+    .await
+}
+
+pub async fn package_events_with_heads(
+    discovery: &Discovery,
+    home: &Path,
+    path: &Path,
+    keys: &Keys,
+    legacy_name: Option<&str>,
+    source_repository: &Path,
+    expected: &[nostr::EventId],
+) -> Result<Vec<Event>> {
     let repo = crate::repository::Repository::local(path.to_path_buf())?;
     let snapshot = repo.catalog(&keys.public_key().to_hex()).await?;
     let releases = repo.releases(&snapshot).await?;
+    let listings = discovery.announcements(Some(keys.public_key())).await?;
+    let mut events: Vec<_> = releases.iter().map(|r| r.event.clone()).collect();
+    let names: BTreeSet<_> = releases
+        .iter()
+        .filter(|r| r.event.pubkey == keys.public_key())
+        .map(|r| r.data.package.name.as_str())
+        .collect();
+    for id in expected {
+        ensure!(
+            listings
+                .iter()
+                .any(|a| a.head.is_some() && names.contains(a.name.as_str()) && a.event.id == *id),
+            "expected listing head {id} is not current for a package in this catalog"
+        );
+    }
+    // A cold or disconnected publisher may see no listing even though it has
+    // the game's release history. Never replace that listing with bare defaults.
+    let mut games = BTreeSet::new();
+    for release in releases.iter().filter(|r| {
+        r.event.pubkey == keys.public_key() && r.data.package.target == IRIS_GAME_TARGET
+    }) {
+        let name = &release.data.package.name;
+        ensure!(
+            games.insert(name) || listings.iter().any(|listing| listing.name == *name),
+            "missing previous listing for {name}; refresh from the game's publishing relays before retrying"
+        );
+    }
     crate::source_publication::ensure_available(
         releases
             .iter()
@@ -316,13 +364,6 @@ pub async fn package_events_from_discovery(
         source_repository,
     )?;
     let location = upload(home, path, legacy_name)?;
-    let listings = discovery.announcements(Some(keys.public_key())).await?;
-    let mut events: Vec<_> = releases.iter().map(|r| r.event.clone()).collect();
-    let names: BTreeSet<_> = releases
-        .iter()
-        .filter(|r| r.event.pubkey == keys.public_key())
-        .map(|r| r.data.package.name.as_str())
-        .collect();
     for name in names {
         let listing = listings.iter().find(|a| a.name == name);
         let event = Announcement::sign_direct_with_listing(
