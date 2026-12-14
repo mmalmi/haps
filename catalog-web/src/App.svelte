@@ -17,6 +17,8 @@
 <main class="wrap">
   {#if route.page === 'home'}
     <Home />
+  {:else if route.page === 'publish'}
+    {#await import('./pages/Publish.svelte') then { default: Publish }}<Publish />{/await}
   {:else if route.page === 'faq'}
     {#await import('./pages/Faq.svelte') then { default: Faq }}<Faq />{/await}
   {:else if route.page === 'settings'}
@@ -42,7 +44,7 @@
     <a href="/faq">FAQ</a>
     <a href="/settings">Settings</a>
     <a href={INSTALL_PATH}>CLI</a>
-    <a href={HAPS_PUBLISH_URL} target="_blank" rel="noopener noreferrer">Publish</a>
+    <a href={HAPS_PUBLISH_URL}>Publish</a>
     <a href={HAPS_SOURCE_URL} target="_blank" rel="noopener noreferrer">Source</a>
   </div>
 </footer>

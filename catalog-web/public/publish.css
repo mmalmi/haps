@@ -1,4 +1,4 @@
-:root {
+.publish-page {
   color-scheme: dark;
   background: #101113;
   color: #eeeae3;
@@ -6,38 +6,38 @@
   --accent: #e7a0d4;
   --line: #303136;
 }
-* { box-sizing: border-box }
-body { margin: auto; width: min(1040px, 92%); padding-bottom: 12vh }
-header, .brand, .actions { display: flex; align-items: center; gap: 12px }
-header { padding: 19px 0; justify-content: space-between; border-bottom: 1px solid var(--line) }
-.brand { color: inherit; font-size: 19px; font-weight: 700; text-decoration: none; letter-spacing: -.5px }
-a { color: var(--accent); text-underline-offset: 3px; overflow-wrap: anywhere }
-a:hover { color: white }
-main { display: grid; grid-template-columns: 196px minmax(0, 1fr); gap: 48px; margin-top: 40px }
-nav { align-self: start; position: sticky; top: 24px; display: grid; gap: 6px }
-nav a { font-size: 14px; color: #c4c5c8; padding: 6px 12px; text-decoration: none; border-left: 2px solid var(--line) }
-nav a:hover, nav a[aria-current] { border-color: var(--accent); color: var(--accent) }
-.actions { flex-wrap: wrap; font-size: 14px; margin-bottom: 20px }
-button { min-height: 40px; padding: 8px 14px; border-radius: 10px; font: inherit; font-weight: 600; border: 1px solid #44454a; color: inherit; background: #212326; cursor: pointer }
-#prompt { background: var(--accent); color: #181219; border-color: transparent }
-button:hover { filter: brightness(1.1) }
-[role=status] { overflow-wrap: anywhere; color: #c5efa6 }
-h1, h2 { line-height: 1.18; letter-spacing: -.035em; margin: 0 0 .5em }
-h1 { font-size: clamp(32px, 4vw, 46px) }
-h2 { font-size: 24px; border-top: 1px solid var(--line); padding-top: 24px; margin-top: 32px }
-p, ul { margin: 0 0 16px; color: #d3d3d5 }
-li { margin-bottom: 10px }
-ul { padding-left: 1.2em }
-code { font: .9em/1.55 ui-monospace, Menlo, Consolas, monospace; color: #c5efa6; overflow-wrap: anywhere }
-pre { margin: 14px 0 20px; border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; background: #191b1e; overflow-x: auto }
-details { border-bottom: 1px solid var(--line); scroll-margin-top: 20px }
-summary { color: var(--accent); cursor: pointer; font-weight: 600; padding: 16px 0 }
+.publish-page, .publish-page * { box-sizing: border-box }
+.publish-page { margin: auto; width: min(1040px, 92%); padding-bottom: 12vh }
+.publish-page header, .publish-page .brand, .publish-guide .actions { display: flex; align-items: center; gap: 12px }
+.publish-page header { padding: 19px 0; justify-content: space-between; border-bottom: 1px solid var(--line) }
+.publish-page .brand { color: inherit; font-size: 19px; font-weight: 700; text-decoration: none; letter-spacing: -.5px }
+.publish-page a, .publish-guide a { text-decoration: underline; color: var(--accent); text-underline-offset: 3px; overflow-wrap: anywhere }
+.publish-page a:hover, .publish-guide a:hover { color: white }
+.publish-guide { line-height: 1.6; display: grid; grid-template-columns: 196px minmax(0, 1fr); gap: 48px; margin-top: 40px }
+.publish-guide nav { align-self: start; position: sticky; top: 24px; display: grid; gap: 6px }
+.publish-guide nav a { font-size: 14px; color: #c4c5c8; padding: 6px 12px; text-decoration: none; border-left: 2px solid var(--line) }
+.publish-guide nav a:hover, .publish-guide nav a[aria-current] { border-color: var(--accent); color: var(--accent) }
+.publish-guide .actions { flex-wrap: wrap; font-size: 14px; margin-bottom: 20px }
+.publish-guide button { min-height: 40px; padding: 8px 14px; border-radius: 10px; font: inherit; font-weight: 600; border: 1px solid #44454a; color: inherit; background: #212326; cursor: pointer }
+.publish-guide #prompt { background: var(--accent); color: #181219; border-color: transparent }
+.publish-guide button:hover { filter: brightness(1.1) }
+.publish-guide [role=status] { overflow-wrap: anywhere; color: #c5efa6 }
+.publish-guide h1, .publish-guide h2 { line-height: 1.18; letter-spacing: -.035em; margin: 0 0 .5em }
+.publish-guide h1 { font-size: clamp(32px, 4vw, 46px) }
+.publish-guide h2 { font-size: 24px; border-top: 1px solid var(--line); padding-top: 24px; margin-top: 32px }
+.publish-guide p, .publish-guide ul { margin: 0 0 16px; color: #d3d3d5 }
+.publish-guide li { margin-bottom: 10px }
+.publish-guide ul { padding-left: 1.2em }
+.publish-guide code { font: .9em/1.55 ui-monospace, Menlo, Consolas, monospace; color: #c5efa6; overflow-wrap: anywhere }
+.publish-guide pre { margin: 14px 0 20px; border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; background: #191b1e; overflow-x: auto }
+.publish-guide details { border-bottom: 1px solid var(--line); scroll-margin-top: 20px }
+.publish-guide summary { color: var(--accent); cursor: pointer; font-weight: 600; padding: 16px 0 }
 @media (max-width: 760px) {
-  main { display: block; margin-top: 16px }
-  nav { position: static; display: flex; flex-wrap: wrap; margin-bottom: 24px; gap: 4px }
-  nav a { border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; font-size: 13px }
-  .actions { gap: 8px; font-size: 13px }
-  button { padding: 8px 10px; min-height: 44px }
-  h2 { font-size: 22px }
-  pre { white-space: pre-wrap; font-size: 14px; padding: 12px }
+  .publish-guide { display: block; margin-top: 16px }
+  .publish-guide nav { position: static; display: flex; flex-wrap: wrap; margin-bottom: 24px; gap: 4px }
+  .publish-guide nav a { border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; font-size: 13px }
+  .publish-guide .actions { gap: 8px; font-size: 13px }
+  .publish-guide button { padding: 8px 10px; min-height: 44px }
+  .publish-guide h2 { font-size: 22px }
+  .publish-guide pre { white-space: pre-wrap; font-size: 14px; padding: 12px }
 }

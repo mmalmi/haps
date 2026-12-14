@@ -5,7 +5,7 @@ import { CATALOG_ORIGIN, HAPS_SOURCE_URL, HAPS_PUBLISH_URL } from '../src/lib/co
 const canonical = CATALOG_ORIGIN + HAPS_PUBLISH_URL
 
 // Only repository-owned Markdown enters the build. Code examples stay inert.
-export function publishingFiles(source = readFileSync(new URL('../../PUBLISHING.md', import.meta.url), 'utf8')) {
+export function publishingGuide(source = readFileSync(new URL('../../PUBLISHING.md', import.meta.url), 'utf8')) {
   // Iris Git already routes on the fragment and reads section IDs from ?anchor=.
   const markdown = source.replace(/\]\(((?:[\w.-]+\/)*[\w.-]+\.(?:md|json))(?:#([\w-]+))?\)/g,
     (_, file, anchor) => `](${HAPS_SOURCE_URL}/${file}${anchor ? '?anchor=' + anchor : ''})`)
@@ -33,6 +33,21 @@ export function publishingFiles(source = readFileSync(new URL('../../PUBLISHING.
     },
   })
   const article = renderer.parse(markdown, { async: false }) + (referenceOpen ? '</details>' : '')
+  const content = `    <nav aria-label="On this page">${sections.join('\n')}</nav>
+    <article>
+      <div class="actions">
+        <button type="button" id="prompt" hidden>Copy agent prompt</button>
+        <button type="button" id="link" hidden>Copy URL</button>
+        <a href="/publish.md">Raw Markdown</a>
+        <span role="status"></span>
+      </div>
+      ${article}
+    </article>`
+  return { title, content, markdown }
+}
+
+export function publishingFiles(source?: string) {
+  const { title, content, markdown } = publishingGuide(source)
   const description = 'Package and test native apps and Iris Games locally, then sign, publish and verify releases with Haps.'
   const html = `<!doctype html>
 <html lang="en">
@@ -48,22 +63,13 @@ export function publishingFiles(source = readFileSync(new URL('../../PUBLISHING.
   <link rel="stylesheet" href="/publish.css">
   <script type="module" src="/publish.js"></script>
 </head>
-<body>
+<body class="publish-page">
   <header>
     <a class="brand" href="/"><img src="/mark.svg" width="28" height="28" alt="">Iris App Store</a>
     <a href="/install/">Get Haps</a>
   </header>
-  <main>
-    <nav aria-label="On this page">${sections.join('\n')}</nav>
-    <article>
-      <div class="actions">
-        <button type="button" id="prompt" hidden>Copy agent prompt</button>
-        <button type="button" id="link" hidden>Copy URL</button>
-        <a href="/publish.md">Raw Markdown</a>
-        <span role="status"></span>
-      </div>
-      ${article}
-    </article>
+  <main class="publish-guide">
+${content}
   </main>
 </body>
 </html>

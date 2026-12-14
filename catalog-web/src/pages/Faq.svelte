@@ -21,9 +21,7 @@
     </p>
     <div class="cta-row">
       <a class="primary" href={INSTALL_PATH}><Icon name="download" size={15} />Install Haps</a>
-      <a class="secondary" href={HAPS_PUBLISH_URL} target="_blank" rel="noopener noreferrer">
-        Publish an app <Icon name="external" size={14} />
-      </a>
+      <a class="secondary" href={HAPS_PUBLISH_URL}>Publish an app</a>
     </div>
   </header>
 

@@ -2,7 +2,7 @@
 import { fileURLToPath } from 'node:url'
 import { readFileSync } from 'node:fs'
 import { defineConfig } from 'vite'
-import { publishingFiles } from './scripts/publishing'
+import { publishingFiles, publishingGuide } from './scripts/publishing'
 import { svelte } from '@sveltejs/vite-plugin-svelte'
 
 const installer = new URL('../website/public/install.sh', import.meta.url)
@@ -12,7 +12,17 @@ export default defineConfig({
     svelte(),
     {
       name: 'haps-public-files',
+      resolveId(id) {
+        if (id === 'virtual:publishing-guide') return '\0' + id
+      },
+      load(id) {
+        if (id !== '\0virtual:publishing-guide') return
+        this.addWatchFile(fileURLToPath(new URL('../PUBLISHING.md', import.meta.url)))
+        const { title, content } = publishingGuide()
+        return `export default ${JSON.stringify({ title, content })}`
+      },
       buildStart() {
+        if (this.environment.mode !== 'build') return
         this.emitFile({ type: 'chunk', id: fileURLToPath(new URL('./src/publish.ts', import.meta.url)), fileName: 'publish.js' })
       },
       configureServer(server) {

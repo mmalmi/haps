@@ -115,7 +115,7 @@
         {/snippet}
         <div class="intro-actions">
           <a class="text-link" href="/faq">How it works</a>
-          <a class="text-link" href={HAPS_PUBLISH_URL} target="_blank" rel="noopener noreferrer">Publish <Icon name="external" size={12} /></a>
+          <a class="text-link" href={HAPS_PUBLISH_URL}>Publish</a>
         </div>
       </HapstoreDownload>
     </div>

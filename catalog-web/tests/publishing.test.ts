@@ -1,9 +1,20 @@
-import { browserUrl, catalogUrl } from '../src/lib/router.svelte'
+import { browserUrl, catalogUrl, parseRoute } from '../src/lib/router.svelte'
 import { siteLinks } from '../src/lib/site-links'
 import { describe, expect, it } from 'vitest'
 import { publishingFiles } from '../scripts/publishing'
+import guide from 'virtual:publishing-guide'
 
 describe('Haps publishing guide', () => {
+  it('navigates to the guide inside the catalog and keeps a reloadable address', () => {
+    for (const path of ['/publish', '/publish/', '/publish/index.html']) {
+      expect(parseRoute(path)).toEqual({ page: 'publish' })
+    }
+    const drive = new URL('http://store.iris.localhost:19181/publish/index.html#browser-games')
+    expect(browserUrl(drive).href).toBe(drive.href)
+    expect(parseRoute(catalogUrl(drive).pathname)).toEqual({ page: 'publish' })
+    expect(parseRoute('/publish.md')).toEqual({ page: 'not-found' })
+  })
+
   it('builds the walkthrough and reference for non-JS readers from the same Markdown', () => {
     const files = publishingFiles()
     const html = files['publish/index.html']
@@ -12,7 +23,9 @@ describe('Haps publishing guide', () => {
       expect(html).toContain(token)
       if (!token.startsWith('#')) expect(md).toContain(token)
     }
-    expect(html).toContain('id="browser-games"')
+    expect(html).toContain(guide.content)
+    expect(guide.content).toContain('id="browser-games"')
+    expect(guide.content).toContain('<h1>' + guide.title + '</h1>')
     expect(html).toContain('<details id="signing-keys">')
     expect(html).toContain('rel="alternate" type="text/markdown" href="/publish.md"')
     expect(html).not.toContain('href="README.md')
@@ -35,14 +48,14 @@ describe('Haps publishing guide', () => {
   })
 })
 
-
 it('stays on Drive for local guides and uses the launcher from hosted trees', () => {
   const drive = siteLinks(new URL('http://test.iris.localhost:19181/'))
   expect(drive.games).toMatch(/^http:\/\/games\.npub1\w{58}\.iris\.localhost:19181\/create.html$/)
   expect(drive.install).toBe('/install/index.html')
   expect(drive.publish).toBe('/publish/index.html')
   const hosted = siteLinks(new URL('https://test.hashtree.cc/'))
-  expect(hosted.games).toMatch(/^https:\/\/apps.iris.to\/#\/npub1\w{58}\/games\/create.html$/)
+  expect(hosted.games).toMatch(/^https:\/\/apps.iris.to\/#\/npub1\w{58}\/games\/create.html\?htree=1$/)
+  expect(hosted.guide).toMatch(/appstore\/publish\/index.html\?htree=1$/)
   expect(siteLinks(new URL('https://appstore.iris.to/')).games).toBe('https://games.iris.to/create')
 })
 

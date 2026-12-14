@@ -1,17 +1,19 @@
 // Path routes so shared links are plain URLs:
 //   /                      catalog (?q= search, ?os= platform filter)
+//   /publish/              publishing guide (also served as static HTML)
 //   /faq                   how Haps works, trust, publishers vs signers, comments
 //   /settings              browser settings (image proxy)
 //   /profiles              sign in and switch saved profiles
 //   /<npub>                publisher / listing signer (Haps + Zapstore apps)
 //   /<npub>/<name>         unified app page (Haps package and/or Zapstore Android app)
 //   /<npub>/<name>/<ver>   Haps release (?platform=<target> selects a platform)
-import { HAPS_PUBLISH_URL, INSTALL_PATH } from './config'
+import { INSTALL_PATH } from './config'
 import { siteLinks } from './site-links'
 import { decode } from 'nostr-tools/nip19'
 
 export type Route =
   | { page: 'home' }
+  | { page: 'publish' }
   | { page: 'faq' }
   | { page: 'settings' }
   | { page: 'profiles' }
@@ -20,7 +22,12 @@ export type Route =
   | { page: 'release'; publisher: string; name: string; version: string }
   | { page: 'not-found' }
 
+function isPublishPath(pathname: string) {
+  return pathname === '/publish' || pathname === '/publish/' || pathname === '/publish/index.html'
+}
+
 export function parseRoute(pathname: string): Route {
+  if (isPublishPath(pathname)) return { page: 'publish' }
   const parts = pathname
     .split('/')
     .filter(Boolean)
@@ -81,7 +88,10 @@ export function catalogUrl(url: URL) {
 
 export function browserUrl(url: URL) {
   const result = new URL(url)
-  if (siteLinks(url).portable) {
+  const links = siteLinks(url)
+  if (isPublishPath(url.pathname)) {
+    result.pathname = links.publish
+  } else if (links.portable) {
     result.pathname = '/index.html'
     if (url.pathname !== '/') result.searchParams.set('route', url.pathname)
   }
@@ -137,9 +147,9 @@ class Router {
     const href = anchor.getAttribute('href')
     if (!href || href.startsWith('#')) return
     const url = new URL(href, window.location.href)
-    if (url.origin !== window.location.origin || url.pathname === INSTALL_PATH || url.pathname === HAPS_PUBLISH_URL) return
+    if (url.origin !== window.location.origin || url.pathname === INSTALL_PATH || url.pathname === '/publish.md') return
     event.preventDefault()
-    this.navigate(url.pathname + url.search)
+    this.navigate(url.pathname + url.search + url.hash)
   }
 }
 

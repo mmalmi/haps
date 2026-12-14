@@ -15,8 +15,8 @@ export function siteLinks({ hostname, protocol, port }: Pick<Location, 'hostname
     publish: '/publish/' + file,
     gamesOrigin: drive ? gateway('games') : 'https://games.iris.to',
     games: drive ? gateway('games') + '/create.html'
-      : hosted ? launcher + '/games/create.html' : 'https://games.iris.to/create',
-    guide: hosted ? launcher + '/appstore/publish/index.html' : '',
+      : hosted ? launcher + '/games/create.html?htree=1' : 'https://games.iris.to/create',
+    guide: hosted ? launcher + '/appstore/publish/index.html?htree=1' : '',
     markdown: hosted ? `htree://${owner}/appstore/publish.md` : '',
   }
 }

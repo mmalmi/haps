@@ -75,7 +75,7 @@ their existing payload, release, audit and installation formats.
 
 ## Publishing guide
 
-Edit [PUBLISHING.md](../PUBLISHING.md) to update the [publishing guide](https://appstore.iris.to/publish/). The catalog generates the static HTML, `/publish.md`, `/llms.txt` and sitemap at build time. Keep reference topics under `## Reference` as level-three headings. The browser only needs JavaScript for clipboard shortcuts and opening reference links.
+Edit [PUBLISHING.md](../PUBLISHING.md) to update the [publishing guide](https://appstore.iris.to/publish/). The catalog generates the static HTML, `/publish.md`, `/llms.txt` and sitemap at build time. Keep reference topics under `## Reference` as level-three headings. The catalog lazy-loads the same article on the Publish route. Direct visits get complete HTML, with JavaScript for clipboard shortcuts, Drive links and opening reference sections.
 
 ## Develop
 
