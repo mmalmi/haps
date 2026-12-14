@@ -242,7 +242,7 @@ pub(crate) fn game_play_tag(publisher: PublicKey, data: &ReleaseData) -> Result<
     safe_name(&data.package.name)?;
     let manifest = hashtree_core::Cid::parse(&data.manifest)?;
     Ok(Tag::reference(format!(
-        "https://games.iris.to/?game={}/{}&nhash={}",
+        "https://games.iris.to/#/{}/{}/play?nhash={}",
         publisher.to_bech32()?,
         data.package.name,
         crate::event_catalog::root_hash(&manifest)?

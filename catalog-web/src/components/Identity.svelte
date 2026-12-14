@@ -10,6 +10,7 @@
   import { imgproxy } from '../lib/imgproxy.svelte'
   import { displayName, npub, socialProfileUrl } from '../lib/names.svelte'
   import { badgeDistance, followedByPresentation, socialBadgeTitle } from '../lib/relationships'
+  import { routeHref } from '../lib/router.svelte'
   import { social } from '../lib/social.svelte'
 
   let {
@@ -193,7 +194,7 @@
     <a
       bind:this={trigger}
       class="identity"
-      href={`/${key}`}
+      href={routeHref(`/${key}`)}
       onmouseenter={scheduleOpen}
       onmouseleave={scheduleClose}
       onfocus={scheduleOpen}
@@ -245,7 +246,7 @@
     }}
   >
     <div class="hc-head">
-      <a class="hc-who" href={`/${key}`} onclick={closeNow}>
+      <a class="hc-who" href={routeHref(`/${key}`)} onclick={closeNow}>
         {@render avatarBox(44, 16)}
         <span class="hc-name">{name}</span>
       </a>
@@ -275,7 +276,7 @@
       </div>
     {/if}
     <div class="hc-actions">
-      <a class="id-action" href={`/${key}`} onclick={closeNow}>View profile</a>
+      <a class="id-action" href={routeHref(`/${key}`)} onclick={closeNow}>View profile</a>
       <CopyButton
         text={key}
         class="id-action"

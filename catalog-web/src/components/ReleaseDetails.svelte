@@ -4,6 +4,7 @@
   import Icon from './Icon.svelte'
   import { catalog } from '../lib/catalog.svelte'
   import type { Announcement, ReleasePointer } from '../lib/haps/model'
+  import { nhashPath } from '../lib/haps/install'
   import { formatBytes, formatDate, noteId, shortId, shortNoteId } from '../lib/names.svelte'
   import {
     downloadSingleFile,
@@ -50,6 +51,11 @@
   })
 
   const totalSize = $derived(files ? totalManifestBytes(files) : 0)
+  const snapshotNhash = $derived(
+    announcement.head.payload.startsWith('htree://nhash1')
+      ? announcement.head.payload.slice('htree://'.length)
+      : '',
+  )
 
   async function saveOne(file: ManifestFile) {
     if (busyFile) return
@@ -178,6 +184,12 @@
       </div>
     {/if}
     <div><dt>Package head</dt><dd>Signed {formatDate(announcement.event.created_at)} · <code title={noteId(announcement.event.id)}>{shortNoteId(announcement.event.id)}</code></dd></div>
+    {#if snapshotNhash}
+      <div>
+        <dt>Snapshot</dt>
+        <dd><a href={nhashPath(snapshotNhash)} title={snapshotNhash}><code>{shortId(snapshotNhash)}</code></a></dd>
+      </div>
+    {/if}
   </dl>
 </div>
 

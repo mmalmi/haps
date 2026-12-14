@@ -59,13 +59,21 @@ it('stays on Drive for local guides and uses the launcher from hosted trees', ()
   expect(siteLinks(new URL('https://appstore.iris.to/')).games).toBe('https://games.iris.to/create')
 })
 
-it('keeps release selection on refresh without exposing transport parameters', () => {
+it('keeps release selection in #/ hash routes on web and Drive without leaking transport or query params', () => {
   const route = new URL('http://store.iris.localhost:19181/publisher/game/0.1.1?platform=iris-game-v1')
   const browser = browserUrl(route)
   expect(browser.pathname).toBe('/index.html')
+  expect(browser.search).toBe('')
+  expect(browser.hash).toBe('#/publisher/game/0.1.1?platform=iris-game-v1')
   expect(catalogUrl(browser).href).toBe(route.href)
+  // Legacy Drive ?route= bookmarks remain readable.
+  const legacyDrive = new URL('http://store.iris.localhost:19181/index.html?platform=iris-game-v1&route=%2Fpublisher%2Fgame%2F0.1.1')
+  expect(catalogUrl(legacyDrive).href).toBe(route.href)
   const frame = new URL('https://store.hashtree.cc/htree/owner/appstore/index.html?htree_c=private&htree_r=2')
   expect(catalogUrl(frame).href).toBe('https://store.hashtree.cc/')
   const web = new URL('https://appstore.iris.to/faq')
-  expect(browserUrl(web).href).toBe(web.href)
+  expect(browserUrl(web).href).toBe('https://appstore.iris.to/#/faq')
+  expect(catalogUrl(browserUrl(web)).href).toBe('https://appstore.iris.to/faq')
+  const webHome = new URL('https://appstore.iris.to/')
+  expect(browserUrl(webHome).href).toBe('https://appstore.iris.to/')
 })

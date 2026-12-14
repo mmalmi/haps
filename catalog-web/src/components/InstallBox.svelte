@@ -1,7 +1,7 @@
 <script lang="ts">
   import CopyButton from '@iris/svelte-ui/CopyButton.svelte'
   import Identity from './Identity.svelte'
-  import { installCommand } from '../lib/haps/install'
+  import { immutableInstallCommand, installCommand } from '../lib/haps/install'
   import { platformName } from '../lib/haps/platforms'
   import { noteId, shortNoteId } from '../lib/names.svelte'
 
@@ -11,10 +11,24 @@
     version,
     releaseId,
     target,
-  }: { publisher: string; name: string; version: string; releaseId: string; target: string } = $props()
-  const command = $derived(installCommand({ publisher, name, version, releaseId }))
+    nhash,
+    includeSelect = true,
+  }: {
+    publisher: string
+    name: string
+    version: string
+    releaseId: string
+    target: string
+    nhash?: string
+    includeSelect?: boolean
+  } = $props()
+  const command = $derived(
+    nhash
+      ? immutableInstallCommand(nhash, { publisher, name, version, releaseId }, includeSelect)
+      : installCommand({ publisher, name, version, releaseId }),
+  )
   // Wrap between arguments, never inside a flag and its value.
-  const parts = $derived(command.split(/ (?=npub1|--)/))
+  const parts = $derived(command.split(/ (?=npub1|nhash1|--)/))
 </script>
 
 <div class="install">

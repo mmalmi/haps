@@ -202,3 +202,29 @@ export async function readEventAt(payload: string, cid: string): Promise<Event |
   if (!bytes) return null
   return JSON.parse(new TextDecoder().decode(bytes)) as Event
 }
+
+/** Read a bounded file at the root of an immutable Hashtree payload directory (e.g. `catalog.json`). */
+export async function readRootFile(payload: string, path: string, signal?: AbortSignal): Promise<Uint8Array | null> {
+  if (!payload.startsWith('htree://nhash')) {
+    throw new Error('Only immutable Hashtree payloads can be read in the browser')
+  }
+  const root = nhashDecode(payload.slice('htree://'.length)) as CID
+  const cdn = cdnStore(BLOB_SERVERS, signal)
+  const outer = new HashTree({
+    store: readOnly(async (hash) => {
+      const bytes = await cdn.get(hash)
+      if (!bytes) throw new Error('Payload block unavailable')
+      return bytes
+    }),
+  })
+  const entry = await outer.resolvePath(root, path, signal)
+  if (!entry) return null
+  return await outer.readFile(entry.cid, { maxBytes: MAX_METADATA })
+}
+
+/** Read a JSON object stored at a Haps metadata CID inside an immutable payload repository. */
+export async function readJsonAt(payload: string, cid: string, signal?: AbortSignal): Promise<unknown | null> {
+  const bytes = await payloadRepository(payload, signal).readFile(toCid(cid), { maxBytes: MAX_METADATA })
+  if (!bytes) return null
+  return JSON.parse(new TextDecoder().decode(bytes))
+}

@@ -320,7 +320,7 @@ the package also contains native releases. The URL pins the signed file manifest
 including its Hashtree key.
 
 ```text
-https://games.iris.to/?game=<publisher-npub>/my-game&nhash=<manifest-nhash>
+https://games.iris.to/#/<publisher-npub>/my-game/play?nhash=<manifest-nhash>
 ```
 
 ### Updates and other platforms

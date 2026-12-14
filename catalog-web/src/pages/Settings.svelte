@@ -1,6 +1,7 @@
 <script lang="ts">
   import Icon from '../components/Icon.svelte'
   import { DEFAULT_IMGPROXY_CONFIG, imgproxy } from '../lib/imgproxy.svelte'
+  import { routeHref } from '../lib/router.svelte'
 
   let enabled = $state(imgproxy.settings.enabled)
   let fallbackToOriginal = $state(imgproxy.settings.fallbackToOriginal)
@@ -69,7 +70,7 @@
 </svelte:head>
 
 <nav class="crumbs" aria-label="Breadcrumb">
-  <a href="/">Apps</a><span>/</span>
+  <a href={routeHref('/')}>Apps</a><span>/</span>
   <span aria-current="page">Settings</span>
 </nav>
 

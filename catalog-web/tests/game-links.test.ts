@@ -1,7 +1,7 @@
 import { nhashDecode, toHex } from '@hashtree/core'
 import { npubEncode } from 'nostr-tools/nip19'
 import { describe, expect, it } from 'vitest'
-import { gamePlayUrl } from '../src/lib/haps/install'
+import { directGamePlayUrl, gamePlayUrl } from '../src/lib/haps/install'
 import type { Release } from '../src/lib/haps/model'
 import { GAME_TARGET, platformName } from '../src/lib/haps/platforms'
 import { parseVersion } from '../src/lib/haps/semver'
@@ -16,17 +16,26 @@ const release = {
 const web = new URL('https://appstore.iris.to/')
 
 describe('browser game actions', () => {
-  it('pins the signed manifest including its key and ignores publisher-supplied URLs', () => {
+  it('pins the signed manifest in #/npub/game/play?nhash=... and ignores publisher-supplied URLs', () => {
     expect(platformName(GAME_TARGET)).toBe('Browser game')
     const play = new URL(gamePlayUrl(publisher, 'test-game', pointer, release, web)!)
     expect(play.origin).toBe('https://games.iris.to')
-    expect(play.searchParams.get('game')).toBe(npubEncode(publisher) + '/test-game')
-    const cid = nhashDecode(play.searchParams.get('nhash')!)
+    expect(play.pathname).toBe('/')
+    expect(play.search).toBe('')
+    const [hashPath, hashQuery] = play.hash.slice(1).split('?')
+    expect(hashPath).toBe(`/${npubEncode(publisher)}/test-game/play`)
+    const nhash = new URLSearchParams(hashQuery).get('nhash')!
+    const cid = nhashDecode(nhash)
     expect(toHex(cid.hash) + ':' + toHex(cid.key!)).toBe(release.manifest)
     const drive = new URL('http://store.test.iris.localhost:19200/index.html')
     const local = new URL(gamePlayUrl(publisher, 'test-game', pointer, release, drive)!)
     expect(local.origin).toMatch(/^http:\/\/games\.npub1\w{58}\.iris\.localhost:19200$/)
-    expect(local.search).toBe(play.search)
+    expect(local.hash).toBe(play.hash)
+
+    const direct = new URL(directGamePlayUrl(release, web)!)
+    expect(direct.origin).toBe('https://games.iris.to')
+    expect(direct.search).toBe('')
+    expect(direct.hash).toBe(`#/${nhash}`)
   })
 
   it('rejects mismatched releases and native targets', () => {
@@ -35,5 +44,6 @@ describe('browser game actions', () => {
     const target = 'aarch64-apple-darwin'
     expect(gamePlayUrl(publisher, 'test-game', { ...pointer, target },
       { ...release, package: { ...release.package, target } }, web)).toBeNull()
+    expect(directGamePlayUrl({ ...release, package: { ...release.package, target } }, web)).toBeNull()
   })
 })

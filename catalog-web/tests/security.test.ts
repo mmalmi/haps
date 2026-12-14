@@ -13,6 +13,10 @@ describe('catalog-web XSS and redirect hardening', () => {
   it('keeps post-login redirects strictly same-origin and blocks backslash smuggling', () => {
     const origin = 'https://appstore.iris.to'
     expect(safeReturnPath('/npub1abc/app?tab=1#top', origin)).toBe('/npub1abc/app?tab=1#top')
+    expect(safeReturnPath('#/npub1abc/app?platform=linux', origin)).toBe('/#/npub1abc/app?platform=linux')
+    expect(safeReturnPath('/#/npub1abc/app?platform=linux', origin)).toBe('/#/npub1abc/app?platform=linux')
+    expect(safeReturnPath('#//evil.example/phish', origin)).toBe('/')
+    expect(safeReturnPath('/#//evil.example/phish', origin)).toBe('/')
     expect(safeReturnPath('/\\evil.example/phish', origin)).toBe('/')
     expect(safeReturnPath('//evil.example/phish', origin)).toBe('/')
     expect(safeReturnPath('https://evil.example', origin)).toBe('/')

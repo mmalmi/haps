@@ -12,10 +12,10 @@
   import ReleaseDetails from '../components/ReleaseDetails.svelte'
   import { catalog, latestGroup, packageKey, versionGroups } from '../lib/catalog.svelte'
   import { classifyClaim, type Claim, type ClaimKind } from '../lib/haps/claims'
-  import { packagePath, releasePath } from '../lib/haps/install'
+  import { packagePath, publisherPath, releasePath } from '../lib/haps/install'
   import { GAME_TARGET, comparePlatforms, guessVisitorPlatform, platformName, preferredTarget } from '../lib/haps/platforms'
   import { isStable } from '../lib/haps/semver'
-  import { displayName, formatBytes, npub } from '../lib/names.svelte'
+  import { displayName, formatBytes } from '../lib/names.svelte'
   import {
     downloadReleaseFiles,
     fileBasename,
@@ -26,7 +26,7 @@
     type ManifestFile,
   } from '../lib/release-files'
   import { inNetwork } from '../lib/relationships'
-  import { router } from '../lib/router.svelte'
+  import { routeHref, router } from '../lib/router.svelte'
   import { social } from '../lib/social.svelte'
 
   let { publisher, name, version }: { publisher: string; name: string; version: string } = $props()
@@ -182,8 +182,8 @@
 </svelte:head>
 
 <nav class="crumbs" aria-label="Breadcrumb">
-  <a href="/">Apps</a><span>/</span>
-  <a href={`/${npub(publisher)}`}>{displayName(publisher)}</a><span>/</span>
+  <a href={routeHref('/')}>Apps</a><span>/</span>
+  <a href={publisherPath(publisher)}>{displayName(publisher)}</a><span>/</span>
   <a href={packagePath(publisher, name)}>{name}</a><span>/</span>
   <span aria-current="page">{version}</span>
 </nav>

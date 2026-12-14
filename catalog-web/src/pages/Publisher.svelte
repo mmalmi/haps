@@ -6,6 +6,7 @@
   import { displayName } from '../lib/names.svelte'
   import { hapsListing, zapstoreListing } from '../lib/listing'
   import { INDEXER } from '../lib/zapstore'
+  import { routeHref } from '../lib/router.svelte'
   import { zapstore } from '../lib/zapstore-list.svelte'
 
   let { publisher }: { publisher: string } = $props()
@@ -32,7 +33,7 @@
   <title>{displayName(publisher)} · Iris App Store</title>
 </svelte:head>
 
-<nav class="crumbs" aria-label="Breadcrumb"><a href="/">Apps</a><span>/</span><span aria-current="page">{displayName(publisher)}</span></nav>
+<nav class="crumbs" aria-label="Breadcrumb"><a href={routeHref('/')}>Apps</a><span>/</span><span aria-current="page">{displayName(publisher)}</span></nav>
 
 <section class="who">
   <Identity pubkey={publisher} size={64} link={false} actions />

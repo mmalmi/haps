@@ -3,6 +3,7 @@ import { npubEncode } from 'nostr-tools/nip19'
 import { newerEvent, SOFTWARE_KIND, verifySigned } from './haps/model'
 import { isCanonicalEventId } from './haps/validate'
 import { isIrisIcon, isIrisScreenshot } from './listing-metadata'
+import { routeHref } from './router.svelte'
 
 export const RELEASE_KIND = 30063
 export const ASSET_KIND = 3063
@@ -56,8 +57,8 @@ export function parseApp(event: Event) {
     url: safeHttps(field(event, 'url')),
     repository: safeHttps(field(event, 'repository')),
     tags,
-    // Unified canonical URL: /<npub>/<id>, same structure as Haps packages.
-    path: '/' + npubEncode(event.pubkey) + '/' + encodeURIComponent(id),
+    // Unified canonical URL: /#/<npub>/<id>, same structure as Haps packages.
+    path: routeHref('/' + npubEncode(event.pubkey) + '/' + encodeURIComponent(id)),
   }
 }
 export type ZapApp = NonNullable<ReturnType<typeof parseApp>>

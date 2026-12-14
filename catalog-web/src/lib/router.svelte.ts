@@ -1,13 +1,17 @@
-// Path routes so shared links are plain URLs:
-//   /                      catalog (?q= search, ?os= platform filter)
-//   /publish/              publishing guide (also served as static HTML)
-//   /faq                   how Haps works, trust, publishers vs signers, comments
-//   /settings              browser settings (image proxy)
-//   /profiles              sign in and switch saved profiles
-//   /<npub>                publisher / listing signer (Haps + Zapstore apps)
-//   /<npub>/<name>         unified app page (Haps package and/or Zapstore Android app)
-//   /<npub>/<name>/<ver>   Haps release (?platform=<target> selects a platform)
-import { INSTALL_PATH } from './config'
+// Client-side hash routes so publisher keys, app paths, search queries, and
+// encrypted nhash links stay in the URL fragment and are never sent to servers:
+//   /                       catalog (#/?q= search, &os= platform filter)
+//   /publish/               publishing guide (also served as static HTML)
+//   #/faq                   how Haps works, trust, publishers vs signers, comments
+//   #/settings              browser settings (image proxy)
+//   #/profiles              sign in and switch saved profiles
+//   #/<npub>                publisher / listing signer (Haps + Zapstore apps)
+//   #/<npub>/<name>         unified app page (Haps package and/or Zapstore Android app)
+//   #/<npub>/<name>/<ver>   Haps release (?platform=<target> selects a platform)
+//   #/<nhash>               direct immutable Haps catalog snapshot (zero Nostr relay lookup)
+// Legacy path URLs (/npub…, /faq, /settings, /profiles, /index.html?route=…) remain readable.
+import { nhashDecode } from '@hashtree/core'
+import { INSTALL_PATH, SPA_ENTRY } from './config'
 import { siteLinks } from './site-links'
 import { decode } from 'nostr-tools/nip19'
 
@@ -20,13 +24,25 @@ export type Route =
   | { page: 'publisher'; publisher: string }
   | { page: 'package'; publisher: string; name: string }
   | { page: 'release'; publisher: string; name: string; version: string }
+  | { page: 'nhash'; nhash: string }
   | { page: 'not-found' }
 
 function isPublishPath(pathname: string) {
   return pathname === '/publish' || pathname === '/publish/' || pathname === '/publish/index.html'
 }
 
-export function parseRoute(pathname: string): Route {
+/** Build a canonical href for an internal SPA route (`/` or `/#/...`, or `/index.html#/...` on Drive/Hashtree). */
+export function routeHref(path: string, entry = SPA_ENTRY): string {
+  if (!path || path === '/') return entry
+  if (path.startsWith('#/')) return entry + path
+  if (path.startsWith('/#/')) return entry + path.slice(1)
+  return path.startsWith('/') ? `${entry}#${path}` : `${entry}#/${path}`
+}
+
+export function parseRoute(input: string): Route {
+  const withoutHash = input.startsWith('#/') ? input.slice(1) : input.startsWith('/#/') ? input.slice(2) : input
+  const queryStart = withoutHash.indexOf('?')
+  const pathname = queryStart === -1 ? withoutHash : withoutHash.slice(0, queryStart)
   if (isPublishPath(pathname)) return { page: 'publish' }
   const parts = pathname
     .split('/')
@@ -42,6 +58,14 @@ export function parseRoute(pathname: string): Route {
   if (parts.length === 1 && parts[0] === 'faq') return { page: 'faq' }
   if (parts.length === 1 && parts[0] === 'settings') return { page: 'settings' }
   if (parts.length === 1 && parts[0] === 'profiles') return { page: 'profiles' }
+  if (parts.length === 1 && parts[0].startsWith('nhash1')) {
+    try {
+      nhashDecode(parts[0])
+      return { page: 'nhash', nhash: parts[0] }
+    } catch {
+      return { page: 'not-found' }
+    }
+  }
   let publisher: string
   try {
     const decoded = decode(parts[0])
@@ -58,11 +82,19 @@ export function parseRoute(pathname: string): Route {
 
 /** Resolve a same-origin post-login return path, rejecting off-origin or backslash-smuggled URLs. */
 export function safeReturnPath(from: string | null | undefined, origin: string): string {
-  if (!from || !from.startsWith('/') || from.startsWith('//') || from.startsWith('/\\')) {
+  if (!from) return '/'
+  const candidate = from.startsWith('#/') ? '/' + from : from
+  if (
+    !candidate.startsWith('/') ||
+    candidate.startsWith('//') ||
+    candidate.startsWith('/\\') ||
+    candidate.startsWith('/#//') ||
+    candidate.startsWith('/#/\\')
+  ) {
     return '/'
   }
   try {
-    const parsed = new URL(from, origin)
+    const parsed = new URL(candidate, origin)
     if (parsed.origin !== origin) return '/'
     return parsed.pathname + parsed.search + parsed.hash
   } catch {
@@ -70,14 +102,24 @@ export function safeReturnPath(from: string | null | undefined, origin: string):
   }
 }
 
-// Keep dynamic routes reloadable on file-only gateways. Do not copy launcher
-// transport parameters into catalog links or login return paths.
+// Parse browser URLs (#/... hash routes, static /publish/, and legacy path or ?route= links)
+// into a normalized catalog URL without launcher transport parameters.
 export function catalogUrl(url: URL) {
   const links = siteLinks(url)
   if (links.hosted && url.pathname.startsWith('/htree/') && url.pathname.endsWith('/index.html')) {
     url.pathname = '/index.html'
     url.searchParams.delete('htree_c')
     url.searchParams.delete('htree_r')
+  }
+  if (url.hash.startsWith('#/')) {
+    const raw = url.hash.slice(1)
+    const queryIndex = raw.indexOf('?')
+    const hashPath = queryIndex === -1 ? raw : raw.slice(0, queryIndex)
+    const hashSearch = queryIndex === -1 ? '' : raw.slice(queryIndex)
+    url.pathname = hashPath.startsWith('//') || hashPath.startsWith('/\\') ? '/not-found' : hashPath
+    url.search = hashSearch
+    url.hash = ''
+    return url
   }
   if (links.portable && url.pathname === '/index.html') {
     url.pathname = url.searchParams.get('route') || '/'
@@ -87,13 +129,21 @@ export function catalogUrl(url: URL) {
 }
 
 export function browserUrl(url: URL) {
-  const result = new URL(url)
-  const links = siteLinks(url)
-  if (isPublishPath(url.pathname)) {
+  const canon = catalogUrl(new URL(url))
+  const links = siteLinks(canon)
+  const result = new URL(canon.origin + '/')
+  if (isPublishPath(canon.pathname)) {
     result.pathname = links.publish
-  } else if (links.portable) {
-    result.pathname = '/index.html'
-    if (url.pathname !== '/') result.searchParams.set('route', url.pathname)
+    result.search = canon.search
+    result.hash = canon.hash
+    return result
+  }
+  result.pathname = links.portable ? '/index.html' : '/'
+  const normalizedPath = canon.pathname === '/index.html' ? '/' : canon.pathname
+  if (normalizedPath === '/' && !canon.search) {
+    result.hash = canon.hash
+  } else {
+    result.hash = '#' + normalizedPath + canon.search
   }
   return result
 }
@@ -101,6 +151,9 @@ export function browserUrl(url: URL) {
 class Router {
   url = $state(catalogUrl(new URL(typeof window !== 'undefined' ? window.location.href : 'https://appstore.iris.to/')))
   route = $derived(parseRoute(this.url.pathname))
+  currentRoute = $derived(
+    this.url.pathname === '/' && !this.url.search ? '/' : '#' + this.url.pathname + this.url.search,
+  )
 
   constructor() {
     if (typeof window === 'undefined') return
@@ -109,7 +162,22 @@ class Router {
       window.location.replace(INSTALL_PATH + this.url.search)
       return
     }
+    // Canonicalize legacy path/query SPA URLs to #/ hash routes without losing shared-login flags.
+    const currentHref = window.location.href
+    const current = new URL(currentHref)
+    if (
+      !current.searchParams.has('irisLogin') &&
+      !isPublishPath(current.pathname) &&
+      current.pathname !== INSTALL_PATH
+    ) {
+      const canonical = browserUrl(current)
+      if (canonical.href !== currentHref) {
+        history.replaceState(null, '', canonical)
+        this.sync()
+      }
+    }
     window.addEventListener('popstate', () => this.sync())
+    window.addEventListener('hashchange', () => this.sync())
     document.addEventListener('click', (event) => this.intercept(event))
   }
 
@@ -118,21 +186,23 @@ class Router {
   }
 
   navigate(href: string, { replace = false, keepScroll = false } = {}) {
-    const next = new URL(href, window.location.href)
+    const resolvedInput = href.startsWith('#/') ? '/' + href : href
+    const next = new URL(resolvedInput, window.location.href)
     if (next.protocol !== 'https:' && next.protocol !== 'http:') return
     if (next.origin !== window.location.origin) {
       window.location.assign(next)
       return
     }
-    const address = browserUrl(next)
+    const target = catalogUrl(new URL(next))
+    const address = browserUrl(target)
     if (replace) history.replaceState(null, '', address)
     else history.pushState(null, '', address)
-    const samePage = next.pathname === this.url.pathname
+    const samePage = target.pathname === this.url.pathname
     this.sync()
     if (!keepScroll && !samePage) window.scrollTo(0, 0)
   }
 
-  /** Update query parameters without adding history entries. */
+  /** Update query parameters inside the hash route without adding history entries. */
   setParam(name: string, value: string | null) {
     const next = new URL(this.url)
     if (value) next.searchParams.set(name, value)
@@ -145,8 +215,10 @@ class Router {
     const anchor = (event.target as Element | null)?.closest?.('a')
     if (!anchor || anchor.target || anchor.hasAttribute('download')) return
     const href = anchor.getAttribute('href')
-    if (!href || href.startsWith('#')) return
-    const url = new URL(href, window.location.href)
+    if (!href) return
+    // Keep plain in-page section anchors (#browser-games) native while routing #/... SPA links.
+    if (href.startsWith('#') && !href.startsWith('#/')) return
+    const url = new URL(href.startsWith('#/') ? '/' + href : href, window.location.href)
     if (url.origin !== window.location.origin || url.pathname === INSTALL_PATH || url.pathname === '/publish.md') return
     event.preventDefault()
     this.navigate(url.pathname + url.search + url.hash)

@@ -22,6 +22,7 @@ export const DEFAULT_STARTING_POINT_NAME = 'Sirius Business Ltd'
 
 export const CATALOG_ORIGIN = 'https://appstore.iris.to'
 const links = siteLinks(typeof location === 'undefined' ? new URL(CATALOG_ORIGIN) : location)
+export const SPA_ENTRY = links.portable ? '/index.html' : '/'
 export const INSTALL_PATH = links.install
 export const SOCIAL_ORIGIN = 'https://social.iris.to'
 export const HAPS_PUBLISH_URL = links.publish

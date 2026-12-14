@@ -2,6 +2,7 @@
   import SocialDistanceBadge from '@iris/svelte-ui/SocialDistanceBadge.svelte'
   import Icon from '../components/Icon.svelte'
   import { HAPS_PUBLISH_URL, INSTALL_PATH } from '../lib/config'
+  import { routeHref } from '../lib/router.svelte'
 </script>
 
 <svelte:head>
@@ -9,7 +10,7 @@
 </svelte:head>
 
 <nav class="crumbs" aria-label="Breadcrumb">
-  <a href="/">Apps</a><span>/</span>
+  <a href={routeHref('/')}>Apps</a><span>/</span>
   <span aria-current="page">FAQ</span>
 </nav>
 
@@ -126,7 +127,7 @@
       <li><strong>Open Nostr comments</strong> — Threaded NIP-22 comments sync across compatible Nostr app catalogs.</li>
       <li><strong>Automatic spam hiding</strong> — Accounts muted in your network are hidden automatically (with a toggle to show them).</li>
       <li><strong>Private browsing</strong> — Browsing and searching are completely anonymous; signing in never publishes anything unless you post a comment.</li>
-      <li><strong>Image proxy</strong> — External icons, avatars, and screenshots load through an image proxy by default, configurable in <a href="/settings">Settings</a>.</li>
+      <li><strong>Image proxy</strong> — External icons, avatars, and screenshots load through an image proxy by default, configurable in <a href={routeHref('/settings')}>Settings</a>.</li>
     </ul>
   </section>
 </article>

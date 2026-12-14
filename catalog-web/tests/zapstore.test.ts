@@ -49,7 +49,7 @@ describe('Zapstore signed catalog', () => {
   })
   it('resolves a release to the exact APK event, including different asset IDs, versions, and signers', () => {
     expect(app.name).toBe('Notes')
-    expect(app.path).toMatch(/^\/npub1[a-z0-9]+\/org\.example\.notes$/)
+    expect(app.path).toMatch(/^\/#\/npub1[a-z0-9]+\/org\.example\.notes$/)
     expect(app.images).toEqual(['https://cdn.zapstore.dev/' + 'a'.repeat(64)])
     expect(app.url).toBe('https://notes.example/')
     expect(app.repository).toBeUndefined()

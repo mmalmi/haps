@@ -25,7 +25,7 @@
   import { ZAPSTORE_RELAY } from '../lib/config'
   import { formatRelative } from '../lib/names.svelte'
   import { lookup, publishEvent, readZapstore } from '../lib/net/nostr'
-  import { router } from '../lib/router.svelte'
+  import { routeHref, router } from '../lib/router.svelte'
   import { social } from '../lib/social.svelte'
 
   let {
@@ -137,7 +137,7 @@
   const hiddenCount = $derived(allComments.length - allComments.filter((c) => !isHidden(c.pubkey)).length)
   const threads = $derived(buildThread(visibleComments))
   const ready = $derived(threadStatus.get(cacheKey) === 'ready')
-  const signInHref = $derived(`/profiles?from=${encodeURIComponent(router.url.pathname + router.url.search)}`)
+  const signInHref = $derived(routeHref(`/profiles?from=${encodeURIComponent(router.currentRoute)}`))
 
   function authorBadge(author: string): { tone: string; text: string } | null {
     if (author === pubkey) return { tone: 'accent', text: 'Publisher' }

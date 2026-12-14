@@ -5,7 +5,7 @@
   import Package from './pages/Package.svelte'
   import ReleasePage from './pages/Release.svelte'
   import NotFound from './pages/NotFound.svelte'
-  import { router } from './lib/router.svelte'
+  import { routeHref, router } from './lib/router.svelte'
   import { accounts } from './lib/accounts.svelte'
   import { HAPS_PUBLISH_URL, HAPS_SOURCE_URL, INSTALL_PATH } from './lib/config'
 
@@ -33,16 +33,20 @@
     {#key `${route.publisher}/${route.name}/${route.version}`}
       <ReleasePage publisher={route.publisher} name={route.name} version={route.version} />
     {/key}
+  {:else if route.page === 'nhash'}
+    {#await import('./pages/ImmutableCatalog.svelte') then { default: ImmutableCatalog }}
+      {#key route.nhash}<ImmutableCatalog nhash={route.nhash} />{/key}
+    {/await}
   {:else}
     <NotFound />
   {/if}
 </main>
 <footer class="wrap footer">
-  <a href="/" class="foot-brand"><img src="/mark.svg" width="20" height="20" alt="" />Iris App Store</a>
+  <a href={routeHref('/')} class="foot-brand"><img src="/mark.svg" width="20" height="20" alt="" />Iris App Store</a>
   <span class="muted">Powered by Haps</span>
   <div class="foot-links">
-    <a href="/faq">FAQ</a>
-    <a href="/settings">Settings</a>
+    <a href={routeHref('/faq')}>FAQ</a>
+    <a href={routeHref('/settings')}>Settings</a>
     <a href={INSTALL_PATH}>CLI</a>
     <a href={HAPS_PUBLISH_URL}>Publish</a>
     <a href={HAPS_SOURCE_URL} target="_blank" rel="noopener noreferrer">Source</a>

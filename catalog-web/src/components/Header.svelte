@@ -6,13 +6,13 @@
   import { catalog } from '../lib/catalog.svelte'
   import { imgproxy } from '../lib/imgproxy.svelte'
   import { displayName } from '../lib/names.svelte'
-  import { router } from '../lib/router.svelte'
+  import { routeHref, router } from '../lib/router.svelte'
   import { INSTALL_PATH } from '../lib/config'
 
   const onProfiles = $derived(router.route.page === 'profiles')
   const onSettings = $derived(router.route.page === 'settings')
   const profilesHref = $derived(
-    onProfiles ? '/profiles' : `/profiles?from=${encodeURIComponent(router.url.pathname + router.url.search)}`,
+    onProfiles ? routeHref('/profiles') : routeHref(`/profiles?from=${encodeURIComponent(router.currentRoute)}`),
   )
   $effect(() => {
     if (accounts.active) void catalog.loadProfiles([accounts.active])
@@ -20,7 +20,7 @@
 </script>
 
 <header class="wrap header">
-  <a class="brand" href="/" aria-label="Iris App Store home">
+  <a class="brand" href={routeHref('/')} aria-label="Iris App Store home">
     <img src="/mark.svg" width="36" height="36" alt="" />
     <span>Iris</span><span class="brand-sub">App Store</span>
   </a>
@@ -28,9 +28,9 @@
     <CatalogSearch />
   {/if}
   <nav aria-label="Main">
-    <a class="get" href="/faq">FAQ</a>
+    <a class="get" href={routeHref('/faq')}>FAQ</a>
     <a class="get" href={INSTALL_PATH}>CLI</a>
-    <a class="icon-link" class:active={onSettings} href="/settings" title="Settings" aria-label="Settings">
+    <a class="icon-link" class:active={onSettings} href={routeHref('/settings')} title="Settings" aria-label="Settings">
       <Icon name="settings" size={18} />
     </a>
     {#if accounts.active}

@@ -895,7 +895,7 @@ mod tests {
         let manifest = Cid::parse(&game.data.manifest)?;
         assert!(manifest.key.is_some());
         let prefix = format!(
-            "https://games.iris.to/?game={}/pond-hop&nhash=",
+            "https://games.iris.to/#/{}/pond-hop/play?nhash=",
             publisher.to_bech32()?
         );
         let play = tag_value(&game.event, "r")?;

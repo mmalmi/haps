@@ -11,7 +11,7 @@
   import { ListPresentation } from '../lib/list-presentation.svelte'
   import { hapsListing, zapstoreListing } from '../lib/listing'
   import { inNetwork } from '../lib/relationships'
-  import { router } from '../lib/router.svelte'
+  import { routeHref, router } from '../lib/router.svelte'
   import { social } from '../lib/social.svelte'
   import { zapstore } from '../lib/zapstore-list.svelte'
 
@@ -114,7 +114,7 @@
           {/if}
         {/snippet}
         <div class="intro-actions">
-          <a class="text-link" href="/faq">How it works</a>
+          <a class="text-link" href={routeHref('/faq')}>How it works</a>
           <a class="text-link" href={HAPS_PUBLISH_URL}>Publish</a>
         </div>
       </HapstoreDownload>

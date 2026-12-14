@@ -48,12 +48,13 @@
   import Statements from '../components/Statements.svelte'
   import { catalog, latestGroup, packageKey, versionGroups } from '../lib/catalog.svelte'
   import { classifyClaim } from '../lib/haps/claims'
-  import { packagePath, releasePath } from '../lib/haps/install'
+  import { packagePath, publisherPath, releasePath } from '../lib/haps/install'
+  import { routeHref } from '../lib/router.svelte'
   import { GAME_TARGET, platformName } from '../lib/haps/platforms'
   import { isStable } from '../lib/haps/semver'
   import { nativeListingMetadata } from '../lib/listing-metadata'
   import { imgproxy } from '../lib/imgproxy.svelte'
-  import { displayName, formatBytes, formatDate, npub, plainSummary, shortId } from '../lib/names.svelte'
+  import { displayName, formatBytes, formatDate, plainSummary, shortId } from '../lib/names.svelte'
   import { INDEXER, preferredApkUrl, type ZapAsset } from '../lib/zapstore'
   import { zapAppKey, zapstore } from '../lib/zapstore-list.svelte'
 
@@ -279,8 +280,8 @@
 <svelte:window onkeydown={onWindowKeydown} />
 
 <nav class="crumbs" aria-label="Breadcrumb">
-  <a href="/">Apps</a><span>/</span>
-  <a href={`/${npub(publisher)}`}>{displayName(publisher)}</a><span>/</span>
+  <a href={routeHref('/')}>Apps</a><span>/</span>
+  <a href={publisherPath(publisher)}>{displayName(publisher)}</a><span>/</span>
   <span aria-current="page">{displayTitle}</span>
 </nav>
 
