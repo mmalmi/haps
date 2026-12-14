@@ -148,12 +148,26 @@ export function browserUrl(url: URL) {
   return result
 }
 
-class Router {
+function internalAnchorUrl(anchor: HTMLAnchorElement): URL | null {
+  if (anchor.target || anchor.hasAttribute('download')) return null
+  const href = anchor.getAttribute('href')
+  if (!href) return null
+  // Keep plain in-page section anchors (#browser-games) native while routing #/... SPA links.
+  if (href.startsWith('#') && !href.startsWith('#/')) return null
+  const url = new URL(href.startsWith('#/') ? '/' + href : href, window.location.href)
+  if (url.origin !== window.location.origin || url.pathname === INSTALL_PATH || url.pathname === '/publish.md') return null
+  return url
+}
+
+export class Router {
   url = $state(catalogUrl(new URL(typeof window !== 'undefined' ? window.location.href : 'https://appstore.iris.to/')))
   route = $derived(parseRoute(this.url.pathname))
   currentRoute = $derived(
     this.url.pathname === '/' && !this.url.search ? '/' : '#' + this.url.pathname + this.url.search,
   )
+  private beforeNavigate?: (route: Route) => Promise<void> | void
+  private navToken = 0
+  private lastPrefetched: HTMLAnchorElement | null = null
 
   constructor() {
     if (typeof window === 'undefined') return
@@ -176,12 +190,28 @@ class Router {
         this.sync()
       }
     }
-    window.addEventListener('popstate', () => this.sync())
-    window.addEventListener('hashchange', () => this.sync())
+    window.addEventListener('popstate', () => {
+      this.navToken++
+      this.sync()
+    })
+    window.addEventListener('hashchange', () => {
+      this.navToken++
+      this.sync()
+    })
     document.addEventListener('click', (event) => this.intercept(event))
+    document.addEventListener('pointerover', (event) => {
+      if (event.pointerType === 'mouse') this.prefetch(event)
+    })
+    document.addEventListener('pointerdown', (event) => this.prefetch(event))
+    document.addEventListener('focusin', (event) => this.prefetch(event))
+  }
+
+  prepare(handler: ((route: Route) => Promise<void> | void) | undefined) {
+    this.beforeNavigate = handler
   }
 
   sync() {
+    this.lastPrefetched = null
     this.url = catalogUrl(new URL(window.location.href))
   }
 
@@ -195,11 +225,23 @@ class Router {
     }
     const target = catalogUrl(new URL(next))
     const address = browserUrl(target)
-    if (replace) history.replaceState(null, '', address)
-    else history.pushState(null, '', address)
-    const samePage = target.pathname === this.url.pathname
-    this.sync()
-    if (!keepScroll && !samePage) window.scrollTo(0, 0)
+    const commit = () => {
+      if (replace) history.replaceState(null, '', address)
+      else history.pushState(null, '', address)
+      const samePage = target.pathname === this.url.pathname
+      this.sync()
+      if (!keepScroll && !samePage) window.scrollTo(0, 0)
+    }
+    const token = ++this.navToken
+    const pending = this.beforeNavigate?.(parseRoute(target.pathname))
+    if (pending) {
+      const done = () => {
+        if (this.navToken === token) commit()
+      }
+      void pending.then(done, done)
+      return
+    }
+    commit()
   }
 
   /** Update query parameters inside the hash route without adding history entries. */
@@ -210,16 +252,23 @@ class Router {
     this.navigate(next.pathname + next.search, { replace: true, keepScroll: true })
   }
 
+  private prefetch(event: Event) {
+    if (!this.beforeNavigate) return
+    const anchor = (event.target as Element | null)?.closest?.('a')
+    if (!anchor || anchor === this.lastPrefetched) return
+    this.lastPrefetched = anchor
+    const url = internalAnchorUrl(anchor)
+    if (!url) return
+    const target = catalogUrl(new URL(url))
+    void this.beforeNavigate(parseRoute(target.pathname))?.catch(() => {})
+  }
+
   private intercept(event: MouseEvent) {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
     const anchor = (event.target as Element | null)?.closest?.('a')
-    if (!anchor || anchor.target || anchor.hasAttribute('download')) return
-    const href = anchor.getAttribute('href')
-    if (!href) return
-    // Keep plain in-page section anchors (#browser-games) native while routing #/... SPA links.
-    if (href.startsWith('#') && !href.startsWith('#/')) return
-    const url = new URL(href.startsWith('#/') ? '/' + href : href, window.location.href)
-    if (url.origin !== window.location.origin || url.pathname === INSTALL_PATH || url.pathname === '/publish.md') return
+    if (!anchor) return
+    const url = internalAnchorUrl(anchor)
+    if (!url) return
     event.preventDefault()
     this.navigate(url.pathname + url.search + url.hash)
   }

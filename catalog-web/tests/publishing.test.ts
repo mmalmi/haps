@@ -1,4 +1,5 @@
-import { browserUrl, catalogUrl, parseRoute } from '../src/lib/router.svelte'
+import { readFileSync } from 'node:fs'
+import { Router, browserUrl, catalogUrl, parseRoute } from '../src/lib/router.svelte'
 import { siteLinks } from '../src/lib/site-links'
 import { describe, expect, it } from 'vitest'
 import { publishingFiles } from '../scripts/publishing'
@@ -27,6 +28,8 @@ describe('Haps publishing guide', () => {
     expect(guide.content).toContain('id="browser-games"')
     expect(guide.content).toContain('<h1>' + guide.title + '</h1>')
     expect(html).toContain('<details id="signing-keys">')
+    expect(html).toContain('<meta name="color-scheme" content="dark">')
+    expect(html).toContain('<meta name="theme-color" content="#101113">')
     expect(html).toContain('rel="alternate" type="text/markdown" href="/publish.md"')
     expect(html).not.toContain('href="README.md')
     expect(md).not.toContain('](README.md')
@@ -47,6 +50,95 @@ describe('Haps publishing guide', () => {
     for (const file of ['publish/index.html', 'publish.md'] as const) {
       expect(files[file]).toContain('A unique instruction.')
       expect(files[file]).toContain('Example.')
+    }
+  })
+
+  it('bundles publish.css in the SPA instead of injecting a dynamic stylesheet link on mount', () => {
+    const pageSource = readFileSync(new URL('../src/pages/Publish.svelte', import.meta.url), 'utf8')
+    const cssSource = readFileSync(new URL('../src/publish.css', import.meta.url), 'utf8')
+    expect(pageSource).toContain("import '../publish.css'")
+    expect(pageSource).not.toContain('rel="stylesheet"')
+    expect(cssSource).toContain('html:has(> .publish-page)')
+    expect(cssSource).toContain('.publish-guide .actions { flex-wrap: wrap; font-size: 14px; margin-bottom: 20px; min-height: 40px }')
+  })
+
+  it('awaits unloaded lazy routes before committing navigation and drops superseded transitions', async () => {
+    const origWindow = globalThis.window
+    const origHistory = globalThis.history
+    const origDocument = globalThis.document
+    let href = 'https://appstore.iris.to/'
+    const pushed: string[] = []
+    let scrollCalls = 0
+    const listeners = new Map<string, Array<() => void>>()
+    Object.assign(globalThis, {
+      window: {
+        get location() {
+          return {
+            get href() { return href },
+            get origin() { return new URL(href).origin },
+            assign(next: URL) { href = next.href },
+            replace(next: string) { href = new URL(next, href).href },
+          }
+        },
+        addEventListener(type: string, fn: () => void) {
+          listeners.set(type, [...(listeners.get(type) ?? []), fn])
+        },
+        scrollTo() { scrollCalls++ },
+      },
+      history: {
+        pushState(_state: unknown, _title: string, url: URL | string) {
+          href = new URL(String(url), href).href
+          pushed.push(href)
+        },
+        replaceState(_state: unknown, _title: string, url: URL | string) {
+          href = new URL(String(url), href).href
+        },
+      },
+      document: {
+        addEventListener() {},
+      },
+    })
+    try {
+      const r = new Router()
+      let resolvePublish!: () => void
+      const publishPending = new Promise<void>((resolve) => { resolvePublish = resolve })
+      let publishLoaded = false
+      r.prepare((next) => {
+        if (next.page === 'publish' && !publishLoaded) {
+          return publishPending.then(() => { publishLoaded = true })
+        }
+      })
+
+      // First navigation waits until the lazy publish chunk resolves before pushing/scrolling.
+      r.navigate('/publish/')
+      expect(pushed).toEqual([])
+      expect(scrollCalls).toBe(0)
+      expect(r.route).toEqual({ page: 'home' })
+
+      resolvePublish()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(pushed).toEqual(['https://appstore.iris.to/publish/'])
+      expect(scrollCalls).toBe(1)
+      expect(r.route).toEqual({ page: 'publish' })
+
+      // Subsequent navigation to the already-loaded route commits synchronously.
+      r.navigate('/')
+      r.navigate('/publish/')
+      expect(r.route).toEqual({ page: 'publish' })
+      expect(scrollCalls).toBe(3)
+
+      // A newer navigation supersedes an earlier still-pending lazy navigation.
+      let resolveFaq!: () => void
+      const faqPending = new Promise<void>((resolve) => { resolveFaq = resolve })
+      r.prepare((next) => (next.page === 'faq' ? faqPending : undefined))
+      r.navigate('/faq')
+      r.navigate('/')
+      expect(r.route).toEqual({ page: 'home' })
+      resolveFaq()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(r.route).toEqual({ page: 'home' })
+    } finally {
+      Object.assign(globalThis, { window: origWindow, history: origHistory, document: origDocument })
     }
   })
 })

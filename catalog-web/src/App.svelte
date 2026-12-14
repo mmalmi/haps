@@ -1,16 +1,54 @@
 <script lang="ts">
+  import type { Component } from 'svelte'
   import Header from './components/Header.svelte'
   import Home from './pages/Home.svelte'
   import Publisher from './pages/Publisher.svelte'
   import Package from './pages/Package.svelte'
   import ReleasePage from './pages/Release.svelte'
   import NotFound from './pages/NotFound.svelte'
-  import { routeHref, router } from './lib/router.svelte'
+  import { routeHref, router, type Route } from './lib/router.svelte'
   import { accounts } from './lib/accounts.svelte'
   import { HAPS_PUBLISH_URL, HAPS_SOURCE_URL, INSTALL_PATH } from './lib/config'
 
+  let PublishPage = $state<Component>()
+  let FaqPage = $state<Component>()
+  let SettingsPage = $state<Component>()
+  let ProfilesPage = $state<Component>()
+  let ImmutableCatalogPage = $state<Component<{ nhash: string }>>()
+  const pending = new Map<Route['page'], Promise<void>>()
+
+  function loadLazy(page: Route['page']): Promise<void> | void {
+    const load =
+      page === 'publish'
+        ? !PublishPage && (() => import('./pages/Publish.svelte').then((m) => { PublishPage = m.default }))
+        : page === 'faq'
+          ? !FaqPage && (() => import('./pages/Faq.svelte').then((m) => { FaqPage = m.default }))
+          : page === 'settings'
+            ? !SettingsPage && (() => import('./pages/Settings.svelte').then((m) => { SettingsPage = m.default }))
+            : page === 'profiles'
+              ? !ProfilesPage && (() => import('./pages/Profiles.svelte').then((m) => { ProfilesPage = m.default }))
+              : page === 'nhash'
+                ? !ImmutableCatalogPage && (() => import('./pages/ImmutableCatalog.svelte').then((m) => { ImmutableCatalogPage = m.default }))
+                : false
+    if (!load) return
+    let promise = pending.get(page)
+    if (!promise) {
+      promise = load().finally(() => {
+        pending.delete(page)
+      })
+      pending.set(page, promise)
+    }
+    return promise
+  }
+
+  router.prepare((next) => loadLazy(next.page))
   accounts.restore()
   const route = $derived(router.route)
+  void loadLazy(router.route.page)?.catch(() => {})
+
+  $effect(() => {
+    void loadLazy(route.page)?.catch(() => {})
+  })
 </script>
 
 <Header />
@@ -18,13 +56,13 @@
   {#if route.page === 'home'}
     <Home />
   {:else if route.page === 'publish'}
-    {#await import('./pages/Publish.svelte') then { default: Publish }}<Publish />{/await}
+    {#if PublishPage}<PublishPage />{/if}
   {:else if route.page === 'faq'}
-    {#await import('./pages/Faq.svelte') then { default: Faq }}<Faq />{/await}
+    {#if FaqPage}<FaqPage />{/if}
   {:else if route.page === 'settings'}
-    {#await import('./pages/Settings.svelte') then { default: Settings }}<Settings />{/await}
+    {#if SettingsPage}<SettingsPage />{/if}
   {:else if route.page === 'profiles'}
-    {#await import('./pages/Profiles.svelte') then { default: Profiles }}<Profiles />{/await}
+    {#if ProfilesPage}<ProfilesPage />{/if}
   {:else if route.page === 'publisher'}
     {#key route.publisher}<Publisher publisher={route.publisher} />{/key}
   {:else if route.page === 'package'}
@@ -34,9 +72,9 @@
       <ReleasePage publisher={route.publisher} name={route.name} version={route.version} />
     {/key}
   {:else if route.page === 'nhash'}
-    {#await import('./pages/ImmutableCatalog.svelte') then { default: ImmutableCatalog }}
-      {#key route.nhash}<ImmutableCatalog nhash={route.nhash} />{/key}
-    {/await}
+    {#if ImmutableCatalogPage}
+      {#key route.nhash}<ImmutableCatalogPage nhash={route.nhash} />{/key}
+    {/if}
   {:else}
     <NotFound />
   {/if}

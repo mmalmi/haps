@@ -6,6 +6,7 @@ import { publishingFiles, publishingGuide } from './scripts/publishing'
 import { svelte } from '@sveltejs/vite-plugin-svelte'
 
 const installer = new URL('../website/public/install.sh', import.meta.url)
+const publishCss = new URL('./src/publish.css', import.meta.url)
 
 export default defineConfig({
   plugins: [
@@ -32,6 +33,10 @@ export default defineConfig({
             request.url = '/src/publish.ts'
             return next()
           }
+          if (path === '/publish.css') {
+            response.setHeader('Content-Type', 'text/css; charset=utf-8')
+            return response.end(readFileSync(publishCss))
+          }
           if (path === '/install.sh') {
             response.setHeader('Content-Type', 'text/plain; charset=utf-8')
             return response.end(readFileSync(installer))
@@ -49,6 +54,7 @@ export default defineConfig({
         for (const [fileName, source] of Object.entries(publishingFiles())) {
           this.emitFile({ type: 'asset', fileName, source })
         }
+        this.emitFile({ type: 'asset', fileName: 'publish.css', source: readFileSync(publishCss) })
         this.emitFile({ type: 'asset', fileName: 'install.sh', source: readFileSync(installer) })
       },
     },

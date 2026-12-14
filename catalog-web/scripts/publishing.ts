@@ -56,6 +56,8 @@ export function publishingFiles(source?: string) {
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${title} · Iris App Store</title>
   <meta name="description" content="${description}">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#101113">
   <link rel="canonical" href="${canonical}">
   <link rel="alternate" type="text/markdown" href="/publish.md">
   <link rel="alternate" type="text/plain" href="/llms.txt">
