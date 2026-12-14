@@ -69,7 +69,24 @@ jobs:
             }
             core.setFailed('Wait for successful Check CI on the tagged source commit, then run this workflow again.');
       - name: Check pinned companions are publicly available
-        run: python3 scripts/bundle.py
+        # Use the job's read-only API client. Anonymous quotas are shared by hosted runners.
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b
+        with:
+          script: |
+            const lock = JSON.parse(require('node:fs').readFileSync('scripts/hashtree-bundle.json', 'utf8'));
+            const { data } = await github.rest.repos.getReleaseByTag({
+              owner: 'mmalmi', repo: 'hashtree', tag: lock.tag
+            });
+            if (data.tag_name !== lock.tag || data.draft || data.prerelease) {
+              throw new Error('Expected the published stable Hashtree release ' + lock.tag);
+            }
+            const assets = new Map(data.assets.map(asset => [asset.name, asset]));
+            for (const { name, sha256 } of Object.values(lock.assets)) {
+              const asset = assets.get(name);
+              if (asset?.state !== 'uploaded' || asset.digest !== 'sha256:' + sha256) {
+                throw new Error('Missing or mismatched Hashtree asset ' + name);
+              }
+            }
       - name: Require cold-readable Hashtree source before releasing binaries
         env:
           SOURCE_SHA: ${{ steps.commit.outputs.sha }}
