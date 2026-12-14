@@ -6,8 +6,9 @@ const canonical = CATALOG_ORIGIN + HAPS_PUBLISH_URL
 
 // Only repository-owned Markdown enters the build. Code examples stay inert.
 export function publishingFiles(source = readFileSync(new URL('../../PUBLISHING.md', import.meta.url), 'utf8')) {
-  const markdown = source.replace(/\]\(((?:[\w.-]+\/)*[\w.-]+\.(?:md|json)(?:#[\w-]+)?)\)/g,
-    (_, file) => `](${HAPS_SOURCE_URL}/${file})`)
+  // Iris Git already routes on the fragment and reads section IDs from ?anchor=.
+  const markdown = source.replace(/\]\(((?:[\w.-]+\/)*[\w.-]+\.(?:md|json))(?:#([\w-]+))?\)/g,
+    (_, file, anchor) => `](${HAPS_SOURCE_URL}/${file}${anchor ? '?anchor=' + anchor : ''})`)
   const sections: string[] = []
   let title = ''
   let referenceOpen = false

@@ -17,6 +17,10 @@ describe('Haps publishing guide', () => {
     expect(html).toContain('rel="alternate" type="text/markdown" href="/publish.md"')
     expect(html).not.toContain('href="README.md')
     expect(md).not.toContain('](README.md')
+    for (const text of [html, md]) {
+      expect(text).toContain('/haps/README.md?anchor=release-audits')
+      expect(text).not.toContain('/haps/README.md#')
+    }
     for (const [, id] of html.matchAll(/href="#([^"]+)"/g)) expect(html).toContain('id="' + id + '"')
     for (const file of ['publish/', 'publish.md']) expect(files['llms.txt']).toContain('https://appstore.iris.to/' + file)
   })
