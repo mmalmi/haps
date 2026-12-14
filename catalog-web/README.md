@@ -12,6 +12,8 @@ version and release event:
 haps install npub1…/iris-chat --version 2026.12.103 --release 4c3a…6de6
 ```
 
+For a browser game, **Play on Iris Games** opens the selected release using the verified manifest hash.
+
 Visitors can connect a Nostr identity (a NIP-07 extension or a public key) to see
 how audit and warning authors relate to them, such as "You follow this auditor."
 Nothing is signed or published. Without a connection, the page speaks for Haps'
@@ -71,6 +73,10 @@ and reported build matches. A hash or an APK certificate by itself establishes
 no build match. Android installation opens Zapstore. Native Haps packages retain
 their existing payload, release, audit and installation formats.
 
+## Publishing guide
+
+Edit [PUBLISHING.md](../PUBLISHING.md) to update the [publishing guide](https://appstore.iris.to/publish/). The catalog generates the static HTML, `/publish.md`, `/llms.txt` and sitemap at build time. Keep reference topics under `## Reference` as level-three headings. The browser only needs JavaScript for clipboard shortcuts and opening reference links.
+
 ## Develop
 
 ```sh
@@ -82,7 +88,8 @@ pnpm build      # svelte-check, then vite build into dist/
 
 ## Deploy
 
-`pnpm run deploy` tests, builds and deploys `dist/` to Cloudflare Workers static
+Set `IRIS_NATIVE_RELEASE_GATE` to the approved Iris Apps `scripts/native-release-gate.mjs` and `IRIS_DRIVE_BIN` to the pinned Iris Drive CLI.
+`pnpm run deploy` tests, builds, verifies the catalog and publishing guide in a fresh Drive profile, promotes the tested `appstore` tree and deploys the same `dist/` to Cloudflare Workers static
 assets as `haps-catalog` on the `appstore.iris.to` custom domain. Unknown paths serve
 the app, which routes shared links in the browser. `public/_headers` sets the
 content security policy. The build serves the release-owned `website/public/install.sh`

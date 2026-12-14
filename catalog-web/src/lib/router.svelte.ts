@@ -6,6 +6,8 @@
 //   /<npub>                publisher / listing signer (Haps + Zapstore apps)
 //   /<npub>/<name>         unified app page (Haps package and/or Zapstore Android app)
 //   /<npub>/<name>/<ver>   Haps release (?platform=<target> selects a platform)
+import { HAPS_PUBLISH_URL, INSTALL_PATH } from './config'
+import { siteLinks } from './site-links'
 import { decode } from 'nostr-tools/nip19'
 
 export type Route =
@@ -29,7 +31,7 @@ export function parseRoute(pathname: string): Route {
         return part
       }
     })
-  if (parts.length === 0) return { page: 'home' }
+  if (parts.length === 0 || pathname === '/index.html') return { page: 'home' }
   if (parts.length === 1 && parts[0] === 'faq') return { page: 'faq' }
   if (parts.length === 1 && parts[0] === 'settings') return { page: 'settings' }
   if (parts.length === 1 && parts[0] === 'profiles') return { page: 'profiles' }
@@ -61,15 +63,40 @@ export function safeReturnPath(from: string | null | undefined, origin: string):
   }
 }
 
+// Keep dynamic routes reloadable on file-only gateways. Do not copy launcher
+// transport parameters into catalog links or login return paths.
+export function catalogUrl(url: URL) {
+  const links = siteLinks(url)
+  if (links.hosted && url.pathname.startsWith('/htree/') && url.pathname.endsWith('/index.html')) {
+    url.pathname = '/index.html'
+    url.searchParams.delete('htree_c')
+    url.searchParams.delete('htree_r')
+  }
+  if (links.portable && url.pathname === '/index.html') {
+    url.pathname = url.searchParams.get('route') || '/'
+    url.searchParams.delete('route')
+  }
+  return url
+}
+
+export function browserUrl(url: URL) {
+  const result = new URL(url)
+  if (siteLinks(url).portable) {
+    result.pathname = '/index.html'
+    if (url.pathname !== '/') result.searchParams.set('route', url.pathname)
+  }
+  return result
+}
+
 class Router {
-  url = $state(new URL(typeof window !== 'undefined' ? window.location.href : 'https://appstore.iris.to/'))
+  url = $state(catalogUrl(new URL(typeof window !== 'undefined' ? window.location.href : 'https://appstore.iris.to/')))
   route = $derived(parseRoute(this.url.pathname))
 
   constructor() {
     if (typeof window === 'undefined') return
     // Older release notes linked to the installation section of the landing page.
     if (this.url.pathname === '/' && ['#install', '#downloads'].includes(this.url.hash)) {
-      window.location.replace('/install/' + this.url.search)
+      window.location.replace(INSTALL_PATH + this.url.search)
       return
     }
     window.addEventListener('popstate', () => this.sync())
@@ -77,7 +104,7 @@ class Router {
   }
 
   sync() {
-    this.url = new URL(window.location.href)
+    this.url = catalogUrl(new URL(window.location.href))
   }
 
   navigate(href: string, { replace = false, keepScroll = false } = {}) {
@@ -87,8 +114,9 @@ class Router {
       window.location.assign(next)
       return
     }
-    if (replace) history.replaceState(null, '', next)
-    else history.pushState(null, '', next)
+    const address = browserUrl(next)
+    if (replace) history.replaceState(null, '', address)
+    else history.pushState(null, '', address)
     const samePage = next.pathname === this.url.pathname
     this.sync()
     if (!keepScroll && !samePage) window.scrollTo(0, 0)
@@ -109,7 +137,7 @@ class Router {
     const href = anchor.getAttribute('href')
     if (!href || href.startsWith('#')) return
     const url = new URL(href, window.location.href)
-    if (url.origin !== window.location.origin || url.pathname === '/install/') return
+    if (url.origin !== window.location.origin || url.pathname === INSTALL_PATH || url.pathname === HAPS_PUBLISH_URL) return
     event.preventDefault()
     this.navigate(url.pathname + url.search)
   }

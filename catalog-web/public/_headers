@@ -13,3 +13,6 @@
 
 /socialGraph.bin
   Cache-Control: public, max-age=3600
+
+/publish.md
+  Content-Type: text/markdown; charset=utf-8

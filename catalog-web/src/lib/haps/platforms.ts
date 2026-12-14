@@ -2,6 +2,8 @@
 // visitor's platform. The guess only preselects a tab; the command shown always
 // names the exact release for the platform the visitor sees.
 
+export const GAME_TARGET = 'iris-game-v1'
+
 const OS_NAMES: [test: (t: string) => boolean, os: string][] = [
   [(t) => t.endsWith('-apple-darwin'), 'macOS'],
   [(t) => t.startsWith('android-') || /-linux-androideabi$|-linux-android$/.test(t), 'Android'],
@@ -34,6 +36,7 @@ export function architecture(target: string) {
 }
 
 export function platformName(target: string) {
+  if (target === GAME_TARGET) return 'Browser game'
   const os = osFamily(target)
   if (os === 'Other') return target
   const libc = target.endsWith('-musl') ? ' (musl)' : ''

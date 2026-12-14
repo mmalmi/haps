@@ -40,6 +40,7 @@
   import CopyButton from '@iris/svelte-ui/CopyButton.svelte'
   import ClaimCard from '../components/ClaimCard.svelte'
   import Comments from '../components/Comments.svelte'
+  import GamePlayLink from '../components/GamePlayLink.svelte'
   import Icon from '../components/Icon.svelte'
   import Identity from '../components/Identity.svelte'
   import PackageTile from '../components/PackageTile.svelte'
@@ -48,7 +49,7 @@
   import { catalog, latestGroup, packageKey, versionGroups } from '../lib/catalog.svelte'
   import { classifyClaim } from '../lib/haps/claims'
   import { packagePath, releasePath } from '../lib/haps/install'
-  import { platformName } from '../lib/haps/platforms'
+  import { GAME_TARGET, platformName } from '../lib/haps/platforms'
   import { isStable } from '../lib/haps/semver'
   import { nativeListingMetadata } from '../lib/listing-metadata'
   import { imgproxy } from '../lib/imgproxy.svelte'
@@ -375,7 +376,11 @@
         <p class="latest-version mono">{latest.version.raw}</p>
         <Platforms targets={latest.pointers.map((p) => p.target)} />
       </div>
-      <a class="primary" href={releasePath(publisher, name, latest.version)}>Install <Icon name="arrow" size={15} /></a>
+      {#if latest.pointers.length === 1 && latest.pointers[0].target === GAME_TARGET}
+        <GamePlayLink {announcement} pointer={latest.pointers[0]} />
+      {:else}
+        <a class="primary" href={releasePath(publisher, name, latest.version)}>Install <Icon name="arrow" size={15} /></a>
+      {/if}
     </section>
 
     <section class="block">

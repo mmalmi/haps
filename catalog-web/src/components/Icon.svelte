@@ -1,6 +1,7 @@
 <script lang="ts" module>
   // Filled icons on a 24px grid.
   const PATHS = {
+    play: 'M6 4a1 1 0 0 1 1.5-.86l13 8a1 1 0 0 1 0 1.72l-13 8A1 1 0 0 1 6 20Z',
     image: 'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm3.5 3a2 2 0 1 0 0 4 2 2 0 0 0 0-4ZM5 18h14l-5-7-4 5-2-3Z',
     chevron: 'M6.7 8.3 12 13.6l5.3-5.3 1.4 1.4L12 16.4 5.3 9.7Z',
     plus: 'M11 4h2v7h7v2h-7v7h-2v-7H4v-2h7V4Z',

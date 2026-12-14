@@ -15,7 +15,7 @@
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
     "test": "node --test scripts/prepare-listing.test.mjs ../website/worker.test.mjs && vitest run",
     "preview": "vite preview",
-    "deploy": "pnpm run test && pnpm run build && wrangler deploy --config wrangler.jsonc"
+    "deploy": "sh scripts/deploy.sh"
   },
   "dependencies": {
     "@hashtree/core": "https://github.com/mmalmi/hashtree/releases/download/hashtree-ts-runtime-v0.5.71/hashtree-core-0.4.6.tgz",
@@ -29,6 +29,7 @@
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "7.2.0",
+    "marked": "18.4.1",
     "svelte": "5.57.2",
     "svelte-check": "4.6.0",
     "typescript": "5.9.3",

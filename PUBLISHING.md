@@ -1,18 +1,82 @@
-# Publish your package
+# Publish with Haps
 
-Haps publishes software under your Nostr public key. There is no registry account,
-submission queue, or globally reserved package name. This guide uses an
-already-built program called `my-app` and Haps 0.1.11 or later.
+Haps signs software with your Nostr key. Your public key and package name identify your app. You can build and test locally without an account or a public upload.
 
-## 1. Stage the files
+## Set up the tools
 
-Build your program using its normal build tools. Copy only the executable and
-runtime files into a separate directory:
+Use Git and the current [Haps CLI](https://appstore.iris.to/install/). On macOS or Linux with glibc, this installs `haps`, `htree` and `git-remote-htree` if needed.
+
+```sh
+curl -fsSL https://appstore.iris.to/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+Choose **one** of the following two paths in your project folder. Keep source, credentials and `haps.toml` outside the `stage` folder. Use 1–100 lowercase letters, digits, hyphens or underscores for the package name.
+
+## Native apps
+
+Build your app first. Copy the executable and required runtime files into `stage`. For a command called `my-app` on this computer, replace the example path before running these commands.
 
 ```sh
 mkdir -p stage/bin
 cp path/to/my-app stage/bin/my-app
+haps init --name my-app --command bin/my-app --payload stage
 ```
+
+Review the generated `haps.toml`. Check the version and description. Run `haps target` to confirm the platform. See [platform details](#platforms-and-manifests) for Windows, macOS bundles and cross-compilation.
+
+## Browser games
+
+[Set up the tools](#set-up-the-tools) first. Use the tested `stage` folder from [Iris Games](https://games.iris.to/create). Include only `game.json`, plus `game.wasm` and declared assets for `wasm-v1`. All files must be non-executable.
+
+Save this as `haps.toml` beside `stage`. Replace the name and description. Omit native commands, app bundles, desktop entries and dependencies.
+
+```toml
+name = "my-game"
+version = "0.1.0"
+target = "iris-game-v1"
+description = "Catch five stars in a row."
+```
+
+## Sign and test locally
+
+For a **new project**, use the same key for Haps and Iris Git. `htree user` creates a key on first use. Git stores only the publisher’s public key in this checkout. Back up the private key separately.
+
+```sh
+git init
+owner=$(htree user | awk 'NR==1 {print $1}')
+git config haps.publisher "$owner"
+```
+
+For **existing releases**, keep the original publisher and catalog. Check `git config --get haps.publisher` or see [signing keys](#signing-keys). Run just the command for your package. Packing signs a local catalog without uploading.
+
+```sh
+# Native app
+haps pack haps.toml --payload stage --out catalog
+```
+
+```sh
+# Browser game
+haps pack haps.toml --target iris-game-v1 --payload stage --out catalog
+```
+
+Test native apps in an isolated environment. Check the [audit requirements](#release-audits) before sharing. For a game's first release, open `catalog` in Iris Games with **Open game folder**. Save the exact play URL from the `r` tag in the pack output.
+
+## Publish and verify
+
+Only publish with the owner's approval. Choose a unique hosting name for the catalog and reuse it for updates. This command uploads the files and publicly announces the signed releases.
+
+```sh
+haps publish catalog --name my-packages
+```
+
+- **Native app** — Check `haps info PACKAGE_KEY/my-app` from a separate profile. Replace `PACKAGE_KEY` with the publisher’s public key. Share `haps install PACKAGE_KEY/my-app` after verification.
+- **Browser game** — Open the saved play link and verify the game loads. Share that pinned URL, including `&nhash=…`. Remove the pin for the latest version and change `?game=` to `?listing=` for the store page.
+- **Updates** — Keep the same publisher, package name and catalog. Increment the version, rebuild, test and repeat the pack and publish steps.
+
+## Reference
+
+### Platforms and manifests
 
 On Windows, use `New-Item -ItemType Directory -Force stage/bin` and
 `Copy-Item path/to/my-app.exe stage/bin/my-app.exe`, and set the command path in the manifest to
@@ -23,14 +87,6 @@ For a macOS app, stage the whole bundle as `stage/MyApp.app` and use
 `app = "MyApp.app"` in the manifest instead of `[commands]`. The current package format supports
 regular files and directories; bundles requiring symlinks are not supported.
 Preserve the app's platform signing when preparing it.
-
-## 2. Create and check the manifest
-
-Generate `haps.toml` outside the payload, then review its metadata:
-
-```sh
-haps init --name my-app --command bin/my-app --payload stage
-```
 
 You can also write the manifest by hand:
 
@@ -83,96 +139,9 @@ or package-provided installation scripts are used.
 
 Declared commands run directly, with no shell or install hooks.
 
-### Browser games
+### Signing keys
 
-For [Iris Games](https://games.iris.to/), stage the exported game files with
-`game.json` at the payload root. Leave out `[commands]` and use this manifest
-alongside the payload directory.
-
-```toml
-name = "pond-hop"
-version = "1.0.0"
-target = "iris-game-v1"
-description = "Jump from pad to pad."
-```
-
-In the next step, pack with
-`haps pack haps.toml --target iris-game-v1 --payload stage --out catalog`.
-After publication, share the URL in the `r` tag of the game release (kind 30078)
-or the package head (kind 32267, hashtag `iris-game`).
-
-```text
-https://games.iris.to/?game=<publisher-npub>/pond-hop&nhash=<manifest-nhash>
-```
-
-The link uses the package signer’s public key and pins the file manifest,
-including its Hashtree decryption key. The head links to the latest browser
-game in the package, even when it also contains native releases. Republishing
-a catalog upgrades older head links and preserves signed release history.
-
-## 3. Sign and test locally
-
-Create a signing identity once, then keep using it for future versions:
-
-```sh
-haps identity init
-haps identity show
-haps pack haps.toml --payload stage --out catalog
-```
-
-`identity show` prints your **package publisher public key**. Substitute it for
-`PACKAGE_KEY` below. If you already have a Haps identity, skip `identity init`.
-Keep its secret key backed up and outside the catalog and payload. You can also
-give `pack` an external key with `--key-file`.
-
-`pack` creates or extends a local catalog with signed releases, a search index,
-and content-addressed files. It checks the complete payload, including ignore
-rules and whether declared commands are included. It does not upload anything.
-
-Haps 0.1.24 reads both legacy Hashtree keys and the versioned keys used by
-Hashtree 0.3. New packages and catalogs use versioned CHK references. Readers
-through Haps 0.1.23 need a legacy catalog to install their upgrade. Publish
-that transition package with the previous verified Haps publisher, or upgrade
-the CLI using its prebuilt installer or Cargo. When checking a previously
-signed Haps payload, 0.1.24 reproduces the original CHK encoding so an
-unchanged legacy release keeps its exact manifest ID.
-
-Try the staged app's basic functionality inside a VM or container before sharing.
-After publishing, test discovery and installation from a separate Haps profile as
-shown below. A successful install alone does not prove the app works.
-
-From 0.1.13, installation also requires an explicit
-audit of the exact release by default (`--allow-unaudited` bypasses it for one operation). Another reader needs an audit from their social graph;
-your publisher self-audit only counts for your own installation. Provide pinned
-source and a matching `[build]` section in the same `haps.toml` to support automatic binary reproduction (legacy `haps-build.toml` is also accepted). Source installation audits and builds the pinned source without requiring a publisher-binary match. See the
-[audit workflow](README.md#release-audits) for source review,
-rebuild comparison, and approvals with unverified reproducibility stated. Before
-sharing, follow [Preparing a package for audit](README.md#preparing-a-package-for-audit)
-for dependency locks, verified downloads, prerequisites, and review coverage.
-
-## Managed event catalogs
-
-To publish a fork after a failed audit, use the optional
-[repair workflow](README.md#repairing-a-failed-audit): preserve the findings with
-`haps audit repair prepare`, commit the fix in your own source repository, then
-run `haps audit repair build` for a fresh review and locally signed build.
-`haps audit repair publish` shares only that selected repair and its audit.
-You can stop at any step if the package is unsuitable for repair.
-
-For routine publishing, Haps can maintain the output directory and selected
-Nostr event index itself:
-
-```sh
-haps add haps.toml --payload stage
-haps catalog show
-haps catalog publish
-```
-
-The default catalog is `default`; use `--catalog NAME` on `add` for another
-collection and `haps catalog publish NAME` to share it. A local publishing
-identity is created on the first staged `add` if none is configured. Keep that
-identity for subsequent releases. An identity configured with `identity use`
-contains only a public key and cannot sign releases.
+For a standalone Haps identity, check `haps identity show` and use `haps identity init` only if you need a new identity. A discovery-only identity cannot sign. The catalog signer can differ from the hosting identity.
 
 Each checkout can optionally configure its own local publishing key and default
 managed catalog in `.git/config` (untracked by Git, so different owners and
@@ -208,6 +177,45 @@ prepared releases and does not create or change the local publishing identity.
 Keep the same Haps home, uploader, storage, and file-server configuration to
 reuse upload checkpoints.
 
+### Release audits
+
+Try the staged app's basic functionality inside a VM or container before sharing.
+After publishing, test discovery and installation from a separate Haps profile as
+shown below. A successful install alone does not prove the app works.
+
+From 0.1.13, installation also requires an explicit
+audit of the exact release by default (`--allow-unaudited` bypasses it for one operation). Another reader needs an audit from their social graph;
+your publisher self-audit only counts for your own installation. Provide pinned
+source and a matching `[build]` section in the same `haps.toml` to support automatic binary reproduction (legacy `haps-build.toml` is also accepted). Source installation audits and builds the pinned source without requiring a publisher-binary match. See the
+[audit workflow](README.md#release-audits) for source review,
+rebuild comparison, and approvals with unverified reproducibility stated. Before
+sharing, follow [Preparing a package for audit](README.md#preparing-a-package-for-audit)
+for dependency locks, verified downloads, prerequisites, and review coverage.
+
+To publish a fork after a failed audit, use the optional
+[repair workflow](README.md#repairing-a-failed-audit): preserve the findings with
+`haps audit repair prepare`, commit the fix in your own source repository, then
+run `haps audit repair build` for a fresh review and locally signed build.
+`haps audit repair publish` shares only that selected repair and its audit.
+You can stop at any step if the package is unsuitable for repair.
+
+### Managed event catalogs
+
+For routine publishing, Haps can maintain the output directory and selected
+Nostr event index itself:
+
+```sh
+haps add haps.toml --payload stage
+haps catalog show
+haps catalog publish
+```
+
+The default catalog is `default`; use `--catalog NAME` on `add` for another
+collection and `haps catalog publish NAME` to share it. A local publishing
+identity is created on the first staged `add` if none is configured. Keep that
+identity for subsequent releases. An identity configured with `identity use`
+contains only a public key and cannot sign releases.
+
 Adding a staged release does not upload or install it. Publishing uploads its
 content, signs package heads that reference exact releases and immutable
 Hashtree roots, and publishes an ordinary `hashtree-nostr` event index. Its root
@@ -227,18 +235,7 @@ The directory-based workflow below remains supported. `haps publish` also
 produces direct package heads using the uploaded directory's immutable hash.
 Existing readers can still use its named directory catalog.
 
-## 4. Share your package
-
-The prebuilt Haps bundle includes the [Hashtree CLI](https://git.iris.to/#/npub1xdhnr9mrv47kkrn95k6cwecearydeh8e895990n3acntwvmgk2dsdeeycm/hashtree/rust/crates/hashtree-cli/README.md?g=)
-and Git helper. `haps publish` uses a compatible `htree` on PATH or its bundled
-copy. If you installed only Haps through Cargo, run `cargo install hashtree-cli --locked`
-once if you do not already have it.
-
-Choose a publication name once, then keep it for future updates:
-
-```sh
-haps publish catalog --name my-packages
-```
+### Publication and discovery
 
 The hosting identity can differ from the package publisher. Haps discovers the
 location from signed announcements and pins it to the original publisher;
@@ -315,14 +312,18 @@ signed announcements, with results ranked by the reader's social graph. No
 manual catalog setup is required. A relay or index may not have every package;
 failed publication acknowledgements can be retried with `haps sync`.
 
-## 5. Publish updates and other platforms
+### Browser game links
 
-For an update, rebuild, restage, increment `version`, and repeat:
+A game release (kind 30078) includes a play URL in its `r` tag. The package head
+(kind 32267, hashtag `iris-game`) points to the latest browser game even when
+the package also contains native releases. The URL pins the signed file manifest,
+including its Hashtree key.
 
-```sh
-haps pack haps.toml --payload stage --out catalog
-haps publish catalog --name my-packages
+```text
+https://games.iris.to/?game=<publisher-npub>/my-game&nhash=<manifest-nhash>
 ```
+
+### Updates and other platforms
 
 Keep the same signing key, catalog directory, and Hashtree name. The local catalog
 retains previous releases; replacing it with a fresh directory would lose that
@@ -339,7 +340,17 @@ For source-based installation, provide an inspected build recipe and a pinned
 Git commit instead. [The source build guide](README.md#build-from-a-git-repository)
 covers HTTPS and Hashtree Git URLs.
 
-## Files included in a package
+### Legacy catalogs
+
+Haps 0.1.24 reads both legacy Hashtree keys and the versioned keys used by
+Hashtree 0.3. New packages and catalogs use versioned CHK references. Readers
+through Haps 0.1.23 need a legacy catalog to install their upgrade. Publish
+that transition package with the previous verified Haps publisher, or upgrade
+the CLI using its prebuilt installer or Cargo. When checking a previously
+signed Haps payload, 0.1.24 reproduces the original CHK encoding so an
+unchanged legacy release keeps its exact manifest ID.
+
+### Files included in a package
 
 Packing respects `.gitignore` and `.ignore` files inside the payload, including
 nested rules and negation. It skips Git metadata, OS junk, root build/dependency
@@ -359,7 +370,7 @@ and open through Launch Services. Haps does not add commands to PATH or copy app
 into system application directories. Use `haps run`, `haps path`, and `haps list`
 to run and inspect installations.
 
-## Existing release flows: build once, publish through Haps
+### Existing release flows: build once, publish through Haps
 
 Iris Git and `htree release publish` share the same release directory:
 `releases/<repo>/<tag>/release.json`, `notes.md`, and `assets/`. Keep that as a
@@ -445,7 +456,7 @@ For date tags, `version_scheme: "date-revision"` maps `v2026.10.5.2` to
 Other repositories use stable SemVer tags. Haps' own release mirror runs this
 adapter on the same five checksum-verified binary bundles, including helpers.
 
-## Update listing text and artwork for an existing release
+### Update listing text and artwork for an existing release
 
 Keep one reviewed JSON file per publisher and app identifier in the product repository. A suggested layout is
 `listings/<id>.json` with artwork in `listings/media/`. The

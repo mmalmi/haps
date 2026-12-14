@@ -306,7 +306,7 @@ haps pack haps.toml --payload stage --out catalog
 `pack` signs a local catalog. Test it locally, then publish it
 with `haps publish catalog --name my-packages` or serve the directory over HTTPS.
 
-The **[publishing guide](PUBLISHING.md)** covers staging, testing, Hashtree setup,
+The **[publishing guide](https://appstore.iris.to/publish/)** ([Markdown](PUBLISHING.md)) covers staging, testing, Hashtree setup,
 sharing install commands, multiple platforms, ignore rules, and updates. No
 registry account or submission is required. Readers find packages by name or publisher through preset indexes and signed
 announcements. No manual catalog setup is required.

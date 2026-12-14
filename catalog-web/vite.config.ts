@@ -1,6 +1,8 @@
 /// <reference types="vitest/config" />
+import { fileURLToPath } from 'node:url'
 import { readFileSync } from 'node:fs'
 import { defineConfig } from 'vite'
+import { publishingFiles } from './scripts/publishing'
 import { svelte } from '@sveltejs/vite-plugin-svelte'
 
 const installer = new URL('../website/public/install.sh', import.meta.url)
@@ -9,15 +11,34 @@ export default defineConfig({
   plugins: [
     svelte(),
     {
-      name: 'haps-installer',
+      name: 'haps-public-files',
+      buildStart() {
+        this.emitFile({ type: 'chunk', id: fileURLToPath(new URL('./src/publish.ts', import.meta.url)), fileName: 'publish.js' })
+      },
       configureServer(server) {
         server.middlewares.use((request, response, next) => {
-          if (request.url?.split('?')[0] !== '/install.sh') return next()
-          response.setHeader('Content-Type', 'text/plain; charset=utf-8')
-          response.end(readFileSync(installer))
+          const path = request.url?.split('?')[0]
+          if (path === '/publish.js') {
+            request.url = '/src/publish.ts'
+            return next()
+          }
+          if (path === '/install.sh') {
+            response.setHeader('Content-Type', 'text/plain; charset=utf-8')
+            return response.end(readFileSync(installer))
+          }
+          if (!path || !/^\/(publish(?:\/index\.html|\/|\.md)?|llms\.txt|sitemap\.xml)$/.test(path)) return next()
+          const files = publishingFiles()
+          const name = path === '/publish' || path === '/publish/' ? 'publish/index.html' : path.slice(1)
+          const type = name.endsWith('.html') ? 'text/html' : name.endsWith('.md') ? 'text/markdown'
+            : name.endsWith('.xml') ? 'application/xml' : 'text/plain'
+          response.setHeader('Content-Type', type + '; charset=utf-8')
+          response.end(files[name as keyof typeof files])
         })
       },
       generateBundle() {
+        for (const [fileName, source] of Object.entries(publishingFiles())) {
+          this.emitFile({ type: 'asset', fileName, source })
+        }
         this.emitFile({ type: 'asset', fileName: 'install.sh', source: readFileSync(installer) })
       },
     },

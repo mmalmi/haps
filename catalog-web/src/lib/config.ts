@@ -1,3 +1,6 @@
+import { siteLinks } from './site-links'
+export { HAPS_SOURCE_URL } from './site-links'
+
 // One lookup for every read. Relays and Hashtree event indexes are both
 // untrusted transport: Haps rules verify each event before it is shown.
 // Relays: Haps defaults from hashtree-config plus the Iris public relays, which
@@ -17,9 +20,9 @@ export const BLOB_SERVERS = ['https://cdn.iris.to', 'https://blossom.primal.net'
 export const DEFAULT_STARTING_POINT = '336f319763657d6b0e65a5b5876719e8c8dcdcf9396852be71ee26b73368b29b'
 export const DEFAULT_STARTING_POINT_NAME = 'Sirius Business Ltd'
 
-export const INSTALL_PATH = '/install/'
 export const CATALOG_ORIGIN = 'https://appstore.iris.to'
+const links = siteLinks(typeof location === 'undefined' ? new URL(CATALOG_ORIGIN) : location)
+export const INSTALL_PATH = links.install
 export const SOCIAL_ORIGIN = 'https://social.iris.to'
-export const HAPS_SOURCE_URL = 'https://git.iris.to/#/npub1xdhnr9mrv47kkrn95k6cwecearydeh8e895990n3acntwvmgk2dsdeeycm/haps'
-export const HAPS_PUBLISH_URL = `${HAPS_SOURCE_URL}/PUBLISHING.md`
+export const HAPS_PUBLISH_URL = links.publish
 export const ZAPSTORE_RELAY = 'wss://relay.zapstore.dev'

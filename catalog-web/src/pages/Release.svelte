@@ -4,6 +4,7 @@
   import Comments from '../components/Comments.svelte'
   import Icon from '../components/Icon.svelte'
   import Identity from '../components/Identity.svelte'
+  import GamePlayLink from '../components/GamePlayLink.svelte'
   import InstallBox from '../components/InstallBox.svelte'
   import { nativeListingMetadata } from '../lib/listing-metadata'
   import PackageTile from '../components/PackageTile.svelte'
@@ -12,7 +13,7 @@
   import { catalog, latestGroup, packageKey, versionGroups } from '../lib/catalog.svelte'
   import { classifyClaim, type Claim, type ClaimKind } from '../lib/haps/claims'
   import { packagePath, releasePath } from '../lib/haps/install'
-  import { comparePlatforms, guessVisitorPlatform, platformName, preferredTarget } from '../lib/haps/platforms'
+  import { GAME_TARGET, comparePlatforms, guessVisitorPlatform, platformName, preferredTarget } from '../lib/haps/platforms'
   import { isStable } from '../lib/haps/semver'
   import { displayName, formatBytes, npub } from '../lib/names.svelte'
   import {
@@ -104,7 +105,7 @@
     downloading = false
     downloadProgress = null
     downloadError = ''
-    if (!payload || !rel) {
+    if (!payload || !rel || selected?.target === GAME_TARGET) {
       manifestFiles = null
       manifestState = 'idle'
       return
@@ -242,8 +243,15 @@
       {/each}
     </div>
     {#if selected}
-      <InstallBox {publisher} {name} {version} releaseId={selected.id} target={selected.target} />
-      {#if selectedRelease}
+      {#if selected.target === GAME_TARGET}
+        <GamePlayLink {announcement} pointer={selected} />
+        {#if selectedCount?.warnings}
+          <p class="danger-text">Check the warnings below before playing.</p>
+        {/if}
+      {:else}
+        <InstallBox {publisher} {name} {version} releaseId={selected.id} target={selected.target} />
+      {/if}
+      {#if selectedRelease && selected.target !== GAME_TARGET}
         <div class="direct-download">
           {#if downloading}
             <span class="muted small" role="status">
