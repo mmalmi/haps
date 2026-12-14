@@ -31,6 +31,9 @@ describe('Haps publishing guide', () => {
     expect(html).not.toContain('href="README.md')
     expect(md).not.toContain('](README.md')
     for (const text of [html, md]) {
+      expect(text).toContain('pinned play URL')
+      expect(text.replaceAll('&lt;', '<').replaceAll('&gt;', '>')).toContain('https://games.iris.to/#/<npub>/<name>/play?nhash=<nhash>')
+      expect(text).not.toMatch(/\?game=|\?listing=|&(?:amp;)?nhash=/)
       expect(text).toContain('/haps/README.md?anchor=release-audits')
       expect(text).not.toContain('/haps/README.md#')
     }
