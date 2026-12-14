@@ -2423,13 +2423,20 @@ async fn run_publish(home: &Path, config: &Config, args: PublishArgs) -> Result<
 
 async fn run_sync(home: &Path, config: &mut Config, trust: &mut Trust) -> Result<()> {
     let discovery = Discovery::open(home)?;
-    let bus = haps::discovery::relay_bus(home).await?;
-    let pending = discovery.flush(&bus).await?;
-    ensure!(
-        pending == 0,
-        "{pending} announcements remain queued; retry with haps sync"
-    );
-    println!("Announcements acknowledged by a relay");
+    if let Some(bus) = haps::discovery::relay_bus(home).await? {
+        let pending = discovery.flush(&bus).await?;
+        ensure!(
+            pending == 0,
+            "{pending} announcements remain queued; retry with haps sync"
+        );
+        println!("Announcements acknowledged by a relay");
+    } else {
+        let pending = discovery.pending()?;
+        ensure!(
+            pending == 0,
+            "{pending} announcements remain queued and no Nostr relays are configured; configure NOSTR_RELAYS or a local daemon and retry with haps sync"
+        );
+    }
     drop(discovery);
     refresh_discovery(home, config, trust, None, None, None).await
 }
@@ -3549,13 +3556,15 @@ async fn publish_feedback(home: &Path, config: &Config, event: &Event) -> Result
     discovery.queue(std::slice::from_ref(event))?;
     if networking_enabled(config) {
         let result = async {
-            let bus = haps::discovery::relay_bus(home).await?;
-            discovery.flush(&bus).await
+            match haps::discovery::relay_bus(home).await? {
+                Some(bus) => discovery.flush(&bus).await.map(Some),
+                None => Ok(None),
+            }
         }
         .await;
         match result {
-            Ok(0) => eprintln!("Signed feedback acknowledged by a relay"),
-            Ok(_) => eprintln!("Signed feedback queued; retry with haps sync"),
+            Ok(Some(0)) => eprintln!("Signed feedback acknowledged by a relay"),
+            Ok(Some(_)) | Ok(None) => eprintln!("Signed feedback queued; retry with haps sync"),
             Err(error) => eprintln!("Signed feedback queued: {error:#}. Retry with haps sync"),
         }
     }
@@ -3571,7 +3580,7 @@ async fn optional_relay_bus(
         return None;
     }
     match haps::discovery::relay_bus(home).await {
-        Ok(bus) => Some(Arc::new(bus)),
+        Ok(bus) => bus.map(Arc::new),
         Err(error) => {
             eprintln!("Relay {purpose} unavailable; using indexes: {error:#}");
             None
@@ -3653,7 +3662,12 @@ async fn flush_announcements(
     acknowledged: &str,
     pending_message: impl FnOnce(usize) -> String,
 ) -> Result<()> {
-    let bus = haps::discovery::relay_bus(home).await?;
+    let Some(bus) = haps::discovery::relay_bus(home).await? else {
+        anyhow::bail!(
+            "{} (no Nostr relays configured; configure NOSTR_RELAYS or start a local daemon)",
+            pending_message(events.len())
+        );
+    };
     let pending = discovery.flush_events(&bus, events).await?;
     ensure!(pending == 0, "{}", pending_message(pending));
     println!("{acknowledged}");

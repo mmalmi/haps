@@ -6,6 +6,7 @@ import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -72,6 +73,8 @@ internal object CatalogNative {
     @JvmStatic external fun initTransport(relaysJson: String, fipsSeedsJson: String, cacheDir: String): Boolean
     @JvmStatic external fun queryEvents(filtersJson: String, timeoutMs: Long): String
     @JvmStatic external fun transportStatus(): String
+    @JvmStatic external fun pauseTransport(): Boolean
+    @JvmStatic external fun resumeTransport(): Boolean
 }
 
 internal fun rankBrowseApps(
@@ -107,6 +110,23 @@ class Catalog(private val cacheDir: File? = null) {
         private const val MAX_GRAPH_BYTES = 4L * 1024 * 1024
         private val transportLock = Any()
         @Volatile private var transportReady = false
+        private val lifecycleExecutor = Executors.newSingleThreadExecutor { task ->
+            Thread(task, "hapstore-transport-lifecycle").apply { isDaemon = true }
+        }
+
+        fun pauseTransport() {
+            if (BuildConfig.FIXTURE_MODE || !transportReady) return
+            lifecycleExecutor.execute {
+                if (transportReady) runCatching { CatalogNative.pauseTransport() }
+            }
+        }
+
+        fun resumeTransport() {
+            if (BuildConfig.FIXTURE_MODE || !transportReady) return
+            lifecycleExecutor.execute {
+                if (transportReady) runCatching { CatalogNative.resumeTransport() }
+            }
+        }
         private val RESERVED_NAMES = mapOf(
             INDEXER to "Zapstore",
             "78ce6faa72264387284e647ba6938995735ec8c7d5c5a65737e55130f026307d" to "Zapstore",

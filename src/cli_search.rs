@@ -220,7 +220,7 @@ enum Update {
         snapshot: Box<Snapshot>,
         releases: Vec<Release>,
     },
-    Relay(Arc<nostr_pubsub_relay::RelayEventBus>),
+    Relay(Option<Arc<nostr_pubsub_relay::RelayEventBus>>),
 }
 
 #[derive(Default)]
@@ -581,9 +581,9 @@ pub(super) async fn run(
         let home = home.to_path_buf();
         pending.streams.push(
             stream::once(async move {
-                Ok(Update::Relay(Arc::new(
-                    haps::discovery::relay_bus(&home).await?,
-                )))
+                Ok(Update::Relay(
+                    haps::discovery::relay_bus(&home).await?.map(Arc::new),
+                ))
             })
             .boxed_local(),
         );
@@ -643,9 +643,10 @@ pub(super) async fn run(
                     }
                     results.catalogs.insert((author, location), releases);
                 }
-                Ok(Update::Relay(bus)) => {
+                Ok(Update::Relay(Some(bus))) => {
                     pending.lookup(Lookup::default().relays(bus, Duration::from_secs(3))?)
                 }
+                Ok(Update::Relay(None)) => {}
                 Err(error) => {
                     eprintln!("Search source unavailable; results may be incomplete: {error:#}")
                 }

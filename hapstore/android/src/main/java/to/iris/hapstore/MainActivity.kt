@@ -131,6 +131,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        Catalog.resumeTransport()
+    }
+
     override fun onResume() {
         super.onResume()
         resumed = true
@@ -141,6 +146,11 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         resumed = false
         super.onPause()
+    }
+
+    override fun onStop() {
+        if (!isChangingConfigurations) Catalog.pauseTransport()
+        super.onStop()
     }
 
     private fun presentConfirmation() {

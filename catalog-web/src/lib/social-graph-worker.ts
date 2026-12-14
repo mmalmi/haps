@@ -49,7 +49,7 @@ interface WorkerScope {
 
 const workerScope = self as unknown as WorkerScope
 
-const SYNC_RELAYS = [...new Set(['wss://graph-relay.iris.to', ...RELAYS])]
+const SYNC_RELAYS = RELAYS.length ? [...new Set(['wss://graph-relay.iris.to', ...RELAYS])] : []
 
 let authoritative: SocialGraph | undefined
 let authoritativeVersion = 0
@@ -97,7 +97,7 @@ function persistChange() {
 function startSync() {
   stopSync?.()
   stopSync = undefined
-  if (!syncActive || !authoritative) return
+  if (!syncActive || !authoritative || !SYNC_RELAYS.length) return
   stopSync = startGraphSync({
     getGraph: () => authoritative!,
     relays: SYNC_RELAYS,

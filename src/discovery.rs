@@ -804,16 +804,47 @@ pub fn package_relays(configured: Vec<String>, explicit: bool) -> Vec<String> {
     relays
 }
 
+/// Resolve effective relay URLs, preferring a reachable local daemon and
+/// returning an empty list when relays are explicitly disabled.
+fn resolve_relays(
+    daemon_url: Option<&str>,
+    local_only: bool,
+    configured: Vec<String>,
+    explicit_env: bool,
+) -> Result<Vec<String>> {
+    if let Some(daemon) = daemon_url {
+        return Ok(vec![format!(
+            "{}/ws",
+            daemon.replacen("http://", "ws://", 1)
+        )]);
+    }
+    ensure!(!local_only, "local Hashtree daemon is unavailable");
+    Ok(package_relays(configured, explicit_env))
+}
+
 /// Reuse the shared daemon when available, respecting its local-only setting.
-pub async fn relay_bus(home: &Path) -> Result<RelayEventBus> {
+/// Returns `Ok(None)` when relays are explicitly empty and no local daemon is
+/// available so callers can continue cleanly with local cache and indexes.
+pub async fn relay_bus(home: &Path) -> Result<Option<RelayEventBus>> {
     let config = hashtree_client::ClientConfig::from_env()?;
+    relay_bus_from_config(home, config, std::env::var_os("NOSTR_RELAYS").is_some()).await
+}
+
+async fn relay_bus_from_config(
+    home: &Path,
+    config: hashtree_client::ClientConfig,
+    explicit_relays: bool,
+) -> Result<Option<RelayEventBus>> {
     let client = hashtree_client::Client::new(config.clone(), &home.join("cache/transport"))?;
-    let relays = if let Some(daemon) = client.daemon_url().await {
-        vec![format!("{}/ws", daemon.replacen("http://", "ws://", 1))]
-    } else {
-        ensure!(!config.local_only, "local Hashtree daemon is unavailable");
-        package_relays(config.relays, std::env::var_os("NOSTR_RELAYS").is_some())
-    };
+    let relays = resolve_relays(
+        client.daemon_url().await,
+        config.local_only,
+        config.relays,
+        explicit_relays,
+    )?;
+    if relays.is_empty() {
+        return Ok(None);
+    }
     // Discovery, social trust, feedback and comments in one command share the
     // same connections. A silent relay must not add another connection wait to
     // every phase of the operation.
@@ -822,7 +853,7 @@ pub async fn relay_bus(home: &Path) -> Result<RelayEventBus> {
     > = std::sync::OnceLock::new();
     let buses = BUSES.get_or_init(Default::default);
     if let Some(bus) = buses.lock().await.get(&relays).cloned() {
-        return Ok(bus);
+        return Ok(Some(bus));
     }
     let bus = RelayEventBus::new(relays.clone(), Duration::from_secs(3)).await?;
     // Wait only for the first usable connection, never for every configured
@@ -854,7 +885,7 @@ pub async fn relay_bus(home: &Path) -> Result<RelayEventBus> {
     })
     .await;
     buses.lock().await.insert(relays, bus.clone());
-    Ok(bus)
+    Ok(Some(bus))
 }
 
 #[cfg(test)]
@@ -966,7 +997,58 @@ mod tests {
         }
         // NOSTR_RELAYS and a customized relay list are explicit choices.
         assert_eq!(package_relays(defaults.clone(), true), defaults);
+        assert!(package_relays(Vec::new(), true).is_empty());
+        assert!(package_relays(Vec::new(), false).is_empty());
         let custom = vec!["wss://relay.example".to_string()];
         assert_eq!(package_relays(custom.clone(), false), custom);
+    }
+
+    #[tokio::test]
+    async fn relay_bus_returns_none_for_explicit_empty_relays_without_daemon() -> Result<()> {
+        assert!(resolve_relays(None, false, Vec::new(), true)?.is_empty());
+        assert_eq!(
+            resolve_relays(Some("http://127.0.0.1:8080"), false, Vec::new(), true)?,
+            vec!["ws://127.0.0.1:8080/ws".to_string()]
+        );
+        assert!(resolve_relays(None, true, Vec::new(), true).is_err());
+
+        let tmp = tempfile::tempdir()?;
+        let config = hashtree_client::ClientConfig {
+            daemon_url: None,
+            local_only: false,
+            relays: Vec::new(),
+            read_servers: Vec::new(),
+            resolve_window: Duration::from_secs(1),
+            request_timeout: Duration::from_secs(1),
+        };
+        let bus = relay_bus_from_config(tmp.path(), config, true).await?;
+        assert!(bus.is_none());
+
+        // Discovery lookup and local cache still work cleanly with zero relays.
+        let discovery = Discovery::open(tmp.path())?;
+        let keys = Keys::generate();
+        let pkg: PackageSpec = toml::from_str(
+            r#"name = "offline-app"
+            version = "1.0.0"
+            target = "native-test"
+            description = "Works without relays""#,
+        )?;
+        let event = Announcement::sign(&keys, &pkg, "https://example.test/catalog")?;
+        discovery.ingest([event.clone()]).await?;
+        let count = discovery
+            .lookup_sources(
+                bus.map(std::sync::Arc::new),
+                &[],
+                Some(keys.public_key()),
+                Some("offline-app"),
+                None,
+                Duration::from_millis(50),
+            )
+            .await?;
+        assert_eq!(count, 0);
+        let announcements = discovery.announcements(Some(keys.public_key())).await?;
+        assert_eq!(announcements.len(), 1);
+        assert_eq!(announcements[0].event.id, event.id);
+        Ok(())
     }
 }

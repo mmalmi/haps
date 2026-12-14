@@ -1,17 +1,49 @@
 import { createNostrRuntime, type NostrRuntime } from '@hashtree/nostr-pubsub'
 import type { Event, Filter } from 'nostr-tools'
-import { DEFAULT_STARTING_POINT, RELAYS, ZAPSTORE_RELAY } from '../config'
+import { DEFAULT_STARTING_POINT, RELAYS, ZAPSTORE_RELAY, resolveBlobServers, resolveRelays } from '../config'
 import { cdnStore } from './hashtree'
 
 const DEFAULT_SETTLE = { sources: 3, graceMs: 400 }
 
 let runtime: NostrRuntime | null = null
+let activeRelays: string[] | null = null
 
-function nostr() {
-  return runtime ??= createNostrRuntime({
-    relays: RELAYS,
+export interface CatalogNostrRuntimeOptions {
+  relays?: string[]
+  blobServers?: string[]
+}
+
+export function createCatalogNostrRuntime({
+  relays = resolveRelays(),
+  blobServers = resolveBlobServers(),
+}: CatalogNostrRuntimeOptions = {}): NostrRuntime {
+  return createNostrRuntime({
+    relays,
     additionalIndexAuthors: [DEFAULT_STARTING_POINT],
-    indexStore: cdnStore(),
+    indexStore: cdnStore(blobServers),
+  })
+}
+
+export function configureNostrForTests(options?: CatalogNostrRuntimeOptions | null): void {
+  runtime?.close()
+  runtime = null
+  activeRelays = null
+  if (options) {
+    activeRelays = [...(options.relays ?? resolveRelays())]
+    runtime = createCatalogNostrRuntime({
+      relays: activeRelays,
+      blobServers: options.blobServers ?? resolveBlobServers(),
+    })
+  }
+}
+
+function configuredRelays(): string[] {
+  return activeRelays ?? RELAYS
+}
+
+function nostr(): NostrRuntime {
+  return runtime ??= createCatalogNostrRuntime({
+    relays: configuredRelays(),
   })
 }
 
@@ -57,7 +89,11 @@ export function lookup(filters: Filter[], { timeoutMs = 8000, onEvent, signal, s
 
 /** Publish a signed Nostr event to our relays (plus optional extra relays like Zapstore). */
 export async function publishEvent(event: Event, extraRelays: string[] = []) {
-  const relays = [...new Set([...RELAYS, ...extraRelays])]
+  const baseRelays = configuredRelays()
+  const relays = baseRelays.length ? [...new Set([...baseRelays, ...extraRelays])] : []
+  if (!relays.length) {
+    throw new Error('No Nostr relays are configured.')
+  }
   const result = await nostr().publish(event, { relays, requireAck: true })
   if (!result.remoteAccepted) {
     const reason = result.sources.find((s) => s.error)?.error
@@ -72,6 +108,10 @@ export async function readZapstore(filter: Filter, signal?: AbortSignal) {
   if ('search' in publicFilter) {
     delete publicFilter.search
     publicFilter.limit = Math.max(publicFilter.limit ?? 64, 64)
+  }
+  const baseRelays = configuredRelays()
+  if (!baseRelays.length) {
+    return await lookup([publicFilter], { timeoutMs: 6000, signal })
   }
   const [zapResult, publicResult] = await Promise.allSettled([
     nostr().queryTransientRelay(ZAPSTORE_RELAY, [filter], {

@@ -55,7 +55,7 @@ export default defineConfig({
   ],
   // Path routes (/npub…/name/version) need absolute asset URLs.
   base: '/',
-  envPrefix: [],
+  envPrefix: ['VITE_NOSTR_RELAYS', 'VITE_BLOSSOM_SERVERS', 'VITE_IRIS_LOGIN_ORIGIN'],
   build: {
     target: 'es2022',
     outDir: 'dist',

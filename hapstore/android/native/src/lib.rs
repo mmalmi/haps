@@ -244,3 +244,19 @@ pub extern "system" fn Java_to_iris_hapstore_CatalogNative_transportStatus(
         .map(|s| s.into_raw())
         .unwrap_or_default()
 }
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_to_iris_hapstore_CatalogNative_pauseTransport(
+    _env: JNIEnv,
+    _: JClass,
+) -> jboolean {
+    u8::from(pubsub::pause_transport().is_ok())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_to_iris_hapstore_CatalogNative_resumeTransport(
+    _env: JNIEnv,
+    _: JClass,
+) -> jboolean {
+    u8::from(pubsub::resume_transport().is_ok())
+}

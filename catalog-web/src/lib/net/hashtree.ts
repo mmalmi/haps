@@ -63,10 +63,11 @@ function writeCachedBlock(hex: string, data: Uint8Array) {
 const BLOCK_IDLE_MS = 15_000
 const BLOCK_LIMIT_MS = 120_000
 
-async function fetchBlock(hex: string, servers: string[], signal?: AbortSignal): Promise<Uint8Array | null> {
+async function fetchBlock(hex: string, servers: readonly string[], signal?: AbortSignal): Promise<Uint8Array | null> {
   const cached = await readCachedBlock(hex)
   if (signal?.aborted) return null
   if (cached) return cached
+  if (!servers.length) return null
   for (const server of servers) {
     // `.bin` hits Cloudflare edge cache on cdn.iris.to (cf-cache-status: HIT);
     // fall back to extensionless only if a mirror returns 404 for `.bin`.
@@ -137,7 +138,7 @@ function readOnly(get: (hash: Uint8Array) => Promise<Uint8Array | null>): Store 
 }
 
 /** Public Blossom/CDN block store shared by every payload. */
-export function cdnStore(servers = BLOB_SERVERS, signal?: AbortSignal): Store {
+export function cdnStore(servers: readonly string[] = BLOB_SERVERS, signal?: AbortSignal): Store {
   // Cancelling a download must never interrupt another download or the catalog.
   const cache: BlockCache = signal ? new Map() : blocks
   return readOnly((hash) => {
@@ -161,12 +162,17 @@ export function toCid(value: string): CID {
 const repositories = new Map<string, HashTree>()
 
 /** The Haps repository rooted at a package head's immutable payload. */
-export function payloadRepository(payload: string, signal?: AbortSignal): HashTree {
-  const existing = !signal && repositories.get(payload)
+export function payloadRepository(
+  payload: string,
+  signal?: AbortSignal,
+  servers: readonly string[] = BLOB_SERVERS,
+): HashTree {
+  const useDefaultCache = !signal && servers === BLOB_SERVERS
+  const existing = useDefaultCache && repositories.get(payload)
   if (existing) return existing
   if (!payload.startsWith('htree://nhash')) throw new Error('Only immutable Hashtree payloads can be read in the browser')
   const root = nhashDecode(payload.slice('htree://'.length)) as CID
-  const cdn = cdnStore(BLOB_SERVERS, signal)
+  const cdn = cdnStore(servers, signal)
   const outer = new HashTree({ store: readOnly(async hash => {
     // The CDN has already exhausted its mirrors. Directory traversal normally
     // waits for a new P2P block indefinitely when a store returns null.
@@ -192,7 +198,7 @@ export function payloadRepository(payload: string, signal?: AbortSignal): HashTr
       }
     }),
   })
-  if (!signal) repositories.set(payload, inner)
+  if (useDefaultCache) repositories.set(payload, inner)
   return inner
 }
 
@@ -204,12 +210,17 @@ export async function readEventAt(payload: string, cid: string): Promise<Event |
 }
 
 /** Read a bounded file at the root of an immutable Hashtree payload directory (e.g. `catalog.json`). */
-export async function readRootFile(payload: string, path: string, signal?: AbortSignal): Promise<Uint8Array | null> {
+export async function readRootFile(
+  payload: string,
+  path: string,
+  signal?: AbortSignal,
+  servers: readonly string[] = BLOB_SERVERS,
+): Promise<Uint8Array | null> {
   if (!payload.startsWith('htree://nhash')) {
     throw new Error('Only immutable Hashtree payloads can be read in the browser')
   }
   const root = nhashDecode(payload.slice('htree://'.length)) as CID
-  const cdn = cdnStore(BLOB_SERVERS, signal)
+  const cdn = cdnStore(servers, signal)
   const outer = new HashTree({
     store: readOnly(async (hash) => {
       const bytes = await cdn.get(hash)
