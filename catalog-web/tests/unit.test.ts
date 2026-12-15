@@ -1,7 +1,7 @@
 import { noteEncode, npubEncode } from 'nostr-tools/nip19'
 import { describe, expect, it } from 'vitest'
 import { classifyClaim, type Claim, type Evidence } from '../src/lib/haps/claims'
-import { installCommand, releasePath } from '../src/lib/haps/install'
+import { installCommand, releasePath, sourceLinks } from '../src/lib/haps/install'
 import { guessVisitorPlatform, platformName, preferredTarget } from '../src/lib/haps/platforms'
 import { compareVersions, isStable, parseVersion } from '../src/lib/haps/semver'
 import { parseCid, parsePublicKey, safeName } from '../src/lib/haps/validate'
@@ -58,6 +58,39 @@ describe('install command', () => {
   })
   it('links to a release and platform', () => {
     expect(releasePath(A, 'app', '1.0.0+b', 'aarch64-apple-darwin')).toMatch(/\/app\/1\.0\.0%2Bb\?platform=aarch64-apple-darwin$/)
+  })
+  it('builds web repository and commit links for htree and https sources', () => {
+    const owner = npubEncode(A)
+    const rev = 'b56accbdcef1ea66ca4bb41aa5a153a3a4f6215a'
+    expect(sourceLinks({ git: `htree://${owner}/iris-games`, rev })).toEqual({
+      repo: `https://git.iris.to/#/${owner}/iris-games`,
+      commit: `https://git.iris.to/#/${owner}/iris-games?commit=${rev}`,
+    })
+    expect(sourceLinks({ git: `htree://${owner}/iris-games/`, rev })).toEqual({
+      repo: `https://git.iris.to/#/${owner}/iris-games`,
+      commit: `https://git.iris.to/#/${owner}/iris-games?commit=${rev}`,
+    })
+    expect(sourceLinks({ git: 'htree://nhash1qqsexample', rev })).toEqual({
+      repo: 'https://git.iris.to/#/nhash1qqsexample',
+      commit: undefined,
+    })
+    expect(sourceLinks({ git: 'https://github.com/mmalmi/haps.git', rev })).toEqual({
+      repo: 'https://github.com/mmalmi/haps.git',
+      commit: `https://github.com/mmalmi/haps/commit/${rev}`,
+    })
+    expect(sourceLinks({ git: 'https://gitlab.com/group/sub/repo.git', rev })).toEqual({
+      repo: 'https://gitlab.com/group/sub/repo.git',
+      commit: `https://gitlab.com/group/sub/repo/-/commit/${rev}`,
+    })
+    expect(sourceLinks({ git: 'https://codeberg.org/alice/demo', rev })).toEqual({
+      repo: 'https://codeberg.org/alice/demo',
+      commit: `https://codeberg.org/alice/demo/commit/${rev}`,
+    })
+    expect(sourceLinks({ git: 'https://bitbucket.org/alice/demo.git', rev })).toEqual({
+      repo: 'https://bitbucket.org/alice/demo.git',
+      commit: `https://bitbucket.org/alice/demo/commits/${rev}`,
+    })
+    expect(sourceLinks({ git: 'file:///tmp/repo', rev })).toEqual({})
   })
 })
 

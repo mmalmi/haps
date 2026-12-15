@@ -1,10 +1,16 @@
 <script lang="ts">
   import { onDestroy } from 'svelte'
-  import CopyButton from '@iris/svelte-ui/CopyButton.svelte'
+  import {
+    clearCopyReset,
+    copyToClipboard,
+    DEFAULT_COPY_RESET_MS,
+    scheduleCopyReset,
+    type CopyResetTimer,
+  } from '@iris/svelte-ui/clipboard'
   import Icon from './Icon.svelte'
   import { catalog } from '../lib/catalog.svelte'
   import type { Announcement, ReleasePointer } from '../lib/haps/model'
-  import { nhashPath } from '../lib/haps/install'
+  import { nhashPath, sourceLinks } from '../lib/haps/install'
   import { formatBytes, formatDate, noteId, shortId, shortNoteId } from '../lib/names.svelte'
   import {
     downloadSingleFile,
@@ -21,6 +27,16 @@
   let busyFile = $state<string | null>(null)
   let fileError = $state('')
   let controller: AbortController | null = null
+  let copiedId = $state(false)
+  let copyTimer: CopyResetTimer = null
+  let destroyed = false
+
+  $effect(() => {
+    void pointer.id
+    copiedId = false
+    clearCopyReset(copyTimer)
+    copyTimer = null
+  })
 
   $effect(() => {
     const payload = announcement.head.payload
@@ -47,7 +63,10 @@
   })
 
   onDestroy(() => {
+    destroyed = true
     controller?.abort()
+    clearCopyReset(copyTimer)
+    copyTimer = null
   })
 
   const totalSize = $derived(files ? totalManifestBytes(files) : 0)
@@ -75,11 +94,18 @@
     }
   }
 
-  /** Hashtree Git URLs open on git.iris.to; HTTPS URLs open as they are. */
-  function sourceLink(git: string) {
-    if (git.startsWith('https://')) return git
-    if (git.startsWith('htree://')) return `https://git.iris.to/#/${git.slice('htree://'.length)}`
-    return undefined
+  async function copyReleaseId() {
+    const result = await copyToClipboard(noteId(pointer.id))
+    if (destroyed || result !== 'copied') return
+    copiedId = true
+    copyTimer = scheduleCopyReset(
+      copyTimer,
+      () => {
+        copiedId = false
+        copyTimer = null
+      },
+      DEFAULT_COPY_RESET_MS,
+    )
   }
 </script>
 
@@ -108,7 +134,18 @@
       <dt>Release event</dt>
       <dd class="id">
         <code title={noteId(pointer.id)}>{shortNoteId(pointer.id)}</code>
-        <CopyButton text={noteId(pointer.id)} class="mini-copy" label="Copy" copiedLabel="Copied" ariaLabel="Copy release event ID" />
+        <button
+          type="button"
+          class="mini-copy"
+          data-copy-state={copiedId ? 'copied' : 'idle'}
+          title={copiedId ? 'Copied' : 'Copy release event ID'}
+          aria-label={copiedId ? 'Copied release event ID' : 'Copy release event ID'}
+          aria-live={copiedId ? 'polite' : undefined}
+          onclick={() => void copyReleaseId()}
+        >
+          <Icon name={copiedId ? 'check' : 'copy'} size={12} />
+          <span>{copiedId ? 'Copied' : 'Copy'}</span>
+        </button>
       </dd>
     </div>
     <div><dt>Platform</dt><dd><code>{pointer.target}</code></dd></div>
@@ -116,12 +153,17 @@
       {@const pkg = releaseState.release.package}
       <div><dt>Signed</dt><dd>{formatDate(releaseState.release.event.created_at)}</dd></div>
       {#if pkg.source}
-        {@const link = sourceLink(pkg.source.git)}
+        {@const source = sourceLinks(pkg.source)}
         <div>
           <dt>Source</dt>
           <dd>
-            {#if link}<a href={link} target="_blank" rel="noopener noreferrer">{pkg.source.git}</a>{:else}<code>{pkg.source.git}</code>{/if}
-            <br /><span class="muted">commit</span> <code title={pkg.source.rev}>{pkg.source.rev}</code>
+            {#if source.repo}<a href={source.repo} target="_blank" rel="noopener noreferrer">{source.repo}</a>{:else}<code>{pkg.source.git}</code>{/if}
+            <br /><span class="muted">commit</span>
+            {#if source.commit}
+              <a href={source.commit} target="_blank" rel="noopener noreferrer" title={pkg.source.rev}><code>{pkg.source.rev}</code></a>
+            {:else}
+              <code title={pkg.source.rev}>{pkg.source.rev}</code>
+            {/if}
           </dd>
         </div>
       {:else}
@@ -187,7 +229,16 @@
     {#if snapshotNhash}
       <div>
         <dt>Snapshot</dt>
-        <dd><a href={nhashPath(snapshotNhash)} title={snapshotNhash}><code>{shortId(snapshotNhash)}</code></a></dd>
+        <dd>
+          <a
+            href={nhashPath(snapshotNhash, {
+              package: announcement.name,
+              version: pointer.version,
+              platform: pointer.target,
+            })}
+            title={snapshotNhash}
+          ><code>{shortId(snapshotNhash)}</code></a>
+        </dd>
       </div>
     {/if}
   </dl>
@@ -236,15 +287,22 @@
   dd a {
     color: var(--accent);
   }
+  dd a:hover {
+    text-decoration: underline;
+  }
   code {
     font-size: 12px;
   }
   .id {
     display: flex;
-    gap: 10px;
-    align-items: flex-start;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
   }
-  .id :global(.mini-copy) {
+  .mini-copy {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
     flex: 0 0 auto;
     border: 1px solid var(--line);
     background: transparent;
@@ -252,6 +310,16 @@
     border-radius: 6px;
     padding: 2px 8px;
     font-size: 12px;
+    line-height: 1.4;
+  }
+  .mini-copy:hover {
+    border-color: var(--control-border);
+    color: var(--text);
+    background: var(--control-hover);
+  }
+  .mini-copy[data-copy-state='copied'] {
+    border-color: #3b4a31;
+    color: var(--positive);
   }
   .files-cell {
     display: grid;

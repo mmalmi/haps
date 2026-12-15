@@ -44,6 +44,11 @@ describe('hash routes (#/) and immutable #/nhash1 snapshots', () => {
       `/#/${npub}/iris-chat/1.2.3?platform=aarch64-apple-darwin`,
     )
     expect(nhashPath(chkNhash)).toBe(`/#/${chkNhash}`)
+    expect(
+      nhashPath(chkNhash, { package: 'iris-games', version: '0.1.3', platform: 'aarch64-apple-darwin' }),
+    ).toBe(`/#/${chkNhash}?package=iris-games&version=0.1.3&platform=aarch64-apple-darwin`)
+    expect(() => nhashPath(chkNhash, { package: '../bad' })).toThrow()
+    expect(() => nhashPath(chkNhash, { version: '1.0.0 && rm' })).toThrow()
 
     const filtered = new URL('https://appstore.iris.to/?q=iris&os=Linux')
     const browser = browserUrl(filtered)
@@ -140,5 +145,60 @@ describe('hash routes (#/) and immutable #/nhash1 snapshots', () => {
           cid === rootCid ? { releases: [releaseCid] } : cid === releaseCid ? foreignRelease : null,
       }),
     ).rejects.toThrow(/does not match catalog publisher/)
+  })
+
+  it('keeps the newest releases when an immutable catalog exceeds the read bound', async () => {
+    const manifestCid = 'b'.repeat(64) + ':02' + 'c'.repeat(64)
+    const rootCid = 'e'.repeat(64)
+    const catalogEvent = finalizeEvent(
+      {
+        kind: 30078,
+        created_at: 1700000000,
+        tags: [['d', 'haps/catalog/v1']],
+        content: JSON.stringify({
+          schema: 'haps.catalog.v1',
+          sequence: 200,
+          root: rootCid,
+        }),
+      },
+      sk,
+    )
+    const releaseCids: string[] = []
+    const blobs: Record<string, unknown> = {}
+    for (let i = 0; i < 130; i++) {
+      const cid = i.toString(16).padStart(64, '0')
+      const pkgName = i === 0 ? 'glimmerfall' : i === 129 ? 'iris-games' : 'demo-app'
+      const ver = i === 0 ? '1.0.0' : `0.1.${i}`
+      releaseCids.push(cid)
+      blobs[cid] = finalizeEvent(
+        {
+          kind: 30078,
+          created_at: 1700000000 + i,
+          tags: [['d', `haps/release/${pkgName}/${ver}/aarch64-apple-darwin`]],
+          content: JSON.stringify({
+            schema: 'haps.release.v1',
+            package: {
+              name: pkgName,
+              version: ver,
+              target: 'aarch64-apple-darwin',
+              description: `Release ${i}`,
+              commands: { app: 'bin/app' },
+            },
+            manifest: manifestCid,
+          }),
+        },
+        sk,
+      )
+    }
+    blobs[rootCid] = { releases: releaseCids, packages: {} }
+    const snapshot = await loadImmutableCatalog(chkNhash, undefined, {
+      readRoot: async (path) =>
+        path === 'catalog.json' ? new TextEncoder().encode(JSON.stringify(catalogEvent)) : null,
+      readJson: async (cid) => blobs[cid] ?? null,
+    })
+    expect(snapshot.truncated).toBe(true)
+    expect(snapshot.releases).toHaveLength(128)
+    expect(snapshot.releases.some((r) => r.package.name === 'iris-games')).toBe(true)
+    expect(snapshot.releases.some((r) => r.package.name === 'glimmerfall')).toBe(false)
   })
 })

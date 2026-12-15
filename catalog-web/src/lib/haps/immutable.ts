@@ -8,7 +8,8 @@ import { APP_KIND, verifyRelease, verifySigned, type Release } from './model'
 import { compareVersions } from './semver'
 import { ensure, object, parseCid, string, tagValue } from './validate'
 
-const MAX_IMMUTABLE_RELEASES = 64
+const MAX_IMMUTABLE_RELEASES = 128
+const MAX_CONCURRENT_READS = 8
 
 export interface ImmutableCatalogSnapshot {
   nhash: string
@@ -61,18 +62,34 @@ export async function loadImmutableCatalog(
   ensure(catalog.releases.length <= 10_000, 'catalog is too large')
 
   const truncated = catalog.releases.length > MAX_IMMUTABLE_RELEASES
-  const cids = catalog.releases.slice(0, MAX_IMMUTABLE_RELEASES)
-  const releases: Release[] = []
-  for (const entry of cids) {
-    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+  // Catalog releases are appended chronologically, so keep the newest entries when bounded.
+  const cids = catalog.releases.slice(-MAX_IMMUTABLE_RELEASES).map((entry) => {
     const cid = string(entry, 'release cid')
     parseCid(cid)
-    const rawEvent = await io.readJson(cid, signal)
-    if (!rawEvent || typeof rawEvent !== 'object') continue
-    const release = verifyRelease(rawEvent as Event)
-    ensure(release.event.pubkey === publisher, 'release signer does not match catalog publisher')
-    releases.push(release)
+    return cid
+  })
+  const releases: Release[] = []
+  let nextIndex = 0
+  let failed = false
+  const worker = async () => {
+    while (!failed) {
+      const idx = nextIndex++
+      if (idx >= cids.length) return
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+      try {
+        const rawEvent = await io.readJson(cids[idx], signal)
+        if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+        if (!rawEvent || typeof rawEvent !== 'object') continue
+        const release = verifyRelease(rawEvent as Event)
+        ensure(release.event.pubkey === publisher, 'release signer does not match catalog publisher')
+        releases.push(release)
+      } catch (error) {
+        failed = true
+        throw error
+      }
+    }
   }
+  await Promise.all(Array.from({ length: Math.min(MAX_CONCURRENT_READS, cids.length) }, worker))
   releases.sort(
     (a, b) =>
       a.package.name.localeCompare(b.package.name) ||

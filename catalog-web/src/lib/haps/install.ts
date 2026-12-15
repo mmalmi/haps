@@ -8,7 +8,7 @@ import { toCid } from '../net/hashtree'
 import { routeHref } from '../router.svelte'
 import { siteLinks } from '../site-links'
 import { GAME_TARGET } from './platforms'
-import { matchesPointer, type Release, type ReleasePointer } from './model'
+import { matchesPointer, type Release, type ReleasePointer, type SourceInfo } from './model'
 import { noteEncode, npubEncode } from 'nostr-tools/nip19'
 import type { Version } from './semver'
 import { ensure, isCanonicalEventId, safeName } from './validate'
@@ -63,10 +63,76 @@ export function releasePath(publisher: string, name: string, version: Version | 
   return target ? `${base}?platform=${encodeURIComponent(target)}` : base
 }
 
-export function nhashPath(nhash: string) {
+export interface SnapshotSelection {
+  package?: string
+  version?: Version | string
+  platform?: string
+}
+
+export function nhashPath(nhash: string, selection?: SnapshotSelection) {
   ensure(SAFE_NHASH.test(nhash), 'immutable package hash must be an nhash')
   nhashDecode(nhash)
-  return routeHref(`/${nhash}`)
+  const params = new URLSearchParams()
+  if (selection?.package) {
+    safeName(selection.package)
+    params.set('package', selection.package)
+  }
+  if (selection?.version) {
+    const raw = typeof selection.version === 'string' ? selection.version : selection.version.raw
+    ensure(SAFE_VERSION.test(raw), 'version cannot be used in a snapshot link')
+    params.set('version', raw)
+  }
+  if (selection?.platform) {
+    params.set('platform', selection.platform)
+  }
+  const query = params.toString()
+  return routeHref(query ? `/${nhash}?${query}` : `/${nhash}`)
+}
+
+export interface SourceLinks {
+  repo?: string
+  commit?: string
+}
+
+/** Web URLs for a verified release's Git repository and pinned commit. */
+export function sourceLinks(source: Pick<SourceInfo, 'git' | 'rev'>): SourceLinks {
+  const git = source.git.trim()
+  const rev = source.rev.trim()
+  if (git.startsWith('htree://')) {
+    const rest = git.slice('htree://'.length).replace(/\/+$/, '')
+    if (!rest) return {}
+    const repo = `https://git.iris.to/#/${rest}`
+    const segments = rest.split('/').filter(Boolean)
+    // Iris Git's CommitView matches #/:npub/:treeName(...)?commit=<rev>.
+    const commit =
+      segments.length >= 2 && segments[0].startsWith('npub1') && rev
+        ? `${repo}?commit=${encodeURIComponent(rev)}`
+        : undefined
+    return { repo, commit }
+  }
+  if (git.startsWith('https://')) {
+    let url: URL
+    try {
+      url = new URL(git)
+    } catch {
+      return {}
+    }
+    const cleanPath = url.pathname.replace(/\/+$/, '').replace(/\.git$/i, '')
+    const segments = cleanPath.split('/').filter(Boolean)
+    const host = url.hostname.toLowerCase()
+    let commit: string | undefined
+    if (rev && segments.length >= 2) {
+      if (host === 'github.com' || host === 'codeberg.org') {
+        commit = `https://${url.host}${cleanPath}/commit/${encodeURIComponent(rev)}`
+      } else if (host === 'gitlab.com') {
+        commit = `https://${url.host}${cleanPath}/-/commit/${encodeURIComponent(rev)}`
+      } else if (host === 'bitbucket.org') {
+        commit = `https://${url.host}${cleanPath}/commits/${encodeURIComponent(rev)}`
+      }
+    }
+    return { repo: git, commit }
+  }
+  return {}
 }
 
 // An exact release uses the standalone manifest route. The publisher

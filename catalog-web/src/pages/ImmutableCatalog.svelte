@@ -174,6 +174,20 @@
       downloading = false
     }
   }
+  function selectPackage(pkgName: string) {
+    const next = new URL(router.url)
+    next.searchParams.set('package', pkgName)
+    next.searchParams.delete('version')
+    next.searchParams.delete('platform')
+    router.navigate(next.pathname + next.search, { replace: true, keepScroll: true })
+  }
+
+  function selectVersion(ver: string) {
+    const next = new URL(router.url)
+    next.searchParams.set('version', ver)
+    next.searchParams.delete('platform')
+    router.navigate(next.pathname + next.search, { replace: true, keepScroll: true })
+  }
 </script>
 
 <svelte:head>
@@ -211,7 +225,7 @@
       <div class="chips">
         <span class="chip accent">Immutable snapshot</span>
         <span class="chip" title="No Nostr relay query needed; decryption key stays in URL fragment">Direct Hashtree</span>
-        {#if snapshot.truncated}<span class="chip">First 64 releases</span>{/if}
+        {#if snapshot.truncated}<span class="chip">Latest {snapshot.releases.length} releases</span>{/if}
       </div>
       {#if selectedRelease.package.description}
         <div class="description"><MarkdownContent text={selectedRelease.package.description} /></div>
@@ -237,7 +251,7 @@
             role="tab"
             class="tab"
             aria-selected={pkgName === selectedPkg}
-            onclick={() => router.setParam('package', pkgName)}
+            onclick={() => selectPackage(pkgName)}
           >
             {pkgName}
           </button>
@@ -256,7 +270,7 @@
             role="tab"
             class="tab mono"
             aria-selected={ver.raw === selectedVersion}
-            onclick={() => router.setParam('version', ver.raw)}
+            onclick={() => selectVersion(ver.raw)}
           >
             {ver.raw}
           </button>
