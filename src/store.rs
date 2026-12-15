@@ -51,7 +51,24 @@ impl VerifiedStore {
         Ok(store)
     }
     pub fn tree(self: &Arc<Self>) -> HashTree<Self> {
-        HashTree::new(HashTreeConfig::new(self.clone()))
+        HashTree::new(HashTreeConfig::new(self.clone()).public())
+    }
+    pub fn tree_with_mode(
+        self: &Arc<Self>,
+        mode: crate::repository::PackingMode,
+    ) -> HashTree<Self> {
+        match mode {
+            crate::repository::PackingMode::Public => {
+                HashTree::new(HashTreeConfig::new(self.clone()).public())
+            }
+            crate::repository::PackingMode::VersionedChk => {
+                HashTree::new(HashTreeConfig::new(self.clone()))
+            }
+            crate::repository::PackingMode::LegacyChk => {
+                HashTree::new(HashTreeConfig::new(self.clone()))
+                    .with_encryption_mode(hashtree_core::EncryptionMode::LegacyChk)
+            }
+        }
     }
 }
 
@@ -114,13 +131,13 @@ impl Store for VerifiedStore {
             check(hash, &bytes)?;
             return Ok(Some(bytes));
         }
-        let relative = format!("blobs/{}/{}/{}", &hex[..2], &hex[2..4], &hex[4..]);
         let bytes = if let Some(transport) = &self.transport {
             transport
-                .read(&relative, MAX_BLOCK)
+                .read_block(hash, MAX_BLOCK)
                 .await
                 .map_err(|e| StoreError::Other(e.to_string()))?
         } else if let Some(remote) = &self.remote {
+            let relative = format!("blobs/{}/{}/{}", &hex[..2], &hex[2..4], &hex[4..]);
             let url = remote
                 .join(&relative)
                 .map_err(|e| StoreError::Other(e.to_string()))?;

@@ -119,6 +119,9 @@ pub(crate) fn upload_directory(home: &Path, helper: &Path, path: &Path) -> Resul
     let scope = helper_scope(home, &catalog, helper)?;
     let mut command = Command::new(helper);
     command.arg("add").arg(path).arg("--local");
+    if supports(helper, "add", "--unencrypted") {
+        command.arg("--unencrypted");
+    }
     let _guard = if let Some(scope) = &scope {
         ensure!(
             !scope.starts_with(&catalog),

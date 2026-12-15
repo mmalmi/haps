@@ -24,6 +24,22 @@ export const MAX_METADATA = 8 * 1024 * 1024
 export const MAX_SOFTWARE_CONTENT = 16_384
 const MAX_RELEASE_POINTERS = 64
 const WINDOWS_DESKTOP_TAG = 'haps/windows-desktop-v1'
+const RELEASE_META_TAG = 'haps/release-meta-v1'
+const MAX_RELEASE_META_BYTES = 16 * 1024
+const MAX_RELEASE_ASSETS = 32
+const MAX_NOTES_BYTES = 8 * 1024
+const MAX_PACKAGE_BYTES = 8 * 1024 * 1024 * 1024
+const VALID_ASSET_KINDS = new Set([
+  'binary',
+  'app-bundle',
+  'appimage',
+  'binary-archive',
+  'deb',
+  'rpm',
+  'nsis',
+  'msi',
+  'archive',
+])
 
 export interface DesktopEntry {
   name: string
@@ -50,10 +66,27 @@ export interface PackageSpec {
   app?: string
   desktop?: DesktopEntry
 }
+export interface ReleaseAsset {
+  name: string
+  cid: string
+  size: number
+  kind?: string
+  targets: string[]
+  executable?: string
+}
+export interface ReleaseMeta {
+  tag?: string
+  channel?: string
+  notes?: string
+  published_at?: number
+  min_version?: string
+  assets: ReleaseAsset[]
+}
 export interface Release {
   event: Event
   package: PackageSpec
   manifest: string
+  meta?: ReleaseMeta
 }
 export interface ReleasePointer {
   id: string
@@ -232,6 +265,145 @@ export function validateSpec(spec: PackageSpec) {
 export const releaseTag = (spec: Pick<PackageSpec, 'name' | 'version' | 'target'>) =>
   `haps/release/${spec.name}/${spec.version.raw}/${spec.target}`
 
+function isValidReleaseVersion(raw: string): boolean {
+  const trimmed = raw.startsWith('v') ? raw.slice(1) : raw
+  try {
+    parseVersion(trimmed)
+    return true
+  } catch {
+    // Fall through to YYYY.M.D.N calendar revision syntax.
+  }
+  const match = /^(\d{4})\.(\d{1,2})\.(\d{1,2})\.([1-9]\d*)$/.exec(trimmed)
+  if (!match) return false
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  return year >= 2000 && year <= 9999 && month >= 1 && month <= 12 && day >= 1 && day <= 31
+}
+
+function parseReleaseMeta(event: Event): ReleaseMeta | undefined {
+  const extensions = event.tags.filter((tag) => tag[0] === RELEASE_META_TAG)
+  ensure(extensions.length <= 1, 'duplicate release metadata extension')
+  if (extensions.length === 0) return undefined
+  const fields = extensions[0]
+  ensure(fields.length === 2, 'malformed release metadata extension')
+  ensure(byteLength(fields[1]) <= MAX_RELEASE_META_BYTES, 'release metadata extension exceeds limit')
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(fields[1])
+  } catch {
+    throw new HapsValidationError('invalid release metadata extension')
+  }
+  const record = object(
+    parsed,
+    ['tag', 'channel', 'notes', 'published_at', 'min_version', 'assets'],
+    [],
+    'release metadata',
+  )
+  const meta: ReleaseMeta = { assets: [] }
+  if (record.tag !== undefined) {
+    const tag = string(record.tag, 'tag')
+    ensure(
+      tag !== '' && tag.trim() === tag && byteLength(tag) <= 100 && !hasControl(tag) && isValidReleaseVersion(tag),
+      'invalid release metadata tag',
+    )
+    meta.tag = tag
+  }
+  if (record.channel !== undefined) {
+    const channel = string(record.channel, 'channel')
+    ensure(byteLength(channel) <= 64, 'release channel is too long')
+    safeName(channel)
+    meta.channel = channel
+  }
+  if (record.notes !== undefined) {
+    const notes = string(record.notes, 'notes')
+    ensure(
+      byteLength(notes) <= MAX_NOTES_BYTES &&
+        ![...notes].some((c) => hasControl(c) && c !== '\n' && c !== '\r' && c !== '\t'),
+      'invalid release notes',
+    )
+    meta.notes = notes
+  }
+  if (record.published_at !== undefined) {
+    ensure(
+      typeof record.published_at === 'number' && Number.isSafeInteger(record.published_at) && record.published_at >= 0,
+      'invalid release published_at timestamp',
+    )
+    meta.published_at = record.published_at
+  }
+  if (record.min_version !== undefined) {
+    const minVersion = string(record.min_version, 'min_version')
+    ensure(
+      minVersion !== '' &&
+        minVersion.trim() === minVersion &&
+        byteLength(minVersion) <= 100 &&
+        !hasControl(minVersion) &&
+        isValidReleaseVersion(minVersion),
+      'invalid release min_version',
+    )
+    meta.min_version = minVersion
+  }
+  if (record.assets !== undefined) {
+    ensure(Array.isArray(record.assets), 'release assets must be a list')
+    ensure(record.assets.length <= MAX_RELEASE_ASSETS, 'too many release metadata assets')
+    const names = new Set<string>()
+    for (const item of record.assets) {
+      const asset = object(item, ['name', 'cid', 'size', 'kind', 'targets', 'executable'], ['name', 'cid', 'size'], 'release asset')
+      const name = string(asset.name, 'asset name')
+      ensure(!name.includes('/') && name.trim() === name, 'release asset name must be a single file name')
+      safePath(name)
+      const lower = name.toLowerCase()
+      ensure(!names.has(lower), `duplicate release metadata asset: ${name}`)
+      names.add(lower)
+      const cid = string(asset.cid, 'asset cid')
+      parseCid(cid)
+      ensure(
+        typeof asset.size === 'number' && Number.isSafeInteger(asset.size) && asset.size >= 0 && asset.size <= MAX_PACKAGE_BYTES,
+        'release asset size invalid',
+      )
+      let kind: string | undefined
+      if (asset.kind !== undefined) {
+        kind = string(asset.kind, 'asset kind')
+        ensure(VALID_ASSET_KINDS.has(kind), `unknown release asset kind: ${kind}`)
+      }
+      const targetsRaw = asset.targets === undefined ? [] : asset.targets
+      ensure(Array.isArray(targetsRaw) && targetsRaw.length <= 16, 'invalid asset targets')
+      const targets: string[] = []
+      const seenTargets = new Set<string>()
+      for (const target of targetsRaw) {
+        const value = string(target, 'asset target')
+        safeName(value)
+        ensure(!seenTargets.has(value), 'duplicate asset target')
+        seenTargets.add(value)
+        targets.push(value)
+      }
+      let executable: string | undefined
+      if (asset.executable !== undefined) {
+        executable = string(asset.executable, 'asset executable')
+        safePath(executable)
+      }
+      meta.assets.push({
+        name,
+        cid,
+        size: asset.size,
+        ...(kind !== undefined ? { kind } : {}),
+        targets,
+        ...(executable !== undefined ? { executable } : {}),
+      })
+    }
+  }
+  ensure(
+    meta.tag !== undefined ||
+      meta.channel !== undefined ||
+      meta.notes !== undefined ||
+      meta.published_at !== undefined ||
+      meta.min_version !== undefined ||
+      meta.assets.length > 0,
+    'release metadata extension is empty',
+  )
+  return meta
+}
+
 /** `Release::verify`. */
 export function verifyRelease(event: Event): Release {
   ensure(typeof event?.content === 'string' && byteLength(event.content) <= MAX_METADATA, 'event exceeds metadata limit')
@@ -267,7 +439,8 @@ export function verifyRelease(event: Event): Release {
   ensure(tagValue(event.tags, 'd') === releaseTag(spec), 'release tag does not match package')
   const manifest = string(data.manifest, 'manifest')
   parseCid(manifest)
-  return { event, package: spec, manifest }
+  const meta = parseReleaseMeta(event)
+  return { event, package: spec, manifest, ...(meta !== undefined ? { meta } : {}) }
 }
 
 function parseHead(content: string): PackageHead {

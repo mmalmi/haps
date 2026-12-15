@@ -184,6 +184,12 @@ export function payloadRepository(
     store: readOnly(async (hash) => {
       const hex = toHex(hash)
       try {
+        // Native public catalogs store raw SHA-256 blocks directly on Blossom/CDN
+        // without an outer CHK wrapper, avoiding multi-hop blobs/ path traversal.
+        if (!root.key) {
+          const direct = await cdn.get(hash)
+          if (direct && direct.byteLength <= MAX_BLOCK) return direct
+        }
         const entry = await outer.resolvePath(root, `blobs/${hex.slice(0, 2)}/${hex.slice(2, 4)}/${hex.slice(4)}`, signal)
         if (!entry) return null
         // An unencrypted outer blob with the desired hash is already the

@@ -43,21 +43,62 @@ pub struct Repository {
     pub store: Arc<VerifiedStore>,
 }
 
-/// Haps used unprefixed CHK references before hashtree-core 0.3. The
-/// deterministic encoding is part of an immutable payload's manifest ID.
-pub fn rebuild_mode(release: &Release) -> Result<hashtree_core::EncryptionMode> {
+/// Content addressing mode for package payloads and metadata blocks.
+///
+/// New public releases default to [`PackingMode::Public`] (keyless SHA-256
+/// Hashtree DAGs shared directly across Haps, `hashtree-updater`, Blossom,
+/// and P2P peers). Existing CHK-encrypted releases preserve their original
+/// mode during deterministic rebuild checks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PackingMode {
+    #[default]
+    Public,
+    VersionedChk,
+    LegacyChk,
+}
+
+/// Optional installer/download asset file to pack alongside a package payload
+/// in the same public Hashtree blob store and record in `haps/release-meta-v1`.
+#[derive(Clone, Debug)]
+pub struct ReleaseAssetInput {
+    pub name: String,
+    pub path: PathBuf,
+    pub kind: Option<String>,
+    pub targets: Vec<String>,
+    pub executable: Option<String>,
+}
+
+/// Optional release metadata and installer asset files attached to a release.
+#[derive(Clone, Debug, Default)]
+pub struct ReleaseMetaInput {
+    pub tag: Option<String>,
+    pub channel: Option<String>,
+    pub notes: Option<String>,
+    pub published_at: Option<i64>,
+    pub min_version: Option<String>,
+    pub assets: Vec<ReleaseAssetInput>,
+}
+
+impl ReleaseMetaInput {
+    pub fn is_empty(&self) -> bool {
+        self.tag.is_none()
+            && self.channel.is_none()
+            && self.notes.is_none()
+            && self.published_at.is_none()
+            && self.min_version.is_none()
+            && self.assets.is_empty()
+    }
+}
+
+/// Determine the content-addressing mode needed to reproduce an existing release.
+pub fn rebuild_mode(release: &Release) -> Result<PackingMode> {
     use hashtree_core::EncryptionMode;
     let cid = Cid::parse(&release.data.manifest)?;
-    Ok(
-        if cid
-            .key
-            .is_some_and(|key| key.mode() == EncryptionMode::LegacyChk)
-        {
-            EncryptionMode::LegacyChk
-        } else {
-            EncryptionMode::default()
-        },
-    )
+    Ok(match cid.key {
+        None => PackingMode::Public,
+        Some(key) if key.mode() == EncryptionMode::LegacyChk => PackingMode::LegacyChk,
+        Some(_) => PackingMode::VersionedChk,
+    })
 }
 
 enum Location {
@@ -211,21 +252,19 @@ impl Repository {
         Ok(serde_json::from_slice(&bytes)?)
     }
     pub async fn put_json(&self, value: &impl Serialize) -> Result<String> {
-        self.put_json_with_mode(value, hashtree_core::EncryptionMode::default())
-            .await
+        self.put_json_with_mode(value, PackingMode::default()).await
     }
 
     async fn put_json_with_mode(
         &self,
         value: &impl Serialize,
-        mode: hashtree_core::EncryptionMode,
+        mode: PackingMode,
     ) -> Result<String> {
         let bytes = serde_json::to_vec(value)?;
         ensure!(bytes.len() <= MAX_METADATA, "metadata is too large");
         Ok(self
             .store
-            .tree()
-            .with_encryption_mode(mode)
+            .tree_with_mode(mode)
             .put(&bytes)
             .await?
             .0
@@ -570,7 +609,7 @@ impl Repository {
     }
     /// Write a shareable repository. This does not upload or announce anything.
     pub async fn publish(&self, keys: &Keys, spec: PackageSpec, payload: &Path) -> Result<Release> {
-        self.publish_inner(keys, spec, payload, false).await
+        self.publish_inner(keys, spec, payload, None, false).await
     }
 
     /// A release flow may retry only when the entire package is byte-identical.
@@ -580,7 +619,30 @@ impl Repository {
         spec: PackageSpec,
         payload: &Path,
     ) -> Result<Release> {
-        self.publish_inner(keys, spec, payload, true).await
+        self.publish_inner(keys, spec, payload, None, true).await
+    }
+
+    /// Write a shareable release with optional `haps/release-meta-v1` metadata
+    /// and attached single-file installer assets packed into the same store.
+    pub async fn publish_with_meta(
+        &self,
+        keys: &Keys,
+        spec: PackageSpec,
+        payload: &Path,
+        meta: Option<&ReleaseMetaInput>,
+    ) -> Result<Release> {
+        self.publish_inner(keys, spec, payload, meta, false).await
+    }
+
+    /// Reusable variant of [`Self::publish_with_meta`].
+    pub async fn publish_reusable_with_meta(
+        &self,
+        keys: &Keys,
+        spec: PackageSpec,
+        payload: &Path,
+        meta: Option<&ReleaseMetaInput>,
+    ) -> Result<Release> {
+        self.publish_inner(keys, spec, payload, meta, true).await
     }
 
     async fn publish_inner(
@@ -588,6 +650,7 @@ impl Repository {
         keys: &Keys,
         spec: PackageSpec,
         payload: &Path,
+        meta_input: Option<&ReleaseMetaInput>,
         reuse: bool,
     ) -> Result<Release> {
         spec.validate()?;
@@ -623,6 +686,10 @@ impl Repository {
             .transpose()?
             .unwrap_or_default();
         let manifest = self.pack_payload_with_mode(&spec, payload, mode).await?;
+        let meta = match meta_input.filter(|m| !m.is_empty()) {
+            Some(input) => Some(self.pack_release_meta_with_mode(input, mode).await?),
+            None => None,
+        };
         let data = ReleaseData {
             schema: "haps.release.v1".into(),
             package: spec.clone(),
@@ -630,12 +697,14 @@ impl Repository {
         };
         if let Some(existing) = existing {
             ensure!(
-                existing.data.package == data.package && existing.data.manifest == data.manifest,
+                existing.data.package == data.package
+                    && existing.data.manifest == data.manifest
+                    && existing.meta == meta,
                 "immutable release differs from its existing package; publish a new version"
             );
             return Ok(existing);
         }
-        let event = sign_release(keys, &data)?;
+        let event = sign_release_with_meta(keys, &data, meta.as_ref())?;
         let release = Release::verify(event.clone())?;
         let cid = self.put_json(&event).await?;
         let card = sign(
@@ -675,9 +744,65 @@ impl Repository {
         )?;
         Ok(release)
     }
+
+    /// Pack optional release metadata and attached installer assets into the
+    /// same content-addressed blob store without creating a signed event.
+    pub async fn pack_release_meta_with_mode(
+        &self,
+        input: &ReleaseMetaInput,
+        mode: PackingMode,
+    ) -> Result<ReleaseMeta> {
+        let tree = self.store.tree_with_mode(mode);
+        let mut assets = Vec::with_capacity(input.assets.len());
+        let mut total = 0u64;
+        for asset in &input.assets {
+            let source = asset
+                .path
+                .canonicalize()
+                .with_context(|| format!("release asset is missing: {}", asset.path.display()))?;
+            let metadata = fs::symlink_metadata(&source)?;
+            ensure!(
+                metadata.is_file(),
+                "release asset must be a regular file: {}",
+                asset.name
+            );
+            total = total.checked_add(metadata.len()).context("size overflow")?;
+            ensure!(
+                total <= MAX_PACKAGE_BYTES,
+                "release assets exceed package size limit"
+            );
+            let (cid, size) = tree
+                .put_stream(futures::io::AllowStdIo::new(fs::File::open(&source)?))
+                .await?;
+            ensure!(
+                size == metadata.len(),
+                "release asset changed while being packed: {}",
+                asset.name
+            );
+            assets.push(ReleaseAsset {
+                name: asset.name.clone(),
+                cid: cid.to_string(),
+                size,
+                kind: asset.kind.clone(),
+                targets: asset.targets.clone(),
+                executable: asset.executable.clone(),
+            });
+        }
+        let meta = ReleaseMeta {
+            tag: input.tag.clone(),
+            channel: input.channel.clone(),
+            notes: input.notes.clone(),
+            published_at: input.published_at,
+            min_version: input.min_version.clone(),
+            assets,
+        };
+        meta.validate()?;
+        Ok(meta)
+    }
+
     /// Validate and address a payload without creating any signed event.
     pub async fn pack_payload(&self, spec: &PackageSpec, payload: &Path) -> Result<String> {
-        self.pack_payload_with_mode(spec, payload, hashtree_core::EncryptionMode::default())
+        self.pack_payload_with_mode(spec, payload, PackingMode::default())
             .await
     }
 
@@ -685,7 +810,7 @@ impl Repository {
         &self,
         spec: &PackageSpec,
         payload: &Path,
-        mode: hashtree_core::EncryptionMode,
+        mode: PackingMode,
     ) -> Result<String> {
         spec.validate()?;
         let payload = payload
@@ -702,7 +827,7 @@ impl Repository {
         );
         let mut files = Vec::new();
         let mut total = 0u64;
-        let tree = self.store.tree().with_encryption_mode(mode);
+        let tree = self.store.tree_with_mode(mode);
         let mut overrides = ignore::overrides::OverrideBuilder::new(&payload);
         for pattern in [
             "!**/.git",

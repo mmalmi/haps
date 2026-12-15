@@ -101,9 +101,36 @@ async fn legacy_payload_keeps_its_identity_through_rebuild_retry_update_and_roll
     );
     spec.version = "1.1.0".parse()?;
     let new = repo.publish(&author, spec.clone(), &payload).await?;
+    assert!(
+        Cid::parse(&new.data.manifest)?.key.is_none(),
+        "new public releases must use keyless native Hashtree CIDs"
+    );
+    assert_eq!(rebuild_mode(&new)?, haps::repository::PackingMode::Public);
+    // Legacy ChkV1 releases continue to reproduce deterministically via rebuild_mode.
+    let chk_v1 = repo
+        .pack_payload_with_mode(&spec, &payload, haps::repository::PackingMode::VersionedChk)
+        .await?;
     assert_eq!(
-        Cid::parse(&new.data.manifest)?.key.unwrap().mode(),
+        Cid::parse(&chk_v1)?.key.unwrap().mode(),
         EncryptionMode::ChkV1
+    );
+    let chk_event = sign_release(
+        &author,
+        &ReleaseData {
+            schema: "haps.release.v1".into(),
+            package: spec.clone(),
+            manifest: chk_v1.clone(),
+        },
+    )?;
+    let chk_release = haps::model::Release::verify(chk_event)?;
+    assert_eq!(
+        rebuild_mode(&chk_release)?,
+        haps::repository::PackingMode::VersionedChk
+    );
+    assert_eq!(
+        repo.pack_payload_with_mode(&spec, &payload, rebuild_mode(&chk_release)?)
+            .await?,
+        chk_v1
     );
     let snapshot = repo.catalog(&author.public_key().to_hex()).await?;
     let latest = repo

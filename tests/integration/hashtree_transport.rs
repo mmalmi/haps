@@ -125,6 +125,17 @@ async fn signed_catalog_search_and_install_through_daemon_and_standalone() -> an
     use hashtree_core::EncryptionMode;
     assert_eq!(root.key.unwrap().mode(), EncryptionMode::ChkV1);
     let mut extra_roots = Vec::new();
+    // Native unencrypted public catalog root (direct SHA-256 block reads).
+    {
+        let writer = HashTree::new(HashTreeConfig::new(store.clone()).public());
+        let cid = add_directory(&writer, &repo_dir).await?;
+        assert!(cid.key.is_none());
+        let location = haps::event_catalog::root_url(&cid)?;
+        let signed = haps::event_catalog::IndexAnnouncement::sign(&host, "fixture", &location)?;
+        let verified = haps::event_catalog::IndexAnnouncement::verify(signed)?;
+        assert_eq!(haps::event_catalog::decode_root(&verified.location)?, cid);
+        extra_roots.push(location);
+    }
     for mode in [EncryptionMode::LegacyChk, EncryptionMode::RndV1] {
         let writer = HashTree::new(HashTreeConfig::new(store.clone())).with_encryption_mode(mode);
         let cid = add_directory(&writer, &repo_dir).await?;

@@ -945,7 +945,7 @@ mod tests {
         invalid.manifest = "invalid-manifest".into();
         assert!(sign_release(&keys, &invalid).is_err());
         let manifest = Cid::parse(&game.data.manifest)?;
-        assert!(manifest.key.is_some());
+        assert!(manifest.key.is_none());
         let pin = tag_value(&game.event, "r")?;
         let nhash = pin
             .strip_prefix("https://games.iris.to/#/")

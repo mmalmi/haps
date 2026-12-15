@@ -346,7 +346,7 @@ async fn build_reviewed(
     // one immutable release when a toolchain or dependency changes its output.
     // A new local release uses the current writer, even when we compared its
     // bytes against a legacy release above. Bind its version to its own ID.
-    let manifest = if mode == hashtree_core::EncryptionMode::LegacyChk {
+    let manifest = if mode != haps::repository::PackingMode::Public {
         repo.pack_payload(&package, &payload).await?
     } else {
         manifest

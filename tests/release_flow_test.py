@@ -178,6 +178,73 @@ class ReleaseAdapter(unittest.TestCase):
             self.assertEqual(launcher.read_text(), 'user-owned command')
             self.assertIn('1.0.0', run(reader, 'list', '--json'))
 
+    def test_import_release_packs_installer_assets_and_metadata_in_public_blobs(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            author = root / 'author'
+            release = root / 'release'
+            env = {**os.environ, 'HAPS_NO_DEFAULTS': 'true', 'HAPS_NON_INTERACTIVE': 'true'}
+
+            def run(*args, success=True):
+                result = subprocess.run([str(BINARY), '--home', str(author), *args],
+                                        env=env, text=True, capture_output=True)
+                self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
+                return result.stdout
+
+            run('identity', 'init')
+            publisher = run('identity', 'show').strip()
+            target = subprocess.check_output([str(BINARY), 'target'], env=env, text=True).strip()
+            stage(release, 'v2026.12.15.2', b'#!/bin/sh\necho hi\n')
+            installer = release / 'haps-v2026.12.15.2-installer.dmg'
+            installer.write_bytes(b'fake-dmg-installer-bytes')
+            record = json.loads((release / 'release.json').read_text())
+            record['published_at'] = 1765830000
+            record['assets'].append({
+                'name': installer.name,
+                'path': installer.name,
+                'sha256': adapter.digest(installer),
+                'size': installer.stat().st_size,
+            })
+            (release / 'release.json').write_text(json.dumps(record))
+            (release / 'notes.md').write_text('Unified single-publish notes\n')
+            config = root / 'haps-release.json'
+            config.write_text(json.dumps({
+                'catalog': 'unified',
+                'publisher': publisher,
+                'source': 'https://example.com/repo',
+                'version_scheme': 'date-revision',
+                'packages': [{
+                    'name': 'haps',
+                    'target': target,
+                    'asset': 'haps-{tag}.tar.gz',
+                    'description': 'Unified package',
+                    'commands': {'haps': 'haps'},
+                    'installer_assets': [
+                        {'asset': 'haps-{tag}-installer.dmg', 'kind': 'archive'},
+                    ],
+                }],
+            }))
+            run('import-release', release, '--config', config, '--tag', 'v2026.12.15.2', '--check')
+            run('import-release', release, '--config', config, '--tag', 'v2026.12.15.2')
+            events = json.loads(run('catalog', 'show', 'unified'))
+            release_events = [e for e in events if e['kind'] == 30078]
+            self.assertEqual(len(release_events), 1)
+            meta_tags = [t[1] for t in release_events[0]['tags'] if t and t[0] == 'haps/release-meta-v1']
+            self.assertEqual(len(meta_tags), 1)
+            meta = json.loads(meta_tags[0])
+            self.assertEqual(meta['tag'], 'v2026.12.15.2')
+            self.assertEqual(meta['published_at'], 1765830000)
+            self.assertEqual(meta['notes'], 'Unified single-publish notes')
+            self.assertEqual(len(meta['assets']), 1)
+            asset = meta['assets'][0]
+            self.assertEqual(asset['name'], installer.name)
+            self.assertEqual(asset['size'], installer.stat().st_size)
+            # Public native Hashtree CID has no :key suffix and lives directly in blobs/aa/bb/rest.
+            self.assertNotIn(':', asset['cid'])
+            blob_path = author / 'catalogs/unified/packages/blobs' / asset['cid'][:2] / asset['cid'][2:4] / asset['cid'][4:]
+            self.assertTrue(blob_path.is_file())
+            self.assertEqual(blob_path.read_bytes(), b'fake-dmg-installer-bytes')
+
 
 if __name__ == '__main__':
     unittest.main()

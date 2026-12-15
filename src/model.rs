@@ -1,6 +1,8 @@
 mod desktop_tag;
+mod release_meta_tag;
 use anyhow::{Context, Result, bail, ensure};
 use nostr::{Event, EventBuilder, Keys, Kind, Tag};
+pub use release_meta_tag::{RELEASE_META_TAG, ReleaseAsset, ReleaseMeta, is_valid_release_version};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -193,6 +195,7 @@ pub struct ReleaseData {
 pub struct Release {
     pub event: Event,
     pub data: ReleaseData,
+    pub meta: Option<ReleaseMeta>,
 }
 
 impl Release {
@@ -210,7 +213,8 @@ impl Release {
             "release tag does not match package"
         );
         hashtree_core::Cid::parse(&data.manifest)?;
-        Ok(Self { event, data })
+        let meta = release_meta_tag::parse(&event)?;
+        Ok(Self { event, data, meta })
     }
     pub fn author(&self) -> String {
         self.event.pubkey.to_hex()
@@ -239,11 +243,24 @@ pub(crate) const IRIS_GAME_TARGET: &str = "iris-game-v1";
 
 /// Sign release metadata with backward-readable platform extensions.
 pub fn sign_release(keys: &Keys, data: &ReleaseData) -> Result<Event> {
+    sign_release_with_meta(keys, data, None)
+}
+
+/// Sign release metadata with optional `haps/release-meta-v1` release metadata
+/// and attached OS installer assets.
+pub fn sign_release_with_meta(
+    keys: &Keys,
+    data: &ReleaseData,
+    meta: Option<&ReleaseMeta>,
+) -> Result<Event> {
     let package = &data.package;
     package.validate()?;
     let mut content = data.clone();
     let mut tags = vec![Tag::identifier(release_tag(package))];
     tags.extend(desktop_tag::extract(&mut content.package)?);
+    if let Some(meta) = meta.filter(|m| !m.is_empty()) {
+        tags.push(release_meta_tag::encode(meta)?);
+    }
     if package.target == IRIS_GAME_TARGET {
         // A release pins the exact files, independent of the current publisher head.
         let manifest = hashtree_core::Cid::parse(&data.manifest)?;

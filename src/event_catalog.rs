@@ -242,11 +242,12 @@ pub fn upload(home: &Path, path: &Path, legacy_name: Option<&str>) -> Result<Str
         !name.is_empty() && !name.starts_with('-'),
         "invalid catalog name"
     );
-    let output = std::process::Command::new(&helper)
-        .arg("add")
-        .arg(path)
-        .args(["--publish", name])
-        .output()?;
+    let mut command = std::process::Command::new(&helper);
+    command.arg("add").arg(path);
+    if crate::publication::supports(&helper, "add", "--unencrypted") {
+        command.arg("--unencrypted");
+    }
+    let output = command.args(["--publish", name]).output()?;
     eprint!("{}", String::from_utf8_lossy(&output.stderr));
     ensure!(
         output.status.success(),

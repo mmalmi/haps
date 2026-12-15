@@ -1,7 +1,9 @@
+import { finalizeEvent, generateSecretKey } from 'nostr-tools/pure'
 import { noteEncode, npubEncode } from 'nostr-tools/nip19'
 import { describe, expect, it } from 'vitest'
 import { classifyClaim, type Claim, type Evidence } from '../src/lib/haps/claims'
 import { installCommand, releasePath, sourceLinks } from '../src/lib/haps/install'
+import { APP_KIND, verifyRelease } from '../src/lib/haps/model'
 import { guessVisitorPlatform, platformName, preferredTarget } from '../src/lib/haps/platforms'
 import { compareVersions, isStable, parseVersion } from '../src/lib/haps/semver'
 import { parseCid, parsePublicKey, safeName } from '../src/lib/haps/validate'
@@ -195,5 +197,67 @@ describe('relationship presentation', () => {
     expect(inNetwork(rel({ isRoot: true, publicGraph: true }))).toBe(true)
     expect(inNetwork(rel({ follows: true, muted: true }))).toBe(false)
     expect(inNetwork(rel({ friendsCount: 1, friends: [A], overmuted: true }))).toBe(false)
+  })
+})
+
+describe('release metadata extension', () => {
+  it('verifies signed haps/release-meta-v1 tags and rejects malformed entries', () => {
+    const sk = generateSecretKey()
+    const content = JSON.stringify({
+      schema: 'haps.release.v1',
+      package: {
+        name: 'demo',
+        version: '1.2.3',
+        target: 'aarch64-apple-darwin',
+        description: 'Demo',
+        commands: { demo: 'demo' },
+      },
+      manifest: '1'.repeat(64),
+    })
+    const meta = {
+      tag: 'v2026.12.15.2',
+      channel: 'stable',
+      notes: 'Unified notes',
+      published_at: 1765830000,
+      assets: [
+        {
+          name: 'demo-v2026.12.15.2-macos-arm64.dmg',
+          cid: '2'.repeat(64),
+          size: 1234,
+          kind: 'archive',
+          targets: ['aarch64-apple-darwin'],
+        },
+      ],
+    }
+    const valid = finalizeEvent(
+      {
+        kind: APP_KIND,
+        created_at: 1765830000,
+        tags: [
+          ['d', 'haps/release/demo/1.2.3/aarch64-apple-darwin'],
+          ['haps/release-meta-v1', JSON.stringify(meta)],
+        ],
+        content,
+      },
+      sk,
+    )
+    const verified = verifyRelease(valid)
+    expect(verified.meta).toEqual(meta)
+
+    for (const bad of ['{}', '{"tag":"bad"}', '{"published_at":-1}', '{"assets":[{"name":"../x","cid":"' + '2'.repeat(64) + '","size":1}]}']) {
+      const invalid = finalizeEvent(
+        {
+          kind: APP_KIND,
+          created_at: 1765830000,
+          tags: [
+            ['d', 'haps/release/demo/1.2.3/aarch64-apple-darwin'],
+            ['haps/release-meta-v1', bad],
+          ],
+          content,
+        },
+        sk,
+      )
+      expect(() => verifyRelease(invalid), bad).toThrow()
+    }
   })
 })

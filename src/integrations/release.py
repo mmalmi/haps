@@ -132,6 +132,60 @@ def unpack(archive, destination):
                         write(member.name, member.size, member.mode, source)
 
 
+def normalize_notes(raw):
+    if not isinstance(raw, str):
+        return None
+    cleaned = ''.join(ch for ch in raw if ord(ch) >= 32 or ch in '\n\r\t').strip()
+    if not cleaned:
+        return None
+    encoded = cleaned.encode('utf-8')
+    if len(encoded) <= 8192:
+        return cleaned
+    return encoded[:8192].decode('utf-8', errors='ignore').rstrip()
+
+
+def parse_installer_assets(stage, record_assets, item, tag, target):
+    raw_list = item.get('installer_assets', [])
+    if not isinstance(raw_list, list):
+        raise ValueError('installer_assets must be a list')
+    result = []
+    seen = set()
+    for entry in raw_list:
+        if isinstance(entry, str):
+            entry = {'asset': entry}
+        elif not isinstance(entry, dict):
+            raise ValueError('installer_assets entry must be a string or object')
+        name = entry['asset'].replace('{tag}', tag)
+        asset = record_assets.get(name)
+        if asset is None:
+            if entry.get('optional', False):
+                continue
+            raise ValueError(f'missing installer asset: {name}')
+        lower = name.lower()
+        if lower in seen:
+            raise ValueError(f'duplicate installer asset: {name}')
+        seen.add(lower)
+        path = inside(stage, asset.get('path', name))
+        if not re.fullmatch(r'[0-9a-f]{64}', asset.get('sha256', '')):
+            raise ValueError(f'missing installer asset checksum: {name}')
+        if path.stat().st_size != asset['size'] or digest(path) != asset['sha256']:
+            raise ValueError(f'installer asset checksum/size mismatch: {name}')
+        targets = entry.get('targets', [target])
+        if not isinstance(targets, list) or not all(isinstance(t, str) for t in targets):
+            raise ValueError('installer asset targets must be a list of strings')
+        item_meta = {
+            'name': name,
+            'path': str(path.resolve()),
+            'targets': targets,
+        }
+        if entry.get('kind') is not None:
+            item_meta['kind'] = entry['kind']
+        if entry.get('executable') is not None:
+            item_meta['executable'] = entry['executable']
+        result.append(item_meta)
+    return result
+
+
 def prepare(stage, config, output, tag, check=False):
     record = json.loads((stage / 'release.json').read_text())
     if record.get('tag') != tag or (record.get('draft', False) and not check) or record.get('prerelease', False):
@@ -140,6 +194,22 @@ def prepare(stage, config, output, tag, check=False):
     if not re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', commit):
         raise ValueError('release must pin a full source commit')
     package_version = version(tag, config.get('version_scheme', 'semver'))
+    published_at = record.get('published_at')
+    if not isinstance(published_at, int) or isinstance(published_at, bool) or published_at < 0:
+        published_at = None
+    channel = record.get('channel')
+    if not isinstance(channel, str) or not channel.strip():
+        channel = None
+    min_version = record.get('min_version')
+    if not isinstance(min_version, str) or not min_version.strip():
+        min_version = None
+    notes = normalize_notes(record.get('notes'))
+    if notes is None:
+        notes_file = record.get('notes_file', 'notes.md')
+        if isinstance(notes_file, str) and notes_file.strip():
+            notes_path = inside(stage, notes_file)
+            if notes_path.is_file():
+                notes = normalize_notes(notes_path.read_text(encoding='utf-8', errors='replace'))
     assets = {}
     for asset in record['assets']:
         if asset['name'] in assets:
@@ -165,7 +235,7 @@ def prepare(stage, config, output, tag, check=False):
         if not payload.is_dir():
             raise ValueError('package root is missing')
         spec = {key: value for key, value in item.items()
-                if key not in ('asset', 'root', 'optional')}
+                if key not in ('asset', 'root', 'optional', 'installer_assets')}
         spec['version'] = package_version
         spec['source'] = {'git': config['source'], 'rev': commit}
         for command in spec.get('commands', {}).values():
@@ -173,7 +243,19 @@ def prepare(stage, config, output, tag, check=False):
                 raise ValueError(f'package command is missing: {command}')
         if spec.get('app') and not inside(payload, spec['app']).is_dir():
             raise ValueError('package app is missing')
-        plan.append({'spec': spec, 'payload': str(payload)})
+        installer_assets = parse_installer_assets(stage, assets, item, tag, spec['target'])
+        meta = {'tag': tag}
+        if channel is not None:
+            meta['channel'] = channel
+        if notes is not None:
+            meta['notes'] = notes
+        if published_at is not None:
+            meta['published_at'] = published_at
+        if min_version is not None:
+            meta['min_version'] = min_version
+        if installer_assets:
+            meta['assets'] = installer_assets
+        plan.append({'spec': spec, 'payload': str(payload), 'meta': meta})
     if not plan:
         raise ValueError('release contains no configured packages')
     return plan

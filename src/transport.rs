@@ -40,9 +40,8 @@ impl CatalogTransport {
         })
     }
 
-    pub async fn read(&self, path: &str, limit: usize) -> Result<Vec<u8>> {
-        let root = self
-            .root
+    async fn resolve_root(&self) -> Result<&Cid> {
+        self.root
             .get_or_try_init(|| {
                 // Keep the concurrent resolver state off callers' native stacks.
                 Box::pin(
@@ -50,7 +49,28 @@ impl CatalogTransport {
                         .resolve_ready(self.reference.as_ref().expect("unresolved named root")),
                 )
             })
-            .await?;
+            .await
+    }
+
+    pub async fn read(&self, path: &str, limit: usize) -> Result<Vec<u8>> {
+        let root = self.resolve_root().await?;
         self.client.read_file(root, path, limit).await
+    }
+
+    /// Fetch a content-addressed block directly when the catalog root is public
+    /// (native unencrypted Hashtree blobs), falling back to `blobs/aa/bb/rest`
+    /// for encrypted or legacy directory catalogs.
+    pub async fn read_block(&self, hash: &hashtree_core::Hash, limit: usize) -> Result<Vec<u8>> {
+        use hashtree_core::Store;
+        let root = self.resolve_root().await?;
+        if root.key.is_none()
+            && let Ok(Some(bytes)) = self.client.store().get(hash).await
+            && bytes.len() <= limit
+        {
+            return Ok(bytes);
+        }
+        let hex = hex::encode(hash);
+        let relative = format!("blobs/{}/{}/{}", &hex[..2], &hex[2..4], &hex[4..]);
+        self.client.read_file(root, &relative, limit).await
     }
 }

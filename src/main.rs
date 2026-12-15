@@ -182,6 +182,55 @@ enum RepairAction {
     },
 }
 
+#[derive(Args, Default)]
+struct ReleaseMetaArgs {
+    /// Display or calendar release tag (e.g. v2026.12.15.2) recorded in haps/release-meta-v1.
+    #[arg(long)]
+    release_tag: Option<String>,
+    /// Release channel name (e.g. stable, beta) recorded in haps/release-meta-v1.
+    #[arg(long)]
+    channel: Option<String>,
+    /// UTF-8 release notes file (up to 8 KiB) recorded in haps/release-meta-v1.
+    #[arg(long)]
+    notes_file: Option<PathBuf>,
+    /// Optional single-file OS installer asset to pack alongside this release (repeatable).
+    #[arg(long = "asset", value_name = "PATH")]
+    assets: Vec<PathBuf>,
+}
+
+impl ReleaseMetaArgs {
+    fn into_input(self, target: &str) -> Result<Option<haps::repository::ReleaseMetaInput>> {
+        let notes = match self.notes_file {
+            Some(path) => Some(read_text(&path)?),
+            None => None,
+        };
+        let mut assets = Vec::with_capacity(self.assets.len());
+        for path in self.assets {
+            let name = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .context("release asset path has no valid file name")?
+                .to_string();
+            assets.push(haps::repository::ReleaseAssetInput {
+                name,
+                path,
+                kind: None,
+                targets: vec![target.to_string()],
+                executable: None,
+            });
+        }
+        let input = haps::repository::ReleaseMetaInput {
+            tag: self.release_tag,
+            channel: self.channel,
+            notes,
+            published_at: None,
+            min_version: None,
+            assets,
+        };
+        Ok((!input.is_empty()).then_some(input))
+    }
+}
+
 #[derive(Args)]
 struct AddArgs {
     package: String,
@@ -194,6 +243,8 @@ struct AddArgs {
     /// Use an existing publisher key without changing the local identity.
     #[arg(long, env = "HAPS_KEY_FILE")]
     key_file: Option<PathBuf>,
+    #[command(flatten)]
+    release_meta: ReleaseMetaArgs,
 }
 
 #[derive(Args)]
@@ -209,6 +260,8 @@ struct PackArgs {
     out: PathBuf,
     #[arg(long, env = "HAPS_KEY_FILE")]
     key_file: Option<PathBuf>,
+    #[command(flatten)]
+    release_meta: ReleaseMetaArgs,
 }
 
 #[derive(Args)]
@@ -2236,10 +2289,12 @@ async fn run_add(
         payload,
         catalog,
         key_file,
+        release_meta,
     } = args;
     let catalog = if let Some(payload) = payload {
         let manifest_path = Path::new(&package);
         let spec = haps::build::manifest::Manifest::parse(&read_text(manifest_path)?)?.package;
+        let meta = release_meta.into_input(&spec.target)?;
         let local_publish = load_local_publish_config(manifest_path)?;
         let catalog = catalog
             .or(local_publish.catalog)
@@ -2260,7 +2315,9 @@ async fn run_add(
             publishing_keys(home, config)?
         };
         let repo = Repository::local(packages_dir)?;
-        let release = repo.publish(&keys, spec, &payload).await?;
+        let release = repo
+            .publish_with_meta(&keys, spec, &payload, meta.as_ref())
+            .await?;
         Discovery::open(&directory)?.ingest([release.event]).await?;
         catalog
     } else {
@@ -2296,6 +2353,7 @@ async fn run_pack(
         payload,
         out,
         key_file,
+        release_meta,
     } = args;
     let spec = haps::build::manifest::Manifest::select(
         &read_text(&manifest)?,
@@ -2303,6 +2361,7 @@ async fn run_pack(
         package.as_deref(),
     )?
     .package;
+    let meta = release_meta.into_input(&spec.target)?;
     let local_publish = load_local_publish_config(&manifest)?;
     let expected = merge_expected_publisher(
         local_publish.publisher,
@@ -2318,7 +2377,9 @@ async fn run_pack(
         resolve_publisher_keys(home, None, None)?
     };
     let repo = Repository::local(out)?;
-    let release = repo.publish(&keys, spec, &payload).await?;
+    let release = repo
+        .publish_with_meta(&keys, spec, &payload, meta.as_ref())
+        .await?;
     println!("{}", serde_json::to_string_pretty(&release.event)?);
     Ok(())
 }

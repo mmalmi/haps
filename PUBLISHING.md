@@ -378,19 +378,9 @@ to run and inspect installations.
 
 ### Existing release flows: build once, publish through Haps
 
-Iris Git and `htree release publish` share the same release directory:
-`releases/<repo>/<tag>/release.json`, `notes.md`, and `assets/`. Keep that as a
-compatibility inventory for existing release pages and app updaters. Haps' signed
-`haps.release.v1` events and `haps.files.v1` manifests are the authoritative
-package format for installation. Hashtree stores those objects and the native
-Nostr event index; it does not define a second software-package format. `latest` selects the Hashtree release;
-Haps package-head events select signed package versions for each platform.
+From Haps 0.1.37, new packages pack payloads as native public (unencrypted) Hashtree blocks and upload catalogs with `htree add --unencrypted`, so `haps`, `catalog-web`, and `hashtree-updater` (`haps://npub1.../<package>`) can fetch and peer-seed the exact same SHA-256 blocks without double-uploading. Optional `haps/release-meta-v1` tags on `kind 30078` release events carry display/calendar tags (`vYYYY.M.D.N`), channel, release notes, timestamp, and single-file OS installer asset CIDs (`installer_assets` in `haps-release.json`, or `--asset` / `--release-tag` / `--notes-file` / `--channel` on `haps add` and `haps pack`).
 
-New Haps publishers should use `haps add` / `haps pack` and `haps catalog publish`
-with the native package format described above; they do not need the older
-release inventory. `import-release` is the compatibility boundary for established
-build and distribution flows. It never changes Haps' package schema to match a
-Hashtree app updater.
+Iris Git and `htree release publish` still share the legacy release directory (`releases/<repo>/<tag>/release.json`, `notes.md`, and `assets/`) during transition for older app binaries and release pages. New publishers only need Haps (`haps add` / `haps pack` / `haps catalog publish`, or `haps import-release` with `installer_assets`). `haps.release.v1` events and `haps.files.v1` manifests remain the authoritative package format for installation.
 
 The repository's `haps-release.json` maps those existing assets to package
 names, targets, commands and app/desktop metadata. It pins the publishing key,

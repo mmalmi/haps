@@ -41,9 +41,62 @@ struct Config {
     publisher: String,
 }
 #[derive(Deserialize)]
+struct PreparedAsset {
+    name: String,
+    path: PathBuf,
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
+    targets: Vec<String>,
+    #[serde(default)]
+    executable: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct PreparedMeta {
+    #[serde(default)]
+    tag: Option<String>,
+    #[serde(default)]
+    channel: Option<String>,
+    #[serde(default)]
+    notes: Option<String>,
+    #[serde(default)]
+    published_at: Option<i64>,
+    #[serde(default)]
+    min_version: Option<String>,
+    #[serde(default)]
+    assets: Vec<PreparedAsset>,
+}
+
+impl PreparedMeta {
+    fn into_input(self) -> crate::repository::ReleaseMetaInput {
+        crate::repository::ReleaseMetaInput {
+            tag: self.tag,
+            channel: self.channel,
+            notes: self.notes,
+            published_at: self.published_at,
+            min_version: self.min_version,
+            assets: self
+                .assets
+                .into_iter()
+                .map(|asset| crate::repository::ReleaseAssetInput {
+                    name: asset.name,
+                    path: asset.path,
+                    kind: asset.kind,
+                    targets: asset.targets,
+                    executable: asset.executable,
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
 struct Prepared {
     spec: PackageSpec,
     payload: PathBuf,
+    #[serde(default)]
+    meta: Option<PreparedMeta>,
 }
 
 pub struct PreparedRelease {
@@ -114,6 +167,7 @@ pub async fn prepare(args: &ReleaseArgs, home: &Path) -> Result<Option<PreparedR
         println!("Published and verified source for {}", args.tag);
         return Ok(None);
     }
+    let plan_len = plan.len();
     if args.check {
         let temporary = Repository::local(stage.path().join("verified"))?;
         let existing = if directory.join("packages/catalog.json").exists() {
@@ -123,7 +177,7 @@ pub async fn prepare(args: &ReleaseArgs, home: &Path) -> Result<Option<PreparedR
         } else {
             Vec::new()
         };
-        for package in &plan {
+        for package in plan {
             let previous = existing.iter().find(|r| {
                 r.data.package.name == package.spec.name
                     && r.data.package.version == package.spec.version
@@ -136,14 +190,21 @@ pub async fn prepare(args: &ReleaseArgs, home: &Path) -> Result<Option<PreparedR
             let manifest = temporary
                 .pack_payload_with_mode(&package.spec, &package.payload, mode)
                 .await?;
+            let meta_input = package.meta.map(PreparedMeta::into_input);
+            let meta = match meta_input.as_ref().filter(|m| !m.is_empty()) {
+                Some(input) => Some(temporary.pack_release_meta_with_mode(input, mode).await?),
+                None => None,
+            };
             if let Some(previous) = previous {
                 ensure!(
-                    previous.data.package == package.spec && previous.data.manifest == manifest,
+                    previous.data.package == package.spec
+                        && previous.data.manifest == manifest
+                        && previous.meta == meta,
                     "immutable release differs from its existing package; publish a new version"
                 );
             }
         }
-        println!("Verified {} package payloads for {}", plan.len(), args.tag);
+        println!("Verified {} package payloads for {}", plan_len, args.tag);
         return Ok(None);
     }
     let repo = Repository::local(directory.join("packages"))?;
@@ -151,8 +212,9 @@ pub async fn prepare(args: &ReleaseArgs, home: &Path) -> Result<Option<PreparedR
     let mut releases = std::collections::BTreeSet::new();
     let mut packages = std::collections::BTreeSet::new();
     for package in plan {
+        let meta_input = package.meta.map(PreparedMeta::into_input);
         let release = repo
-            .publish_reusable(&keys, package.spec, &package.payload)
+            .publish_reusable_with_meta(&keys, package.spec, &package.payload, meta_input.as_ref())
             .await?;
         println!(
             "Prepared {} {} {}",

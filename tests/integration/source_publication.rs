@@ -93,6 +93,8 @@ import os, sys
 if sys.argv[1:] == ['--version']:
     print('htree 0.2.151')
     sys.exit(0)
+if '--help' in sys.argv[1:]:
+    sys.exit(0)
 with open(os.environ['MARKER'], 'a') as f: f.write('package-upload\n')
 sys.exit(1)
 "#,
