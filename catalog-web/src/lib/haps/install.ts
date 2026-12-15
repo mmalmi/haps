@@ -69,13 +69,13 @@ export function nhashPath(nhash: string) {
   return routeHref(`/${nhash}`)
 }
 
-// Match the CLI's game_play_tag. Only the signed manifest selects the file pin.
+// An exact release uses the standalone manifest route. The publisher
+// route resolves its own signed listing and rejects externally supplied pins.
 // A cached release may have been loaded for a different head, so recheck it here.
 export function gamePlayUrl(publisher: string, name: string, pointer: ReleasePointer, release: Release, url: URL) {
   if (pointer.target !== GAME_TARGET || !matchesPointer(pointer, release, publisher, name)) return null
   safeName(name)
-  const pin = nhashEncode(toCid(release.manifest))
-  return `${siteLinks(url).gamesOrigin}/#/${npubEncode(publisher)}/${name}/play?nhash=${pin}`
+  return directGamePlayUrl(release, url)
 }
 
 /** Direct immutable / CHK-encrypted play link on Iris Games (zero Nostr relay lookup). */

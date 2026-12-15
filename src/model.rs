@@ -1,6 +1,6 @@
 mod desktop_tag;
 use anyhow::{Context, Result, bail, ensure};
-use nostr::{Event, EventBuilder, Keys, Kind, PublicKey, Tag, nips::nip19::ToBech32};
+use nostr::{Event, EventBuilder, Keys, Kind, Tag};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -237,18 +237,6 @@ pub fn release_tag(package: &PackageSpec) -> String {
 
 pub(crate) const IRIS_GAME_TARGET: &str = "iris-game-v1";
 
-/// Pin the game files, independent of package metadata and hosting location.
-pub(crate) fn game_play_tag(publisher: PublicKey, data: &ReleaseData) -> Result<Tag> {
-    safe_name(&data.package.name)?;
-    let manifest = hashtree_core::Cid::parse(&data.manifest)?;
-    Ok(Tag::reference(format!(
-        "https://games.iris.to/#/{}/{}/play?nhash={}",
-        publisher.to_bech32()?,
-        data.package.name,
-        crate::event_catalog::root_hash(&manifest)?
-    )))
-}
-
 /// Sign release metadata with backward-readable platform extensions.
 pub fn sign_release(keys: &Keys, data: &ReleaseData) -> Result<Event> {
     let package = &data.package;
@@ -257,7 +245,12 @@ pub fn sign_release(keys: &Keys, data: &ReleaseData) -> Result<Event> {
     let mut tags = vec![Tag::identifier(release_tag(package))];
     tags.extend(desktop_tag::extract(&mut content.package)?);
     if package.target == IRIS_GAME_TARGET {
-        tags.push(game_play_tag(keys.public_key(), data)?);
+        // A release pins the exact files, independent of the current publisher head.
+        let manifest = hashtree_core::Cid::parse(&data.manifest)?;
+        tags.push(Tag::reference(format!(
+            "https://games.iris.to/#/{}",
+            crate::event_catalog::root_hash(&manifest)?
+        )));
     }
     Ok(
         EventBuilder::new(APP_KIND, serde_json::to_string(&content)?)

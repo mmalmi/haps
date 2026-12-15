@@ -7,7 +7,7 @@ use hashtree_core::Cid;
 use hashtree_index::{SearchIndex, SearchIndexOptions};
 use hashtree_nostr::{NostrEventStore, stored_event_from_nostr_sdk_event};
 use hashtree_nostr_pubsub::HashtreeNostrIndexEventBus;
-use nostr::{Event, EventBuilder, Filter, Keys, Kind, PublicKey, Tag};
+use nostr::{Event, EventBuilder, Filter, Keys, Kind, PublicKey, Tag, nips::nip19::ToBech32};
 use nostr_pubsub::{EventBus, EventSource, QueryOptions};
 use nostr_pubsub_relay::RelayEventBus;
 use serde::{Deserialize, Serialize};
@@ -152,7 +152,12 @@ impl Announcement {
                 name,
             )?;
             game_tags.push(Tag::hashtag("iris-game"));
-            game_tags.push(game_play_tag(keys.public_key(), &game.data)?);
+            // Listings follow the verified publisher's latest game release.
+            game_tags.push(Tag::reference(format!(
+                "https://games.iris.to/#/{}/{}/play",
+                game.event.pubkey.to_bech32()?,
+                game.data.package.name
+            )));
         }
         if let Some(listing) = previous {
             ensure!(
@@ -905,7 +910,6 @@ async fn relay_bus_from_config(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nostr::nips::nip19::ToBech32;
 
     #[tokio::test]
     async fn iris_game_links_follow_the_publisher_and_preserve_the_listing() -> Result<()> {
@@ -936,33 +940,36 @@ mod tests {
         let game = repo.publish(&keys, package.clone(), &payload).await?;
         let mut invalid = game.data.clone();
         invalid.package.name = "pond&nhash=other".into();
-        assert!(game_play_tag(publisher, &invalid).is_err());
+        assert!(sign_release(&keys, &invalid).is_err());
+        let mut invalid = game.data.clone();
+        invalid.manifest = "invalid-manifest".into();
+        assert!(sign_release(&keys, &invalid).is_err());
         let manifest = Cid::parse(&game.data.manifest)?;
         assert!(manifest.key.is_some());
-        let prefix = format!(
-            "https://games.iris.to/#/{}/pond-hop/play?nhash=",
-            publisher.to_bech32()?
-        );
-        let play = tag_value(&game.event, "r")?;
-        let nhash = play
-            .strip_prefix(&prefix)
-            .context("incorrect Play address")?;
+        let pin = tag_value(&game.event, "r")?;
+        let nhash = pin
+            .strip_prefix("https://games.iris.to/#/")
+            .context("incorrect release address")?;
         assert_eq!(crate::event_catalog::decode_root(nhash)?, manifest);
         package.version = "1.10.1".parse()?;
         let same_files = repo.publish(&keys, package.clone(), &payload).await?;
-        assert_eq!(tag_value(&same_files.event, "r")?, play);
+        assert_eq!(tag_value(&same_files.event, "r")?, pin);
         // The last packed game is older and the highest release is native.
         package.version = "1.9.0".parse()?;
         fs::write(payload.join("game.json"), r#"{"title":"Pond"}"#)?;
         let older = repo.publish(&keys, package, &payload).await?;
-        assert_ne!(tag_value(&older.event, "r")?, play);
+        assert_ne!(tag_value(&older.event, "r")?, pin);
         let snapshot = repo.catalog(&publisher.to_hex()).await?;
         let mixed =
             Announcement::sign_direct(&keys, &repo, &snapshot, "pond-hop", location).await?;
+        let play = format!(
+            "https://games.iris.to/#/{}/pond-hop/play",
+            publisher.to_bech32()?
+        );
         assert_eq!(tag_value(&mixed, "r")?, play);
         assert!(mixed.tags.as_slice().contains(&Tag::hashtag("iris-game")));
 
-        // An older listing already has a Play tag, but it does not pin the manifest.
+        // Replace both old forms even if the package head itself has not changed.
         let prior = Announcement::verify(
             EventBuilder::new(SOFTWARE_KIND, mixed.content)
                 .tags([
@@ -984,6 +991,7 @@ mod tests {
                         "https://games.iris.to/?game={}/pond-hop",
                         publisher.to_bech32()?
                     )),
+                    Tag::reference(format!("{play}?nhash={nhash}")),
                 ])
                 .sign_with_keys(&keys)?,
         )?;
@@ -999,32 +1007,21 @@ mod tests {
         };
         let updated = Announcement::verify(sign(&prior).await?)?;
         assert_eq!(updated.event.content, prior.event.content);
+        let game_link = |tag: &Tag| {
+            let v = tag.as_slice();
+            v[0] == "r" && v[1].starts_with("https://games.iris.to/")
+        };
         let metadata = |event: &Event| {
             event
                 .tags
                 .iter()
-                .filter(|t| {
-                    let v = t.as_slice();
-                    !(v[0] == "r" && v[1].starts_with("https://games.iris.to/"))
-                })
+                .filter(|t| !game_link(t))
                 .cloned()
                 .collect::<Vec<_>>()
         };
         assert_eq!(metadata(&updated.event), metadata(&prior.event));
-        assert!(
-            updated
-                .event
-                .tags
-                .as_slice()
-                .contains(&Tag::reference(play))
-        );
-        assert!(
-            !updated
-                .event
-                .tags
-                .as_slice()
-                .contains(prior.event.tags.last().unwrap())
-        );
+        let game_links = updated.event.tags.iter().filter(|t| game_link(t));
+        assert!(game_links.eq([&Tag::reference(play)]));
         assert_eq!(tag_value(&updated.event, "name")?, "Pond Hop");
         assert_eq!(tag_value(&updated.event, "summary")?, "Make a splash");
         assert_eq!(sign(&updated).await?, updated.event);

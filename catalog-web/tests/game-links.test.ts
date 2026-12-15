@@ -1,5 +1,4 @@
 import { nhashDecode, toHex } from '@hashtree/core'
-import { npubEncode } from 'nostr-tools/nip19'
 import { describe, expect, it } from 'vitest'
 import { directGamePlayUrl, gamePlayUrl } from '../src/lib/haps/install'
 import type { Release } from '../src/lib/haps/model'
@@ -16,15 +15,14 @@ const release = {
 const web = new URL('https://appstore.iris.to/')
 
 describe('browser game actions', () => {
-  it('pins the signed manifest in #/npub/game/play?nhash=... and ignores publisher-supplied URLs', () => {
+  it('opens the verified manifest via the standalone hash route and ignores supplied URLs', () => {
     expect(platformName(GAME_TARGET)).toBe('Browser game')
     const play = new URL(gamePlayUrl(publisher, 'test-game', pointer, release, web)!)
     expect(play.origin).toBe('https://games.iris.to')
     expect(play.pathname).toBe('/')
     expect(play.search).toBe('')
-    const [hashPath, hashQuery] = play.hash.slice(1).split('?')
-    expect(hashPath).toBe(`/${npubEncode(publisher)}/test-game/play`)
-    const nhash = new URLSearchParams(hashQuery).get('nhash')!
+    expect(play.hash).toMatch(/^#\/nhash1[a-z0-9]+$/)
+    const nhash = play.hash.slice(2)
     const cid = nhashDecode(nhash)
     expect(toHex(cid.hash) + ':' + toHex(cid.key!)).toBe(release.manifest)
     const drive = new URL('http://store.test.iris.localhost:19200/index.html')
@@ -39,6 +37,7 @@ describe('browser game actions', () => {
   })
 
   it('rejects mismatched releases and native targets', () => {
+    expect(gamePlayUrl('c'.repeat(64), 'test-game', pointer, release, web)).toBeNull()
     expect(gamePlayUrl(publisher, 'another', pointer, release, web)).toBeNull()
     expect(gamePlayUrl(publisher, 'test-game', { ...pointer, id: 'e'.repeat(64) }, release, web)).toBeNull()
     const target = 'aarch64-apple-darwin'

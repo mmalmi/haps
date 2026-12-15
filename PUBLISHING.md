@@ -60,7 +60,7 @@ haps pack haps.toml --payload stage --out catalog
 haps pack haps.toml --target iris-game-v1 --payload stage --out catalog
 ```
 
-Test native apps in an isolated environment. Check the [audit requirements](#release-audits) before sharing. For a game's first release, open `catalog` in Iris Games with **Open game folder**. Keep the publisher (`npub`), package name and manifest hash (`nhash`) from the `r` tag in the pack output.
+Test native apps in an isolated environment. Check the [audit requirements](#release-audits) before sharing. For a game's first release, open `catalog` in Iris Games with **Open game folder**. Keep the publisher (`npub`), package name and the pinned play URL from the release’s `r` tag. Older versions of Haps print a combined URL. Use its `nhash` value to form the standalone link below.
 
 ## Publish and verify
 
@@ -314,13 +314,19 @@ failed publication acknowledgements can be retried with `haps sync`.
 
 ### Browser game links
 
-A game release (kind 30078) includes a play URL in its `r` tag. The package head
-(kind 32267, hashtag `iris-game`) points to the latest browser game even when
-the package also contains native releases. The URL pins the signed file manifest,
-including its Hashtree key.
+Use the release’s `r` tag (kind 30078) to play the exact signed file manifest,
+including its Hashtree key. The pinned play URL uses a standalone hash.
 
 ```text
-https://games.iris.to/#/<npub>/<name>/play?nhash=<nhash>
+https://games.iris.to/#/<nhash>
+```
+
+The package head (kind 32267, hashtag `iris-game`) links to the latest browser
+game from the publisher. Iris Games verifies the signed listing and release
+before loading the files. Leave the hash parameter off this link.
+
+```text
+https://games.iris.to/#/<npub>/<name>/play
 ```
 
 ### Updates and other platforms
