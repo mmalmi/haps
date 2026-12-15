@@ -1,5 +1,13 @@
 <script lang="ts">
-  import CopyButton from '@iris/svelte-ui/CopyButton.svelte'
+  import { onDestroy } from 'svelte'
+  import {
+    clearCopyReset,
+    copyToClipboard,
+    DEFAULT_COPY_RESET_MS,
+    scheduleCopyReset,
+    type CopyResetTimer,
+  } from '@iris/svelte-ui/clipboard'
+  import Icon from './Icon.svelte'
   import Identity from './Identity.svelte'
   import { immutableInstallCommand, installCommand } from '../lib/haps/install'
   import { platformName } from '../lib/haps/platforms'
@@ -12,6 +20,7 @@
     target,
     nhash,
     includeSelect = true,
+    showDetails = true,
   }: {
     publisher: string
     name: string
@@ -20,6 +29,7 @@
     target: string
     nhash?: string
     includeSelect?: boolean
+    showDetails?: boolean
   } = $props()
   const command = $derived(
     nhash
@@ -28,17 +38,61 @@
   )
   // Wrap between arguments, never inside a flag and its value.
   const parts = $derived(command.split(/ (?=npub1|nhash1|--)/))
+
+  let copied = $state(false)
+  let copyTimer: CopyResetTimer = null
+  let destroyed = false
+
+  $effect(() => {
+    void command
+    copied = false
+    clearCopyReset(copyTimer)
+    copyTimer = null
+  })
+
+  onDestroy(() => {
+    destroyed = true
+    clearCopyReset(copyTimer)
+    copyTimer = null
+  })
+
+  async function copyCommand() {
+    const result = await copyToClipboard(command)
+    if (destroyed || result !== 'copied') return
+    copied = true
+    copyTimer = scheduleCopyReset(
+      copyTimer,
+      () => {
+        copied = false
+        copyTimer = null
+      },
+      DEFAULT_COPY_RESET_MS,
+    )
+  }
 </script>
 
 <div class="install">
   <div class="command" data-testid="install-command">
     <code>{#each parts as part, i}{#if i}{' '}{/if}<span>{part}</span>{/each}</code>
-    <CopyButton text={command} class="copy" label="Copy" copiedLabel="Copied" ariaLabel="Copy install command" />
+    <button
+      type="button"
+      class="copy"
+      data-copy-state={copied ? 'copied' : 'idle'}
+      title={copied ? 'Copied' : 'Copy install command'}
+      aria-label={copied ? 'Copied install command' : 'Copy install command'}
+      aria-live={copied ? 'polite' : undefined}
+      onclick={() => void copyCommand()}
+    >
+      <Icon name={copied ? 'check' : 'copy'} size={13} />
+      <span>{copied ? 'Copied' : 'Copy'}</span>
+    </button>
   </div>
-  <dl class="selects">
-    <div><dt>Publisher</dt><dd><Identity pubkey={publisher} size={20} actions /></dd></div>
-    <div><dt>Release</dt><dd>{version} · {platformName(target)}</dd></div>
-  </dl>
+  {#if showDetails}
+    <dl class="selects">
+      <div><dt>Publisher</dt><dd><Identity pubkey={publisher} size={20} actions /></dd></div>
+      <div><dt>Release</dt><dd>{version} · {platformName(target)}</dd></div>
+    </dl>
+  {/if}
 </div>
 
 <style>
@@ -69,7 +123,10 @@
     max-width: 100%;
     overflow-wrap: anywhere;
   }
-  .command :global(.copy) {
+  .copy {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     flex: 0 0 auto;
     border: 1px solid #36402e;
     background: transparent;
@@ -78,7 +135,11 @@
     padding: 6px 12px;
     font-size: 13px;
   }
-  .command :global(.copy[data-copy-state='copied']) {
+  .copy:hover {
+    background: rgb(255 255 255 / 0.04);
+    border-color: #4c5b41;
+  }
+  .copy[data-copy-state='copied'] {
     color: var(--command);
     border-color: var(--command);
   }
@@ -106,7 +167,7 @@
       flex-direction: column;
       align-items: stretch;
     }
-    .command :global(.copy) {
+    .copy {
       align-self: flex-end;
     }
   }

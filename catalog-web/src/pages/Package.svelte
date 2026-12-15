@@ -40,22 +40,23 @@
   import CopyButton from '@iris/svelte-ui/CopyButton.svelte'
   import ClaimCard from '../components/ClaimCard.svelte'
   import Comments from '../components/Comments.svelte'
-  import GamePlayLink from '../components/GamePlayLink.svelte'
   import Icon from '../components/Icon.svelte'
   import Identity from '../components/Identity.svelte'
   import MarkdownContent from '../components/MarkdownContent.svelte'
   import PackageTile from '../components/PackageTile.svelte'
   import Platforms from '../components/Platforms.svelte'
+  import ReleaseInstall from '../components/ReleaseInstall.svelte'
   import Statements from '../components/Statements.svelte'
   import { catalog, latestGroup, packageKey, versionGroups } from '../lib/catalog.svelte'
   import { classifyClaim } from '../lib/haps/claims'
   import { packagePath, publisherPath, releasePath } from '../lib/haps/install'
-  import { routeHref } from '../lib/router.svelte'
-  import { GAME_TARGET, platformName } from '../lib/haps/platforms'
+  import { routeHref, router } from '../lib/router.svelte'
+  import { guessVisitorPlatform, platformName } from '../lib/haps/platforms'
   import { isStable } from '../lib/haps/semver'
   import { nativeListingMetadata, resolvePackageDescriptions } from '../lib/listing-metadata'
   import { imgproxy } from '../lib/imgproxy.svelte'
   import { displayName, formatBytes, formatDate, plainSummary, shortId } from '../lib/names.svelte'
+  import { countPointerClaims, selectReleasePointer, sortedPointers } from '../lib/release-install'
   import { INDEXER, preferredApkUrl, type ZapAsset } from '../lib/zapstore'
   import { zapAppKey, zapstore } from '../lib/zapstore-list.svelte'
 
@@ -85,6 +86,30 @@
   const groups = $derived(announcement ? versionGroups(announcement) : [])
   const visibleGroups = $derived(showAllVersions ? groups : groups.slice(0, INITIAL_VERSIONS))
   const latest = $derived(announcement && latestGroup(announcement))
+  const visitor =
+    typeof navigator === 'undefined'
+      ? { os: 'Other' as const }
+      : guessVisitorPlatform(
+          navigator.userAgent,
+          (navigator as { userAgentData?: { platform?: string } }).userAgentData?.platform,
+        )
+  const latestPointers = $derived(latest ? sortedPointers(latest.pointers) : [])
+  const requestedPlatform = $derived(router.url.searchParams.get('platform'))
+  const selectedLatest = $derived(selectReleasePointer(latestPointers, requestedPlatform, visitor))
+  const latestDetailsHref = $derived(
+    latest ? releasePath(publisher, name, latest.version, selectedLatest?.target) : '',
+  )
+  const latestCounts = $derived(
+    countPointerClaims(
+      latestPointers,
+      publisher,
+      (id) => {
+        const state = catalog.releases.get(id)
+        return state?.status === 'verified' ? state.release : undefined
+      },
+      (id) => catalog.claims.get(id)?.values() ?? [],
+    ),
+  )
   const others = $derived([...catalog.packages.values()].filter((a) => a.name === name && a.author !== publisher))
 
   const zKey = $derived(zapAppKey(publisher, name))
@@ -129,7 +154,14 @@
   })
 
   $effect(() => {
-    if (announcement) void catalog.loadClaims(visibleGroups.flatMap((g) => g.pointers.map((p) => p.id)))
+    if (!announcement || !latest) return
+    for (const pointer of latest.pointers) void catalog.loadRelease(announcement, pointer)
+  })
+  $effect(() => {
+    if (!announcement) return
+    const ids = new Set(visibleGroups.flatMap((g) => g.pointers.map((p) => p.id)))
+    if (latest) for (const pointer of latest.pointers) ids.add(pointer.id)
+    void catalog.loadClaims([...ids])
   })
   $effect(() => {
     const rel = selectedZapRelease
@@ -266,13 +298,19 @@
     let audits = 0
     let warnings = 0
     for (const id of ids) {
+      const state = catalog.releases.get(id)
+      const release = state?.status === 'verified' ? state.release : undefined
       for (const claim of catalog.claims.get(id)?.values() ?? []) {
-        const kind = classifyClaim(claim, { author: publisher })
+        const kind = classifyClaim(claim, { author: publisher, release })
         if (kind === 'audit' || kind === 'unchecked-build') audits++
         if (kind === 'warning') warnings++
       }
     }
     return { audits, warnings }
+  }
+
+  function chooseLatestPlatform(target: string) {
+    router.setParam('platform', target)
   }
 
   function hostOf(url: string) {
@@ -383,16 +421,31 @@
 
   {#if announcement && latest}
     <section class="block latest">
-      <div>
-        <p class="section-label">{isStable(latest.version) ? 'Latest Haps release' : 'Latest pre-release'}</p>
-        <p class="latest-version mono">{latest.version.raw}</p>
-        <Platforms targets={latest.pointers.map((p) => p.target)} />
+      <div class="latest-head">
+        <div>
+          <p class="section-label" id="latest-release-label">
+            {isStable(latest.version) ? 'Latest Haps release' : 'Latest pre-release'}
+          </p>
+          <div class="release-meta">
+            <span class="latest-version mono">{latest.version.raw}</span>
+            {#if !isStable(latest.version)}<span class="chip accent">Pre-release</span>{/if}
+          </div>
+        </div>
+        <a class="details-link" href={latestDetailsHref}>
+          Audits &amp; details <Icon name="arrow" size={14} />
+        </a>
       </div>
-      {#if latest.pointers.length === 1 && latest.pointers[0].target === GAME_TARGET}
-        <GamePlayLink {announcement} pointer={latest.pointers[0]} />
-      {:else}
-        <a class="primary" href={releasePath(publisher, name, latest.version)}>Install <Icon name="arrow" size={15} /></a>
-      {/if}
+      <ReleaseInstall
+        {announcement}
+        pointers={latestPointers}
+        selected={selectedLatest}
+        counts={latestCounts}
+        onSelect={chooseLatestPlatform}
+        showMeta={false}
+        hideSingleGameTab
+        detailsHref={latestDetailsHref}
+        ariaLabelledBy="latest-release-label"
+      />
     </section>
 
     <section class="block">
@@ -784,11 +837,26 @@
     color: var(--accent);
   }
   .latest {
+    display: grid;
+    gap: 16px;
+  }
+  .latest-head {
     display: flex;
     justify-content: space-between;
-    align-items: center;
-    gap: 20px;
+    align-items: flex-start;
+    gap: 12px 20px;
     flex-wrap: wrap;
+  }
+  .details-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 13px;
+    color: var(--accent);
+    padding-top: 2px;
+  }
+  .details-link:hover {
+    text-decoration: underline;
   }
   .latest-version {
     font-size: 22px;

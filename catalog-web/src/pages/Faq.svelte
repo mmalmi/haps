@@ -85,8 +85,8 @@
   <section class="qa">
     <h2><Icon name="download" size={18} /> How do I install or download apps?</h2>
     <ul class="bullets">
-      <li><strong>Desktop apps (recommended)</strong> — Run the <code>haps install</code> command shown on any release page for verified installs, desktop shortcuts, updates, and rollbacks.</li>
-      <li><strong>Direct desktop files</strong> — Every release page also offers a browser download (single binary or <code>.tar</code> archive), verified by SHA-256 before saving.</li>
+      <li><strong>Desktop apps (recommended)</strong> — Run the <code>haps install</code> command shown on any app or release page for verified installs, desktop shortcuts, updates, and rollbacks.</li>
+      <li><strong>Direct desktop files</strong> — Every app and release page also offers a browser download (single binary or <code>.tar</code> archive), verified by SHA-256 before saving.</li>
       <li><strong>Android APKs</strong> — Tap <strong>Download APK</strong> on any Android app page, with exact SHA-256 and signing certificate hashes listed below.</li>
     </ul>
   </section>

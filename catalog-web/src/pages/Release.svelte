@@ -1,30 +1,20 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte'
   import ClaimCard from '../components/ClaimCard.svelte'
   import Comments from '../components/Comments.svelte'
   import Icon from '../components/Icon.svelte'
   import Identity from '../components/Identity.svelte'
-  import GamePlayLink from '../components/GamePlayLink.svelte'
-  import InstallBox from '../components/InstallBox.svelte'
   import { nativeListingMetadata } from '../lib/listing-metadata'
   import PackageTile from '../components/PackageTile.svelte'
+  import ReleaseInstall from '../components/ReleaseInstall.svelte'
   import Statements from '../components/Statements.svelte'
   import ReleaseDetails from '../components/ReleaseDetails.svelte'
   import { catalog, latestGroup, packageKey, versionGroups } from '../lib/catalog.svelte'
   import { classifyClaim, type Claim, type ClaimKind } from '../lib/haps/claims'
   import { packagePath, publisherPath, releasePath } from '../lib/haps/install'
-  import { GAME_TARGET, comparePlatforms, guessVisitorPlatform, platformName, preferredTarget } from '../lib/haps/platforms'
+  import { guessVisitorPlatform, platformName } from '../lib/haps/platforms'
   import { isStable } from '../lib/haps/semver'
-  import { displayName, formatBytes, plainSummary } from '../lib/names.svelte'
-  import {
-    downloadReleaseFiles,
-    fileBasename,
-    loadReleaseManifest,
-    MAX_ARCHIVE_BYTES,
-    totalManifestBytes,
-    type DownloadProgress,
-    type ManifestFile,
-  } from '../lib/release-files'
+  import { displayName, plainSummary } from '../lib/names.svelte'
+  import { countPointerClaims, selectReleasePointer, sortedPointers } from '../lib/release-install'
   import { inNetwork } from '../lib/relationships'
   import { routeHref, router } from '../lib/router.svelte'
   import { social } from '../lib/social.svelte'
@@ -41,13 +31,16 @@
   const loaded = $derived(catalog.packageStatus.get(packageKey(publisher, name)) === 'ready')
   const group = $derived(announcement && versionGroups(announcement).find((g) => g.version.raw === version))
   const latest = $derived(announcement && latestGroup(announcement))
-  const pointers = $derived(group ? [...group.pointers].sort((a, b) => comparePlatforms(a.target, b.target)) : [])
-  const visitor = guessVisitorPlatform(navigator.userAgent, (navigator as { userAgentData?: { platform?: string } }).userAgentData?.platform)
+  const pointers = $derived(group ? sortedPointers(group.pointers) : [])
+  const visitor =
+    typeof navigator === 'undefined'
+      ? { os: 'Other' as const }
+      : guessVisitorPlatform(
+          navigator.userAgent,
+          (navigator as { userAgentData?: { platform?: string } }).userAgentData?.platform,
+        )
   const requested = $derived(router.url.searchParams.get('platform'))
-  const selected = $derived(
-    pointers.find((p) => p.target === requested) ??
-      pointers.find((p) => p.target === preferredTarget(pointers.map((x) => x.target), visitor)),
-  )
+  const selected = $derived(selectReleasePointer(pointers, requested, visitor))
 
   $effect(() => {
     if (!announcement || !group) return
@@ -69,17 +62,16 @@
   const claimsReady = $derived(selected ? catalog.claimStatus.get(selected.id) === 'ready' : false)
   const counts = $derived.by(() => {
     void social.version
-    const out = new Map<string, { audits: number; network: number; warnings: number }>()
-    for (const pointer of pointers) {
-      const list = evidenceFor(pointer.id)
-      const audits = list.filter((e) => e.kind === 'audit')
-      out.set(pointer.id, {
-        audits: audits.length,
-        network: audits.filter((e) => inNetwork(social.relationship(e.claim.signer))).length,
-        warnings: list.filter((e) => e.kind === 'warning').length,
-      })
-    }
-    return out
+    return countPointerClaims(
+      pointers,
+      publisher,
+      (id) => {
+        const state = catalog.releases.get(id)
+        return state?.status === 'verified' ? state.release : undefined
+      },
+      (id) => catalog.claims.get(id)?.values() ?? [],
+      (signer) => inNetwork(social.relationship(signer)),
+    )
   })
   const selectedCount = $derived(selected ? counts.get(selected.id) : undefined)
   const networkWord = $derived(social.isPublicGraph ? 'the public network' : 'your network')
@@ -88,90 +80,6 @@
     void catalog.loadProfiles([publisher, ...signers])
     void social.loadSubjects([publisher, ...signers])
   })
-
-  const selectedState = $derived(selected ? catalog.releases.get(selected.id) : undefined)
-  const selectedRelease = $derived(selectedState?.status === 'verified' ? selectedState.release : undefined)
-  let manifestFiles = $state.raw<ManifestFile[] | null>(null)
-  let manifestState = $state<'idle' | 'loading' | 'ready' | 'error'>('idle')
-  let downloading = $state(false)
-  let downloadProgress = $state<DownloadProgress | null>(null)
-  let downloadError = $state('')
-  let downloadController: AbortController | null = null
-
-  $effect(() => {
-    const payload = announcement?.head.payload
-    const rel = selectedRelease
-    downloadController?.abort()
-    downloadController = null
-    downloading = false
-    downloadProgress = null
-    downloadError = ''
-    if (!payload || !rel || selected?.target === GAME_TARGET) {
-      manifestFiles = null
-      manifestState = 'idle'
-      return
-    }
-    let cancelled = false
-    manifestFiles = null
-    manifestState = 'loading'
-    void loadReleaseManifest(payload, rel.manifest)
-      .then((files) => {
-        if (cancelled) return
-        manifestFiles = files
-        manifestState = files ? 'ready' : 'error'
-      })
-      .catch(() => {
-        if (cancelled) return
-        manifestFiles = null
-        manifestState = 'error'
-      })
-    return () => {
-      cancelled = true
-    }
-  })
-
-  onDestroy(() => {
-    downloadController?.abort()
-  })
-
-  const totalBytes = $derived(manifestFiles ? totalManifestBytes(manifestFiles) : 0)
-  const tooLarge = $derived(totalBytes > MAX_ARCHIVE_BYTES)
-  const downloadLabel = $derived.by(() => {
-    if (!manifestFiles?.length) return 'Download files'
-    if (manifestFiles.length === 1) return `Download ${fileBasename(manifestFiles[0].path)} · ${formatBytes(totalBytes)}`
-    return `Download files (.tar · ${formatBytes(totalBytes)})`
-  })
-
-  async function startDownload() {
-    if (downloading || !announcement || !selected || !selectedRelease || !manifestFiles?.length || tooLarge) return
-    downloadError = ''
-    downloading = true
-    downloadProgress = null
-    const controller = new AbortController()
-    downloadController = controller
-    try {
-      await downloadReleaseFiles(announcement.head.payload, manifestFiles, {
-        rootDir: `${name}-${version}`,
-        archiveName: `${name}-${version}-${selected.target}.tar`,
-        mtimeSec: selectedRelease.event.created_at,
-        signal: controller.signal,
-        onProgress: (p) => {
-          downloadProgress = p
-        },
-      })
-    } catch (e) {
-      if (!(e instanceof DOMException && e.name === 'AbortError')) {
-        downloadError = e instanceof Error ? e.message : 'Download failed.'
-      }
-    } finally {
-      if (downloadController === controller) downloadController = null
-      downloading = false
-    }
-  }
-
-  function cancelDownload() {
-    downloadController?.abort()
-  }
 
   function choose(target: string) {
     router.setParam('platform', target)
@@ -226,65 +134,14 @@
 
   <section class="block">
     <p class="section-label" id="platforms-label">Platforms</p>
-    <div class="tabs" role="tablist" aria-labelledby="platforms-label">
-      {#each pointers as pointer (pointer.id)}
-        {@const count = counts.get(pointer.id)}
-        <button
-          role="tab"
-          class="tab"
-          aria-selected={selected?.id === pointer.id}
-          onclick={() => choose(pointer.target)}>
-          <span>{platformName(pointer.target)}</span>
-          {#if count?.warnings}
-            <span class="badge danger" title="Warnings"><Icon name="warning" size={12} />{count.warnings}</span>
-          {:else if count?.audits}
-            <span class="badge positive" title="Audits"><Icon name="shield" size={12} />{count.audits}</span>
-          {/if}
-        </button>
-      {/each}
-    </div>
-    {#if selected}
-      {#if selected.target === GAME_TARGET}
-        <GamePlayLink {announcement} pointer={selected} />
-        {#if selectedCount?.warnings}
-          <p class="danger-text">Check the warnings below before playing.</p>
-        {/if}
-      {:else}
-        <InstallBox {publisher} {name} {version} releaseId={selected.id} target={selected.target} />
-      {/if}
-      {#if selectedRelease && selected.target !== GAME_TARGET}
-        <div class="direct-download">
-          {#if downloading}
-            <span class="muted small" role="status">
-              {#if downloadProgress}
-                Verifying &amp; downloading {downloadProgress.doneFiles}/{downloadProgress.totalFiles}
-                {downloadProgress.totalFiles === 1 ? 'file' : 'files'}
-                ({formatBytes(downloadProgress.doneBytes)} / {formatBytes(downloadProgress.totalBytes)})…
-              {:else}
-                Preparing download…
-              {/if}
-            </span>
-            <button type="button" class="ghost small-btn" onclick={cancelDownload}>Cancel</button>
-          {:else if manifestState === 'ready' && manifestFiles?.length}
-            <button type="button" class="secondary small-btn" onclick={startDownload} disabled={tooLarge}>
-              <Icon name="download" size={14} />{downloadLabel}
-            </button>
-            <span class="muted small">
-              {#if tooLarge}
-                Too large for browser download — use <code>haps install</code> above.
-              {:else if selectedCount?.warnings}
-                <span class="danger-text">Has warnings — check audit evidence below first.</span>
-              {:else}
-                Verified by SHA-256 in your browser.
-              {/if}
-            </span>
-          {:else if manifestState === 'loading'}
-            <span class="muted small">Loading file list…</span>
-          {/if}
-        </div>
-        {#if downloadError}<p class="download-error" role="alert">{downloadError}</p>{/if}
-      {/if}
-    {/if}
+    <ReleaseInstall
+      {announcement}
+      {pointers}
+      {selected}
+      {counts}
+      onSelect={choose}
+      ariaLabelledBy="platforms-label"
+    />
   </section>
 
   {#if selected}
@@ -385,39 +242,6 @@
     padding: 22px 0;
     border-top: 1px solid var(--line);
   }
-  .tabs {
-    display: flex;
-    gap: 8px;
-    flex-wrap: wrap;
-    margin-bottom: 16px;
-  }
-  .tab {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    border: 1px solid var(--line);
-    background: var(--surface);
-    color: var(--text-muted);
-    border-radius: 9px;
-    padding: 8px 12px;
-    font-size: 13px;
-  }
-  .tab[aria-selected='true'] {
-    border-color: var(--accent);
-    color: var(--text);
-  }
-  .badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-    font-size: 12px;
-  }
-  .badge.positive {
-    color: var(--positive);
-  }
-  .badge.danger {
-    color: var(--danger-text);
-  }
   .audit-head {
     display: flex;
     align-items: baseline;
@@ -443,25 +267,6 @@
   }
   .small {
     font-size: 13px;
-  }
-  .direct-download {
-    display: flex;
-    align-items: center;
-    gap: 10px 14px;
-    flex-wrap: wrap;
-    margin-top: 14px;
-  }
-  .small-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 13px;
-    padding: 6px 12px;
-  }
-  .download-error {
-    margin: 8px 0 0;
-    font-size: 13px;
-    color: var(--danger-text);
   }
   .others a {
     display: inline-flex;
