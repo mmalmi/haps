@@ -108,145 +108,175 @@ struct AuditReviewArgs {
     build_execution: BuildExecutionArgs,
 }
 
+#[derive(Args)]
+struct AuditCheckArgs {
+    /// Local Git repository path to check (defaults to current directory).
+    #[arg(default_value = ".")]
+    path: PathBuf,
+    /// Select an additional package declared in the project manifest.
+    #[arg(long)]
+    package: Option<String>,
+    /// Manifest path inside the repository (defaults to haps.toml, then haps-build.toml).
+    #[arg(long)]
+    recipe: Option<String>,
+    /// Compare the rebuilt output against this staged payload directory.
+    #[arg(long)]
+    payload: Option<PathBuf>,
+    /// Fail if --payload differs from the rebuilt output.
+    #[arg(long, requires = "payload")]
+    require_match: bool,
+    /// Run only the source review without executing the build recipe.
+    #[arg(long, conflicts_with = "payload")]
+    no_build: bool,
+    #[arg(long)]
+    audit_agent: Option<String>,
+    #[arg(long)]
+    audit_model: Option<String>,
+    #[command(flatten)]
+    build_execution: BuildExecutionArgs,
+    /// Emit JSON and never prompt.
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Args)]
+struct AuditPrepareArgs {
+    package: String,
+    #[arg(long)]
+    version: Option<semver::Version>,
+}
+
+#[derive(Args)]
+struct AuditFinishArgs {
+    session: String,
+    #[arg(long)]
+    note: String,
+    /// Name of the external reviewer, recorded as user-supplied metadata.
+    #[arg(long, default_value = "manual")]
+    reviewer: String,
+    /// Model used by the external reviewer (user-supplied, not verified).
+    #[arg(long)]
+    model: Option<String>,
+    #[arg(long, num_args = 0..=1, default_missing_value = "true")]
+    publish: Option<bool>,
+    #[command(flatten)]
+    build_execution: BuildExecutionArgs,
+}
+
+#[derive(Args)]
+struct AuditSettingsArgs {
+    #[arg(long)]
+    agent: Option<String>,
+    #[arg(long)]
+    model: Option<String>,
+    #[arg(long)]
+    publish: Option<bool>,
+}
+
 #[derive(Subcommand)]
 enum AuditAction {
     /// Self-audit a local Git checkout before releasing so consumer audits pass.
-    Check {
-        /// Local Git repository path to check (defaults to current directory).
-        #[arg(default_value = ".")]
-        path: PathBuf,
-        /// Select an additional package declared in the project manifest.
-        #[arg(long)]
-        package: Option<String>,
-        /// Manifest path inside the repository (defaults to haps.toml, then haps-build.toml).
-        #[arg(long)]
-        recipe: Option<String>,
-        /// Compare the rebuilt output against this staged payload directory.
-        #[arg(long)]
-        payload: Option<PathBuf>,
-        /// Fail if --payload differs from the rebuilt output.
-        #[arg(long, requires = "payload")]
-        require_match: bool,
-        /// Run only the source review without executing the build recipe.
-        #[arg(long, conflicts_with = "payload")]
-        no_build: bool,
-        #[arg(long)]
-        audit_agent: Option<String>,
-        #[arg(long)]
-        audit_model: Option<String>,
-        #[command(flatten)]
-        build_execution: BuildExecutionArgs,
-        /// Emit JSON and never prompt.
-        #[arg(long)]
-        json: bool,
-    },
+    Check(Box<AuditCheckArgs>),
     /// Optionally repair a failed audit, review the fork, and publish under your own key.
     Repair {
         #[command(subcommand)]
-        action: RepairAction,
+        action: Box<RepairAction>,
     },
     /// Clone pinned source to a private directory for a person or external agent.
-    Prepare {
-        package: String,
-        #[arg(long)]
-        version: Option<semver::Version>,
-    },
+    Prepare(AuditPrepareArgs),
     /// Approve your completed source review, rebuild, and require a binary match.
-    Finish {
-        session: String,
-        #[arg(long)]
-        note: String,
-        /// Name of the external reviewer, recorded as user-supplied metadata.
-        #[arg(long, default_value = "manual")]
-        reviewer: String,
-        /// Model used by the external reviewer (user-supplied, not verified).
-        #[arg(long)]
-        model: Option<String>,
-        #[arg(long, num_args = 0..=1, default_missing_value = "true")]
-        publish: Option<bool>,
-        #[command(flatten)]
-        build_execution: BuildExecutionArgs,
-    },
+    Finish(Box<AuditFinishArgs>),
     /// Show or set review and publication defaults. Use --model default to clear it.
-    Settings {
-        #[arg(long)]
-        agent: Option<String>,
-        #[arg(long)]
-        model: Option<String>,
-        #[arg(long)]
-        publish: Option<bool>,
-    },
+    Settings(AuditSettingsArgs),
+}
+
+#[derive(Args)]
+struct RepairPrepareArgs {
+    /// Retained audit directory or audit-failure.json printed by a failed audit.
+    failed: PathBuf,
+}
+
+#[derive(Args)]
+struct RepairBuildArgs {
+    session: String,
+    /// Fork Git URL. Use a public https:// or htree:// URL before publication.
+    #[arg(long)]
+    repository: String,
+    #[arg(long)]
+    rev: String,
+    /// Public summary of the fix, included in signed audit evidence.
+    #[arg(long)]
+    note: String,
+    #[arg(long)]
+    audit_agent: Option<String>,
+    #[arg(long)]
+    audit_model: Option<String>,
+    #[command(flatten)]
+    build_execution: BuildExecutionArgs,
+}
+
+#[derive(Args)]
+struct RepairPublishArgs {
+    session: String,
+    /// Stable Hashtree publication name for this package's repaired versions.
+    #[arg(long)]
+    name: String,
+}
+
+#[derive(Args)]
+struct RepairFixShareArgs {
+    /// Branch name to commit the fix onto inside the repair checkout.
+    #[arg(long)]
+    branch: Option<String>,
+    /// Push the committed fork to a public Hashtree URL (htree://npub1.../<repo>) or repo name under your htree user.
+    #[arg(long, value_name = "URL_OR_REPO")]
+    push_htree: Option<String>,
+    /// Open a NIP-34 pull request against an htree:// upstream after pushing the fork.
+    #[arg(long, requires = "push_htree")]
+    open_pr: bool,
+    /// Install the locally built, re-audited package after the build succeeds.
+    #[arg(long)]
+    install: bool,
+    /// Publish the repaired package under your key using this stable Hashtree name (requires --push-htree).
+    #[arg(long, requires = "push_htree")]
+    publish: Option<String>,
+}
+
+#[derive(Args)]
+struct RepairFixArgs {
+    session: String,
+    /// Coding agent that edits the prepared checkout (codex or claude).
+    #[arg(long)]
+    agent: Option<String>,
+    #[arg(long)]
+    model: Option<String>,
+    /// Public summary override for the fix (defaults to the agent's summary).
+    #[arg(long)]
+    note: Option<String>,
+    /// Independent reviewer for the fresh post-repair audit (codex, claude, or manual).
+    #[arg(long)]
+    audit_agent: Option<String>,
+    #[arg(long)]
+    audit_model: Option<String>,
+    /// Allow attempting repair even when the prior audit marked the package malicious or unrepairable.
+    #[arg(long)]
+    force: bool,
+    #[command(flatten)]
+    share: RepairFixShareArgs,
+    #[command(flatten)]
+    build_execution: BuildExecutionArgs,
 }
 
 #[derive(Subcommand)]
 enum RepairAction {
     /// Preserve a failed report and create an editable checkout. Does not run package code.
-    Prepare {
-        /// Retained audit directory or audit-failure.json printed by a failed audit.
-        failed: PathBuf,
-    },
+    Prepare(RepairPrepareArgs),
     /// Run a coding agent on a prepared repair checkout, commit, re-audit, and build locally.
-    Fix {
-        session: String,
-        /// Coding agent that edits the prepared checkout (codex or claude).
-        #[arg(long)]
-        agent: Option<String>,
-        #[arg(long)]
-        model: Option<String>,
-        /// Public summary override for the fix (defaults to the agent's summary).
-        #[arg(long)]
-        note: Option<String>,
-        /// Branch name to commit the fix onto inside the repair checkout.
-        #[arg(long)]
-        branch: Option<String>,
-        /// Push the committed fork to a public Hashtree URL (htree://npub1.../<repo>) or repo name under your htree user.
-        #[arg(long, value_name = "URL_OR_REPO")]
-        push_htree: Option<String>,
-        /// Open a NIP-34 pull request against an htree:// upstream after pushing the fork.
-        #[arg(long, requires = "push_htree")]
-        open_pr: bool,
-        /// Independent reviewer for the fresh post-repair audit (codex, claude, or manual).
-        #[arg(long)]
-        audit_agent: Option<String>,
-        #[arg(long)]
-        audit_model: Option<String>,
-        /// Allow attempting repair even when the prior audit marked the package malicious or unrepairable.
-        #[arg(long)]
-        force: bool,
-        /// Install the locally built, re-audited package after the build succeeds.
-        #[arg(long)]
-        install: bool,
-        /// Publish the repaired package under your key using this stable Hashtree name (requires --push-htree).
-        #[arg(long, requires = "push_htree")]
-        publish: Option<String>,
-        #[command(flatten)]
-        build_execution: BuildExecutionArgs,
-    },
+    Fix(Box<RepairFixArgs>),
     /// Review a new pinned fork and build a locally signed package without installing.
-    Build {
-        session: String,
-        /// Fork Git URL. Use a public https:// or htree:// URL before publication.
-        #[arg(long)]
-        repository: String,
-        #[arg(long)]
-        rev: String,
-        /// Public summary of the fix, included in signed audit evidence.
-        #[arg(long)]
-        note: String,
-        #[arg(long)]
-        audit_agent: Option<String>,
-        #[arg(long)]
-        audit_model: Option<String>,
-        #[command(flatten)]
-        build_execution: BuildExecutionArgs,
-    },
+    Build(Box<RepairBuildArgs>),
     /// Share the latest successfully reviewed repair and its audit under your key.
-    Publish {
-        session: String,
-        /// Stable Hashtree publication name for this package's repaired versions.
-        #[arg(long)]
-        name: String,
-    },
+    Publish(RepairPublishArgs),
 }
 
 #[derive(Args, Default)]
@@ -593,7 +623,7 @@ enum Command {
     /// Prepare an external audit, complete it, or configure audit defaults.
     Audit {
         #[command(subcommand)]
-        action: AuditAction,
+        action: Box<AuditAction>,
     },
     /// Show, replace, or disable the local social-graph starting point.
     StartingPoint(StartingPointArgs),
@@ -694,9 +724,10 @@ impl Command {
             Self::Update(args) => args.json,
             Self::List(args) => args.json,
             Self::Attest(args) | Self::Warn(args) => args.json,
-            Self::Audit {
-                action: AuditAction::Check { json, .. },
-            } => *json,
+            Self::Audit { action } => match action.as_ref() {
+                AuditAction::Check(args) => args.json,
+                _ => false,
+            },
             _ => false,
         }
     }
@@ -3271,7 +3302,7 @@ fn dispatch_command<'a>(
 ) -> BoxFuture<'a, Result<u8>> {
     match command {
         Command::Audit { action } => Box::pin(async move {
-            cli_audit::run(home, config, trust, installation, action, non_interactive).await?;
+            cli_audit::run(home, config, trust, installation, *action, non_interactive).await?;
             Ok(0)
         }),
         Command::Target | Command::Gui | Command::Artwork(_) | Command::Init(_) => {

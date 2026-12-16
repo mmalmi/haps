@@ -1,7 +1,30 @@
 //! Installation runs behind a boxed boundary to bound the command dispatch stack.
 use crate::*;
 
-pub(super) async fn install(
+pub(super) fn install<'a>(
+    home: &'a Path,
+    config: &'a mut Config,
+    trust: &'a mut Trust,
+    installation: &'a Installation,
+    progress: &'a haps::progress::Progress,
+    args: InstallArgs,
+    non_interactive: bool,
+) -> BoxFuture<'a, Result<()>> {
+    Box::pin(async move {
+        install_inner(
+            home,
+            config,
+            trust,
+            installation,
+            progress,
+            args,
+            non_interactive,
+        )
+        .await
+    })
+}
+
+async fn install_inner(
     home: &Path,
     config: &mut Config,
     trust: &mut Trust,

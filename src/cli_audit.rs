@@ -118,7 +118,35 @@ pub(super) async fn offer_warning_finding(
 
 /// Interactive disposition-aware triage after an audit fails.
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn handle_failure(
+pub(super) fn handle_failure<'a>(
+    home: &'a Path,
+    config: &'a mut Config,
+    trust: &'a mut Trust,
+    release: &'a Release,
+    error: &'a anyhow::Error,
+    review_args: &'a AuditReviewArgs,
+    minimum: usize,
+    interactive: bool,
+    allow_repair: bool,
+) -> BoxFuture<'a, Result<FailureResolution>> {
+    Box::pin(async move {
+        handle_failure_inner(
+            home,
+            config,
+            trust,
+            release,
+            error,
+            review_args,
+            minimum,
+            interactive,
+            allow_repair,
+        )
+        .await
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn handle_failure_inner(
     home: &Path,
     config: &mut Config,
     trust: &mut Trust,
@@ -215,7 +243,20 @@ pub(super) async fn handle_failure(
     }
 }
 
-pub(super) async fn run(
+pub(super) fn run<'a>(
+    home: &'a Path,
+    config: &'a mut Config,
+    trust: &'a mut Trust,
+    installation: &'a Installation,
+    action: AuditAction,
+    non_interactive: bool,
+) -> BoxFuture<'a, Result<()>> {
+    Box::pin(
+        async move { run_inner(home, config, trust, installation, action, non_interactive).await },
+    )
+}
+
+async fn run_inner(
     home: &Path,
     config: &mut Config,
     trust: &mut Trust,
@@ -224,18 +265,19 @@ pub(super) async fn run(
     non_interactive: bool,
 ) -> Result<()> {
     match action {
-        AuditAction::Check {
-            path,
-            package,
-            recipe,
-            payload,
-            require_match,
-            no_build,
-            audit_agent: requested_agent,
-            audit_model,
-            build_execution,
-            json,
-        } => {
+        AuditAction::Check(args) => {
+            let AuditCheckArgs {
+                path,
+                package,
+                recipe,
+                payload,
+                require_match,
+                no_build,
+                audit_agent: requested_agent,
+                audit_model,
+                build_execution,
+                json,
+            } = *args;
             let interactive = is_interactive(non_interactive || json);
             let agent = audit_agent(
                 requested_agent.as_deref().or(config.audit.agent.as_deref()),
@@ -290,14 +332,21 @@ pub(super) async fn run(
             }
         }
         AuditAction::Repair { action } => {
-            crate::cli_repair::run(home, config, trust, installation, action, non_interactive)
-                .await?;
+            Box::pin(crate::cli_repair::run(
+                home,
+                config,
+                trust,
+                installation,
+                *action,
+                non_interactive,
+            ))
+            .await?;
         }
-        AuditAction::Settings {
+        AuditAction::Settings(AuditSettingsArgs {
             agent,
             model,
             publish,
-        } => {
+        }) => {
             if let Some(agent) = agent {
                 config.audit.agent = Some(audit_agent(Some(&agent), false)?);
             }
@@ -317,7 +366,7 @@ pub(super) async fn run(
             save_config(home, config)?;
             println!("{}", serde_json::to_string_pretty(&config.audit)?);
         }
-        AuditAction::Prepare { package, version } => {
+        AuditAction::Prepare(AuditPrepareArgs { package, version }) => {
             let package = resolve_package(config, &package)?;
             let choices =
                 candidates_for_version(home, config, &package, version.as_ref(), target(), None)
@@ -360,14 +409,15 @@ pub(super) async fn run(
                 candidate.release.data.package.version
             );
         }
-        AuditAction::Finish {
-            session,
-            note,
-            reviewer,
-            model,
-            publish,
-            build_execution,
-        } => {
+        AuditAction::Finish(args) => {
+            let AuditFinishArgs {
+                session,
+                note,
+                reviewer,
+                model,
+                publish,
+                build_execution,
+            } = *args;
             let interactive = is_interactive(non_interactive);
             let reviewer = haps::audit::Reviewer {
                 agent: reviewer,

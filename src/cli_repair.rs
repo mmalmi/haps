@@ -233,7 +233,31 @@ fn pr_details(session: &Session, summary: &str) -> Result<(String, String)> {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn interactive_repair(
+pub(super) fn interactive_repair<'a>(
+    home: &'a Path,
+    config: &'a mut Config,
+    trust: &'a mut Trust,
+    release: &'a Release,
+    report_path: &'a Path,
+    review_args: &'a AuditReviewArgs,
+    non_interactive: bool,
+) -> BoxFuture<'a, Result<Option<Candidate>>> {
+    Box::pin(async move {
+        interactive_repair_inner(
+            home,
+            config,
+            trust,
+            release,
+            report_path,
+            review_args,
+            non_interactive,
+        )
+        .await
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn interactive_repair_inner(
     home: &Path,
     config: &mut Config,
     trust: &mut Trust,
@@ -416,7 +440,20 @@ pub(super) async fn interactive_repair(
     Ok(install_now.then_some(candidate))
 }
 
-pub(super) async fn run(
+pub(super) fn run<'a>(
+    home: &'a Path,
+    config: &'a mut Config,
+    trust: &'a mut Trust,
+    installation: &'a Installation,
+    action: RepairAction,
+    non_interactive: bool,
+) -> BoxFuture<'a, Result<()>> {
+    Box::pin(
+        async move { run_inner(home, config, trust, installation, action, non_interactive).await },
+    )
+}
+
+async fn run_inner(
     home: &Path,
     config: &mut Config,
     trust: &mut Trust,
@@ -425,7 +462,7 @@ pub(super) async fn run(
     non_interactive: bool,
 ) -> Result<()> {
     match action {
-        RepairAction::Prepare { failed } => {
+        RepairAction::Prepare(RepairPrepareArgs { failed }) => {
             let directory = repair::prepare(home, &failed)?;
             let session = directory
                 .file_name()
@@ -451,21 +488,25 @@ pub(super) async fn run(
                 "Then run: haps audit repair build {session} --repository FORK_URL --rev FULL_COMMIT --note \"What was fixed\" --audit-agent codex"
             );
         }
-        RepairAction::Fix {
-            session: session_name,
-            agent,
-            model,
-            note,
-            branch,
-            push_htree,
-            open_pr,
-            audit_agent,
-            audit_model,
-            force,
-            install,
-            publish,
-            build_execution,
-        } => {
+        RepairAction::Fix(args) => {
+            let RepairFixArgs {
+                session: session_name,
+                agent,
+                model,
+                note,
+                audit_agent,
+                audit_model,
+                force,
+                share:
+                    RepairFixShareArgs {
+                        branch,
+                        push_htree,
+                        open_pr,
+                        install,
+                        publish,
+                    },
+                build_execution,
+            } = *args;
             let interactive = is_interactive(non_interactive);
             let session = Session::load(home, &session_name)?;
             let _guard = lock(&session.directory.join("repair.lock"))?;
@@ -625,15 +666,16 @@ pub(super) async fn run(
                 );
             }
         }
-        RepairAction::Build {
-            session,
-            repository,
-            rev,
-            note,
-            audit_agent,
-            audit_model,
-            build_execution,
-        } => {
+        RepairAction::Build(args) => {
+            let RepairBuildArgs {
+                session,
+                repository,
+                rev,
+                note,
+                audit_agent,
+                audit_model,
+                build_execution,
+            } = *args;
             let session = Session::load(home, &session)?;
             let _guard = lock(&session.directory.join("repair.lock"))?;
             let candidate = build_fork(
@@ -673,7 +715,7 @@ pub(super) async fn run(
                 "Publish explicitly: haps audit repair publish {name} --name YOUR_PUBLICATION_NAME"
             );
         }
-        RepairAction::Publish { session, name } => {
+        RepairAction::Publish(RepairPublishArgs { session, name }) => {
             let session = Session::load(home, &session)?;
             let _guard = lock(&session.directory.join("repair.lock"))?;
             publish_session_locked(home, config, trust, &session, &name).await?;
