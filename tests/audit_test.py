@@ -88,10 +88,10 @@ if 'AUDIT FAILURE CONTEXT:' in prompt:
         build_py = pathlib.Path('build.py')
         if build_py.is_file():
             build_py.write_text(build_py.read_text() + '# repaired\\n')
-    out.write_text(json.dumps({
+    payload = {
         'status': status,
         'summary': os.environ.get('REPAIR_SUMMARY', 'Pinned download and fixed build script.'),
-    }))
+    }
 else:
     assert 'UNTRUSTED SNAPSHOT' in prompt
     assert '--sandbox' in sys.argv and 'read-only' in sys.argv
@@ -105,7 +105,7 @@ else:
     payload = {'verdict': verdict, 'note': 'Reviewed the fixture source and build recipe.'}
     if os.environ.get('AUDIT_DISPOSITION') and not (is_repair_review and verdict == 'pass'):
         payload['disposition'] = os.environ['AUDIT_DISPOSITION']
-    out.write_text(json.dumps(payload))
+out.write_text(json.dumps(payload))
 ''')
         agent.chmod(0o755)
         self.env = dict(os.environ, HAPS_NO_DEFAULTS='true', HAPS_NON_INTERACTIVE='true',
@@ -567,7 +567,7 @@ else:
         gate = self.root / 'continue-review'
         agent = self.bin / 'codex'
         agent.write_text(agent.read_text().replace('out.write_text(json.dumps(payload))',
-            f'import time\n    while not pathlib.Path({str(gate)!r}).exists(): time.sleep(0.02)\n    out.write_text(json.dumps(payload))'))
+            f'import time\nwhile not pathlib.Path({str(gate)!r}).exists(): time.sleep(0.02)\nout.write_text(json.dumps(payload))'))
         term = self.terminal('install', self.package, '--audit-agent', 'codex', '--publish-audit', 'false')
         term.read_until(b'Reviewing source with codex', timeout=30)
         start = term.output.index(b'Reviewing source with codex')

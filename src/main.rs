@@ -2870,7 +2870,13 @@ async fn run_update(
         installation.adopt_installer(&identity, installer)?;
     }
     progress.clear();
-    print_installed(installation, &candidate.release, trust, &config.aliases, json)
+    print_installed(
+        installation,
+        &candidate.release,
+        trust,
+        &config.aliases,
+        json,
+    )
 }
 
 async fn run_rollback(

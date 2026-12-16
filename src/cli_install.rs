@@ -103,13 +103,7 @@ pub(super) async fn install(
         && !allow_unaudited
         && !enough
         && trust.source_build_reviews(&candidate.release).len() >= require_attestations;
-    if !from_source
-        && !requested
-        && !reuse_review
-        && !allow_unaudited
-        && interactive
-        && !enough
-    {
+    if !from_source && !requested && !reuse_review && !allow_unaudited && interactive && !enough {
         trust.authorize_with_policy(
             &candidate.release,
             allow_untrusted || package.contains('/'),

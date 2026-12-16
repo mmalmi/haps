@@ -153,9 +153,8 @@ async fn publish_session_locked(
     safe_name(name)?;
     let ready: Option<Ready> = read_json(&session.directory.join("ready.json"))
         .context("no completed repair build; run haps audit repair build first")?;
-    let ready = ready.context(
-        "latest repair attempt did not complete; review and rebuild before publishing",
-    )?;
+    let ready = ready
+        .context("latest repair attempt did not complete; review and rebuild before publishing")?;
     repair::session_name(&ready.attempt)?;
     let path = session
         .directory
@@ -278,7 +277,10 @@ pub(super) async fn interactive_repair(
         .default(false)
         .interact()?
     {
-        eprintln!("Repair agent skipped. Prepared checkout kept at {}", session.repo_dir().display());
+        eprintln!(
+            "Repair agent skipped. Prepared checkout kept at {}",
+            session.repo_dir().display()
+        );
         return Ok(None);
     }
     let model = review_args
@@ -326,7 +328,10 @@ pub(super) async fn interactive_repair(
         .default(false)
         .interact()?
     {
-        eprintln!("Repair not committed. Inspect or edit {}", session.repo_dir().display());
+        eprintln!(
+            "Repair not committed. Inspect or edit {}",
+            session.repo_dir().display()
+        );
         return Ok(None);
     }
     let branch = default_repair_branch(&session_name);
@@ -595,7 +600,13 @@ pub(super) async fn run(
                     false,
                 )
                 .await?;
-                print_installed(installation, &candidate.release, trust, &config.aliases, false)?;
+                print_installed(
+                    installation,
+                    &candidate.release,
+                    trust,
+                    &config.aliases,
+                    false,
+                )?;
             } else {
                 println!(
                     "Install locally: haps install {} --version {}",

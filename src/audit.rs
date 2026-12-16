@@ -383,7 +383,10 @@ pub fn repair_with_agent(
     let result: AgentRepairResult = serde_json::from_slice(&output.stdout)
         .context("repair agent returned an invalid report")?;
     ensure!(
-        matches!(result.status.as_str(), "fixed" | "unrepairable" | "malicious"),
+        matches!(
+            result.status.as_str(),
+            "fixed" | "unrepairable" | "malicious"
+        ),
         "invalid repair agent status"
     );
     ensure!(

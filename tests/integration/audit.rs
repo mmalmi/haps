@@ -320,9 +320,13 @@ fn terminal_audit_summary_is_short_without_losing_retained_findings() {
     let keys = Keys::generate();
     use nostr::nips::nip19::ToBech32;
     let npub = keys.public_key().to_bech32().unwrap();
-    assert!(haps::audit::repair::validate_public_htree_url(&format!("htree://{npub}/demo")).is_ok());
+    assert!(
+        haps::audit::repair::validate_public_htree_url(&format!("htree://{npub}/demo")).is_ok()
+    );
     assert!(haps::audit::repair::validate_public_htree_url("htree://self/demo").is_err());
-    assert!(haps::audit::repair::validate_public_htree_url("https://example.invalid/demo").is_err());
+    assert!(
+        haps::audit::repair::validate_public_htree_url("https://example.invalid/demo").is_err()
+    );
 
     assert_eq!(
         haps::audit::summary("Short finding.\nOne limitation."),

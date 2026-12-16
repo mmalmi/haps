@@ -91,7 +91,11 @@ impl Session {
         if !current.pre.is_empty() {
             semver::Version::new(current.major, current.minor, current.patch)
         } else {
-            semver::Version::new(current.major, current.minor, current.patch.saturating_add(1))
+            semver::Version::new(
+                current.major,
+                current.minor,
+                current.patch.saturating_add(1),
+            )
         }
     }
 
@@ -429,12 +433,15 @@ pub fn require_shareable(release: &Release) -> Result<()> {
 pub fn validate_public_htree_url(url: &str) -> Result<()> {
     let parsed = reqwest::Url::parse(url).context("invalid Hashtree URL")?;
     ensure!(parsed.scheme() == "htree", "expected an htree:// URL");
-    let host = parsed.host_str().context("Hashtree URL is missing npub host")?;
+    let host = parsed
+        .host_str()
+        .context("Hashtree URL is missing npub host")?;
     ensure!(
         !host.eq_ignore_ascii_case("self"),
         "use an explicit htree://npub1.../<repo> URL instead of htree://self/"
     );
-    nostr::PublicKey::parse(host).context("Hashtree URL host must be a valid npub or public key")?;
+    nostr::PublicKey::parse(host)
+        .context("Hashtree URL host must be a valid npub or public key")?;
     ensure!(
         !parsed.path().trim_matches('/').is_empty(),
         "Hashtree URL is missing repository name"
