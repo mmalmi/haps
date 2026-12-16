@@ -229,7 +229,13 @@ pub(super) async fn install(
     )
     .await?;
     progress.clear();
-    print_installed(&candidate.release, trust, &config.aliases, json)?;
+    print_installed(
+        installation,
+        &candidate.release,
+        trust,
+        &config.aliases,
+        json,
+    )?;
     Ok(())
 }
 

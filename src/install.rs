@@ -248,6 +248,9 @@ impl Installation {
             .join(&release.data.package.name)
             .join(release.event.id.to_hex())
     }
+    pub fn release_dir(&self, release: &Release) -> PathBuf {
+        self.version_dir(release)
+    }
     fn find<'a>(
         receipts: &'a BTreeMap<String, Receipt>,
         name: &str,

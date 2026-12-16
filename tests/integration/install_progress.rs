@@ -217,6 +217,9 @@ async fn install_reports_waits_and_verified_download_before_completion() -> anyh
     resume.send(())?;
     let result: serde_json::Value = serde_json::from_str(&json.finish())?;
     assert_eq!(result["status"], "installed");
+    let install_dir = std::path::PathBuf::from(result["install_dir"].as_str().expect("install_dir"));
+    assert!(install_dir.is_dir(), "missing {}", install_dir.display());
+    assert!(result["command_paths"].is_object());
     assert!(json.stderr.is_empty(), "{}", json.stderr);
 
     let mut current = Running::start(&home, &["update", "hello"]);

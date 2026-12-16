@@ -2116,15 +2116,36 @@ async fn install_authorized_candidate(
 }
 
 fn print_installed(
+    installation: &Installation,
     release: &Release,
     trust: &Trust,
     aliases: &BTreeMap<String, String>,
     json: bool,
 ) -> Result<()> {
     if json {
+        let install_dir = installation.release_dir(release);
+        let app_path = release
+            .data
+            .package
+            .app
+            .as_deref()
+            .and_then(|rel| safe_path(rel).ok())
+            .map(|rel| install_dir.join(rel));
+        let mut command_paths = BTreeMap::new();
+        for (name, rel) in &release.data.package.commands {
+            if let Ok(rel) = safe_path(rel) {
+                command_paths.insert(name.clone(), install_dir.join(rel));
+            }
+        }
         println!(
             "{}",
-            serde_json::json!({"status": "installed", "release": release_json(release, trust, aliases)})
+            serde_json::json!({
+                "status": "installed",
+                "release": release_json(release, trust, aliases),
+                "install_dir": install_dir,
+                "app_path": app_path,
+                "command_paths": command_paths,
+            })
         );
     } else {
         println!(
@@ -2732,7 +2753,7 @@ async fn run_update(
         installation.adopt_installer(&identity, installer)?;
     }
     progress.clear();
-    print_installed(&candidate.release, trust, &config.aliases, json)
+    print_installed(installation, &candidate.release, trust, &config.aliases, json)
 }
 
 async fn run_rollback(
