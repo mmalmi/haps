@@ -110,6 +110,36 @@ struct AuditReviewArgs {
 
 #[derive(Subcommand)]
 enum AuditAction {
+    /// Self-audit a local Git checkout before releasing so consumer audits pass.
+    Check {
+        /// Local Git repository path to check (defaults to current directory).
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        /// Select an additional package declared in the project manifest.
+        #[arg(long)]
+        package: Option<String>,
+        /// Manifest path inside the repository (defaults to haps.toml, then haps-build.toml).
+        #[arg(long)]
+        recipe: Option<String>,
+        /// Compare the rebuilt output against this staged payload directory.
+        #[arg(long)]
+        payload: Option<PathBuf>,
+        /// Fail if --payload differs from the rebuilt output.
+        #[arg(long, requires = "payload")]
+        require_match: bool,
+        /// Run only the source review without executing the build recipe.
+        #[arg(long, conflicts_with = "payload")]
+        no_build: bool,
+        #[arg(long)]
+        audit_agent: Option<String>,
+        #[arg(long)]
+        audit_model: Option<String>,
+        #[command(flatten)]
+        build_execution: BuildExecutionArgs,
+        /// Emit JSON and never prompt.
+        #[arg(long)]
+        json: bool,
+    },
     /// Optionally repair a failed audit, review the fork, and publish under your own key.
     Repair {
         #[command(subcommand)]
@@ -154,6 +184,43 @@ enum RepairAction {
     Prepare {
         /// Retained audit directory or audit-failure.json printed by a failed audit.
         failed: PathBuf,
+    },
+    /// Run a coding agent on a prepared repair checkout, commit, re-audit, and build locally.
+    Fix {
+        session: String,
+        /// Coding agent that edits the prepared checkout (codex or claude).
+        #[arg(long)]
+        agent: Option<String>,
+        #[arg(long)]
+        model: Option<String>,
+        /// Public summary override for the fix (defaults to the agent's summary).
+        #[arg(long)]
+        note: Option<String>,
+        /// Branch name to commit the fix onto inside the repair checkout.
+        #[arg(long)]
+        branch: Option<String>,
+        /// Push the committed fork to a public Hashtree URL (htree://npub1.../<repo>) or repo name under your htree user.
+        #[arg(long, value_name = "URL_OR_REPO")]
+        push_htree: Option<String>,
+        /// Open a NIP-34 pull request against an htree:// upstream after pushing the fork.
+        #[arg(long, requires = "push_htree")]
+        open_pr: bool,
+        /// Independent reviewer for the fresh post-repair audit (codex, claude, or manual).
+        #[arg(long)]
+        audit_agent: Option<String>,
+        #[arg(long)]
+        audit_model: Option<String>,
+        /// Allow attempting repair even when the prior audit marked the package malicious or unrepairable.
+        #[arg(long)]
+        force: bool,
+        /// Install the locally built, re-audited package after the build succeeds.
+        #[arg(long)]
+        install: bool,
+        /// Publish the repaired package under your key using this stable Hashtree name (requires --push-htree).
+        #[arg(long, requires = "push_htree")]
+        publish: Option<String>,
+        #[command(flatten)]
+        build_execution: BuildExecutionArgs,
     },
     /// Review a new pinned fork and build a locally signed package without installing.
     Build {
@@ -627,6 +694,9 @@ impl Command {
             Self::Update(args) => args.json,
             Self::List(args) => args.json,
             Self::Attest(args) | Self::Warn(args) => args.json,
+            Self::Audit {
+                action: AuditAction::Check { json, .. },
+            } => *json,
             _ => false,
         }
     }
@@ -1136,12 +1206,12 @@ async fn ensure_audited(
     trust: &mut Trust,
     candidate: &Candidate,
     options: AuditOptions<'_>,
-) -> Result<()> {
+) -> Result<bool> {
     let release = &candidate.release;
     trust.authorize_with_policy(release, options.allow_untrusted, 0, options.allow_warnings)?;
     if options.allow_unaudited {
         eprintln!("Warning: bypassing the audit requirement for this operation only.");
-        return Ok(());
+        return Ok(true);
     }
     let enough = trust.audits(release).len() >= options.minimum.max(1);
     let requested = options.requested
@@ -1152,29 +1222,53 @@ async fn ensure_audited(
         "--publish-audit requires --audit or --audit-agent"
     );
     if enough && !requested {
-        return Ok(());
-    }
-    if release.data.package.source.is_none() {
-        ensure!(
-            !requested,
-            "Audit and install requires pinned source. A completed manual audit can be recorded with its provenance"
-        );
-        return trust.authorize_install(release, options.allow_untrusted, options.minimum, options.allow_warnings)
-            .context("Audit and install requires pinned source. A completed manual audit can be recorded with its provenance");
+        return Ok(false);
     }
     let interactive = is_interactive(options.non_interactive);
-    if !requested
-        && (!interactive
-            || !dialoguer::Confirm::new()
-                .with_prompt("This release needs an audit. Audit and install?")
-                .default(false)
-                .interact()?)
-    {
-        return trust.authorize_install(
-            release,
-            options.allow_untrusted,
-            options.minimum,
-            options.allow_warnings,
+    if !requested {
+        if interactive {
+            match cli_audit::prompt_unaudited(release, &config.aliases, options.minimum.max(1))? {
+                cli_audit::UnauditedAction::Cancel => {
+                    return trust
+                        .authorize_install(
+                            release,
+                            options.allow_untrusted,
+                            options.minimum,
+                            options.allow_warnings,
+                        )
+                        .map(|()| false);
+                }
+                cli_audit::UnauditedAction::InstallUnaudited => {
+                    eprintln!("Warning: bypassing the audit requirement for this operation only.");
+                    return Ok(true);
+                }
+                cli_audit::UnauditedAction::Audit => {}
+            }
+        } else {
+            if release.data.package.source.is_none() {
+                return trust
+                    .authorize_install(
+                        release,
+                        options.allow_untrusted,
+                        options.minimum,
+                        options.allow_warnings,
+                    )
+                    .context("Audit and install requires pinned source. A completed manual audit can be recorded with its provenance")
+                    .map(|()| false);
+            }
+            return trust
+                .authorize_install(
+                    release,
+                    options.allow_untrusted,
+                    options.minimum,
+                    options.allow_warnings,
+                )
+                .map(|()| false);
+        }
+    }
+    if release.data.package.source.is_none() {
+        anyhow::bail!(
+            "Audit and install requires pinned source. A completed manual audit can be recorded with its provenance"
         );
     }
     let agent = audit_agent(
@@ -1215,10 +1309,28 @@ async fn ensure_audited(
     let (evidence, note) = match result {
         Ok(report) => report,
         Err(error) => {
-            if let Err(publication_error) =
-                cli_audit::offer_warning(home, config, trust, release, &error, interactive).await
+            match cli_audit::handle_failure(
+                home,
+                config,
+                trust,
+                release,
+                &error,
+                options.review,
+                options.minimum.max(1),
+                interactive,
+                false,
+            )
+            .await
             {
-                eprintln!("Warning publication did not complete: {publication_error:#}");
+                Ok(cli_audit::FailureResolution::InstallUnaudited) => {
+                    eprintln!("Warning: bypassing the audit requirement for this operation only.");
+                    return Ok(true);
+                }
+                Ok(cli_audit::FailureResolution::Abort)
+                | Ok(cli_audit::FailureResolution::Repaired(_)) => {}
+                Err(handling_error) => {
+                    eprintln!("Audit failure action did not complete: {handling_error:#}");
+                }
             }
             return Err(error);
         }
@@ -1238,7 +1350,8 @@ async fn ensure_audited(
         options.allow_untrusted,
         options.minimum,
         options.allow_warnings,
-    )
+    )?;
+    Ok(false)
 }
 
 fn load_comments(home: &Path) -> Result<Comments> {
@@ -2734,7 +2847,11 @@ async fn run_update(
         allow_unaudited,
         minimum: minimum_attestations,
     };
-    ensure_audited(home, config, trust, &candidate, options).await?;
+    let allow_unaudited = ensure_audited(home, config, trust, &candidate, options).await?;
+    let options = AuditOptions {
+        allow_unaudited,
+        ..options
+    };
     install_authorized_candidate(
         home,
         config,
@@ -3148,7 +3265,7 @@ fn dispatch_command<'a>(
 ) -> BoxFuture<'a, Result<u8>> {
     match command {
         Command::Audit { action } => Box::pin(async move {
-            cli_audit::run(home, config, trust, action, non_interactive).await?;
+            cli_audit::run(home, config, trust, installation, action, non_interactive).await?;
             Ok(0)
         }),
         Command::Target | Command::Gui | Command::Artwork(_) | Command::Init(_) => {

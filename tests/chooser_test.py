@@ -225,6 +225,8 @@ class ChooserTest(unittest.TestCase):
         term = self.terminal('install', 'hello')
         term.read_until(b'No trusted attestations')
         term.send(b'\x1b[B\r')
+        term.read_until(b'Install without audit')
+        term.send(b'\r')
         code, output = term.finish()
         self.assertNotEqual(code, 0, output)
         self.assertIn('audit(s)', output)

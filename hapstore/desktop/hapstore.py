@@ -631,12 +631,15 @@ class Hapstore:
         self.style = ttk.Style(root)
         background = self.style.lookup('TFrame', 'background') or root.cget('bg')
         dark = sum(root.winfo_rgb(background)) / 3 < 32768
-        keys = ('bg', 'rail', 'surface', 'line', 'text', 'muted', 'accent', 'select', 'button', 'button_text')
+        keys = ('bg', 'rail', 'surface', 'line', 'text', 'muted', 'accent', 'select', 'button', 'button_text',
+                'warning_bg', 'warning_fg', 'danger_bg', 'danger_fg')
         self.colors = dict(zip(keys, (
             ('#171619', '#211e23', '#262328', '#373239', '#faf4fa', '#c4b8c5',
-             '#edb4dc', '#392d37', '#e7a0d4', '#271527') if dark else
+             '#edb4dc', '#392d37', '#e7a0d4', '#271527',
+             '#3b2d18', '#f5c26b', '#3c1f24', '#ff7b72') if dark else
             ('#fcfafc', '#f3eff4', '#f1ecf2', '#ded7df', '#282129', '#695b6b',
-             '#82376f', '#f0dfee', '#82376f', '#ffffff'))))
+             '#82376f', '#f0dfee', '#82376f', '#ffffff',
+             '#fff4dc', '#7a4b00', '#fdeceb', '#9e1c23'))))
         c = self.colors
         self.family = tkfont.nametofont('TkDefaultFont').actual('family')
         self.fonts = {name: tkfont.Font(root, family=self.family, size=-size, weight=weight)
@@ -661,6 +664,8 @@ class Hapstore:
                        foreground=[('selected', c['accent'])])
         self.style.configure('TEntry', fieldbackground=c['surface'], foreground=c['text'],
                              insertcolor=c['text'], bordercolor=c['line'], padding=(8, 8))
+        self.style.configure('TCheckbutton', background=c['bg'], foreground=c['text'])
+        self.style.map('TCheckbutton', background=[('active', c['bg'])], foreground=[('disabled', c['muted'])])
         self.style.configure('Vertical.TScrollbar', troughcolor=c['bg'], background=c['line'],
                              bordercolor=c['bg'], arrowcolor=c['muted'], arrowsize=11)
 
@@ -1443,11 +1448,25 @@ class Hapstore:
         if not row or self.busy or self.dialog is not None:
             return
         current = row
+        check = self.checks.get(current['identity'], {}) if action == 'Update' else {}
         if action == 'Update':
-            row = self.checks[current['identity']]['release']
+            row = check['release']
+        minimum_attestations = max(1, int(check.get('minimum_attestations', 1))) if action == 'Update' else 1
+        has_warnings = bool(row.get('warnings'))
+        is_muted = bool(row.get('muted'))
+        has_audits = len(row.get('audits') or []) >= minimum_attestations
+        can_skip_audit = (
+            action in ('Install', 'Update')
+            and not has_audits
+            and not has_warnings
+            and not is_muted
+            and minimum_attestations == 1
+        )
+        c = self.colors
         dialog = self.dialog = tk.Toplevel(self.root)
         dialog.title(f'{action} app')
         dialog.transient(self.root)
+        dialog.configure(background=c['bg'])
         frame = ttk.Frame(dialog, padding=18)
         frame.pack(fill='both', expand=True)
         version = version_name(row)
@@ -1460,15 +1479,51 @@ class Hapstore:
             publisher = publisher_name(row, self.known_profiles.get(row['publisher']))
             values = ['By ' + publisher if publisher else 'Publisher name unavailable', evidence(row)]
         ttk.Label(frame, text='\n'.join(values), wraplength=500, justify='left').pack(anchor='w', pady=12)
+
+        self.unaudited_var = None
+        self.unaudited_check = None
+        if action in ('Install', 'Update'):
+            if is_muted or has_warnings:
+                banner = tk.Frame(frame, bg=c['danger_bg'], padx=12, pady=10)
+                banner.pack(fill='x', pady=(0, 12))
+                note = ('You muted this publisher. Iris App Store blocks muted publishers.'
+                        if is_muted else
+                        'A trusted reviewer warned against this version. Iris App Store does not bypass active warnings.')
+                tk.Label(banner, text=note, wraplength=476, justify='left', anchor='w',
+                         font=self.fonts['small'], bg=c['danger_bg'], fg=c['danger_fg']).pack(anchor='w', fill='x')
+            elif can_skip_audit:
+                banner = tk.Frame(frame, bg=c['warning_bg'], padx=12, pady=10)
+                banner.pack(fill='x', pady=(0, 10))
+                note = 'Warning: No one in your network has audited this version yet. Only continue if you trust this publisher.'
+                tk.Label(banner, text=note, wraplength=476, justify='left', anchor='w',
+                         font=self.fonts['small'], bg=c['warning_bg'], fg=c['warning_fg']).pack(anchor='w', fill='x')
+                self.unaudited_var = tk.BooleanVar(value=False)
+                verb = 'Install' if action == 'Install' else 'Update to'
+                self.unaudited_check = ttk.Checkbutton(
+                    frame,
+                    text=f'{verb} this unaudited version anyway (this time only)',
+                    variable=self.unaudited_var,
+                )
+                self.unaudited_check.pack(anchor='w', pady=(0, 12))
+            elif not has_audits:
+                banner = tk.Frame(frame, bg=c['warning_bg'], padx=12, pady=10)
+                banner.pack(fill='x', pady=(0, 12))
+                note = 'This app requires multiple trusted reviews before updating.'
+                tk.Label(banner, text=note, wraplength=476, justify='left', anchor='w',
+                         font=self.fonts['small'], bg=c['warning_bg'], fg=c['warning_fg']).pack(anchor='w', fill='x')
+
         buttons = ttk.Frame(frame)
         buttons.pack(anchor='e')
 
         def dismiss():
+            self.unaudited_var = None
+            self.unaudited_check = None
             self.dialog = None
             dialog.destroy()
             self.controls()
 
         def apply():
+            skip_audit = bool(can_skip_audit and self.unaudited_var is not None and self.unaudited_var.get())
             dismiss()
             identity = current['identity']
             if action == 'Remove':
@@ -1477,11 +1532,15 @@ class Hapstore:
                 args = ['update', identity, '--if-current', current['release_id'], '--release', row['release_id']]
             else:
                 args = ['install', identity, '--version', row['package']['version'], '--release', row['release_id']]
+            if skip_audit:
+                args.append('--allow-unaudited')
 
             def perform():
                 try:
                     self.haps.run(*args, as_json=action != 'Remove')
-                    return {'Remove': 'Removed', 'Update': 'Updated', 'Install': 'Installed'}[action] + ' ' + self.row_app_name(row) + '.'
+                    verb = {'Remove': 'Removed', 'Update': 'Updated', 'Install': 'Installed'}[action]
+                    suffix = ' (unaudited).' if skip_audit else '.'
+                    return f'{verb} {self.row_app_name(row)}{suffix}'
                 except (OSError, ValueError, RuntimeError) as error:
                     return problem(error)
             self.checks.pop(identity, None)
@@ -1490,8 +1549,20 @@ class Hapstore:
 
         self.cancel_button = ttk.Button(buttons, text='Cancel', command=dismiss)
         self.cancel_button.pack(side='left', padx=4)
-        self.apply_button = ttk.Button(buttons, text=action, command=apply)
+        apply_label = f'{action} unaudited' if can_skip_audit else action
+        self.apply_button = ttk.Button(buttons, text=apply_label, command=apply)
         self.apply_button.pack(side='left')
+
+        def sync_apply_button():
+            if can_skip_audit:
+                enabled = bool(self.unaudited_var is not None and self.unaudited_var.get())
+                self.apply_button.state(['!disabled' if enabled else 'disabled'])
+
+        if self.unaudited_check is not None:
+            self.unaudited_check.configure(command=sync_apply_button)
+            sync_apply_button()
+        elif action in ('Install', 'Update') and (is_muted or has_warnings or not has_audits):
+            self.apply_button.state(['disabled'])
         dialog.protocol('WM_DELETE_WINDOW', dismiss)
         dialog.bind('<Escape>', lambda _: dismiss())
         dialog.grab_set()

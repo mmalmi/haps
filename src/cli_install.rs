@@ -20,7 +20,7 @@ pub(super) async fn install(
         allow_untrusted,
         allow_warnings,
         require_attestations,
-        allow_unaudited,
+        mut allow_unaudited,
         mut audit,
         audit_review,
         json,
@@ -109,23 +109,33 @@ pub(super) async fn install(
         && !allow_unaudited
         && interactive
         && !enough
-        && candidate.release.data.package.source.is_some()
     {
-        audit = dialoguer::Confirm::new()
-            .with_prompt("This release needs an audit. Audit and install?")
-            .default(false)
-            .interact()?;
-        if !audit {
-            trust.authorize_install(
-                &candidate.release,
-                allow_untrusted || package.contains('/'),
-                require_attestations,
-                allow_warnings,
-            )?;
+        trust.authorize_with_policy(
+            &candidate.release,
+            allow_untrusted || package.contains('/'),
+            0,
+            allow_warnings,
+        )?;
+        match cli_audit::prompt_unaudited(
+            &candidate.release,
+            &config.aliases,
+            require_attestations,
+        )? {
+            cli_audit::UnauditedAction::Audit => audit = true,
+            cli_audit::UnauditedAction::InstallUnaudited => allow_unaudited = true,
+            cli_audit::UnauditedAction::Cancel => {
+                trust.authorize_install(
+                    &candidate.release,
+                    allow_untrusted || package.contains('/'),
+                    require_attestations,
+                    allow_warnings,
+                )?;
+            }
         }
     }
-    let built = candidate.release.data.package.source.is_some()
+    let mut built = candidate.release.data.package.source.is_some()
         && (from_source || requested || audit || reuse_review);
+    let mut repaired_local = false;
     let candidate = if built {
         trust.authorize_with_policy(
             &candidate.release,
@@ -164,26 +174,48 @@ pub(super) async fn install(
         match result {
             Ok(candidate) => candidate,
             Err(error) => {
-                if let Err(publication_error) = cli_audit::offer_warning(
+                match cli_audit::handle_failure(
                     home,
                     config,
                     trust,
                     &candidate.release,
                     &error,
+                    &audit_review,
+                    require_attestations,
                     interactive,
+                    true,
                 )
                 .await
                 {
-                    eprintln!("Warning publication did not complete: {publication_error:#}");
+                    Ok(cli_audit::FailureResolution::Repaired(repaired)) => {
+                        repaired_local = true;
+                        *repaired
+                    }
+                    Ok(cli_audit::FailureResolution::InstallUnaudited) => {
+                        allow_unaudited = true;
+                        built = false;
+                        audit = false;
+                        candidate
+                    }
+                    Ok(cli_audit::FailureResolution::Abort) => return Err(error),
+                    Err(handling_error) => {
+                        eprintln!("Audit failure action did not complete: {handling_error:#}");
+                        return Err(error);
+                    }
                 }
-                return Err(error);
             }
         }
     } else {
         candidate
     };
     let completed_review = AuditReviewArgs::default();
-    ensure_audited(
+    let effective_minimum = if repaired_local {
+        1
+    } else {
+        require_attestations
+    };
+    let effective_allow_untrusted = allow_untrusted || package.contains('/') || repaired_local;
+    let bypassed = ensure_audited(
         home,
         config,
         trust,
@@ -196,13 +228,14 @@ pub(super) async fn install(
                 &audit_review
             },
             non_interactive,
-            allow_untrusted: allow_untrusted || package.contains('/'),
+            allow_untrusted: effective_allow_untrusted,
             allow_warnings,
             allow_unaudited,
-            minimum: require_attestations,
+            minimum: effective_minimum,
         },
     )
     .await?;
+    allow_unaudited |= bypassed;
     install_authorized_candidate(
         home,
         config,
@@ -210,20 +243,24 @@ pub(super) async fn install(
         installation,
         &candidate,
         AuditOptions {
-            requested: audit && !from_source,
-            review: if from_source {
+            requested: audit && !from_source && !repaired_local,
+            review: if from_source || repaired_local {
                 &completed_review
             } else {
                 &audit_review
             },
             non_interactive,
-            allow_untrusted: allow_untrusted || package.contains('/'),
+            allow_untrusted: effective_allow_untrusted,
             allow_warnings,
             allow_unaudited,
-            minimum: require_attestations,
+            minimum: effective_minimum,
         },
         allow_untrusted,
-        &pinned_candidates,
+        if repaired_local {
+            &[]
+        } else {
+            &pinned_candidates
+        },
         None,
         json,
     )

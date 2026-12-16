@@ -249,27 +249,58 @@ def journey(binary, directory, screenshot):
         idle()
         select(first)
         assert app.checks[identity]['release']['release_id'] == second
-        act(app.main_button, True)
-        assert 'trusted review' in app.status.get() and haps.installed()[identity]['release_id'] == first, app.status.get()
-        print('PASS unaudited update rejected with receipt preserved', flush=True)
+        # Unaudited update requires explicit opt-in via checkbox; default state keeps apply disabled.
+        app.main_button.invoke()
+        assert app.dialog is not None
+        check_visible(root)
+        assert app.unaudited_check is not None and not app.unaudited_var.get()
+        assert app.apply_button.instate(['disabled'])
+        app.cancel_button.invoke()
+        assert haps.installed()[identity]['release_id'] == first
+        # Opting in passes --allow-unaudited for this operation only.
+        app.main_button.invoke()
+        assert app.unaudited_check is not None
+        app.unaudited_check.invoke()
+        assert app.unaudited_var.get() and not app.apply_button.instate(['disabled'])
+        app.apply_button.invoke()
+        idle()
+        assert '(unaudited)' in app.status.get() and haps.installed()[identity]['release_id'] == second, app.status.get()
+        print('PASS unaudited update requires explicit opt-in and succeeds when confirmed', flush=True)
 
-        f.audit(second)
+        # Active warning from a trusted reviewer stays blocked with no skip checkbox.
+        warned = f.pack('field-notes', '1.1.5', audit=False)
+        warn_file = directory / 'signed-warning.json'
+        f.cli('auditor', 'warn', warned, '--note', 'Suspicious fixture build', '--out', warn_file, '--json')
+        f.cli('reader', 'import', warn_file)
         app.check_button.invoke()
         idle()
-        select(first)
+        select(second)
+        assert app.checks[identity]['release']['release_id'] == warned
+        app.main_button.invoke()
+        assert app.dialog is not None
+        check_visible(root)
+        assert app.unaudited_check is None and app.apply_button.instate(['disabled'])
+        app.cancel_button.invoke()
+        assert haps.installed()[identity]['release_id'] == second
+        print('PASS active trusted warning blocks GUI update with no unaudited bypass', flush=True)
+
+        third_audited = f.pack('field-notes', '1.2.0')
+        app.check_button.invoke()
+        idle()
+        select(second)
         if screenshot:
             root.after(250, root.quit)
             root.mainloop()
             capture(root, screenshot)
         act(app.main_button, False)
-        assert haps.installed()[identity]['release_id'] == first
-        third = f.pack('field-notes', '1.2.0')
+        assert haps.installed()[identity]['release_id'] == second
+        third = f.pack('field-notes', '1.3.0')
         act(app.main_button, True)
-        assert 'changed since you opened it' in app.status.get() and haps.installed()[identity]['release_id'] == first, app.status.get()
+        assert 'changed since you opened it' in app.status.get() and haps.installed()[identity]['release_id'] == second, app.status.get()
         print('PASS update cancellation and changed-candidate rejection', flush=True)
         app.check_button.invoke()
         idle()
-        select(first)
+        select(second)
         act(app.main_button, True)
         assert haps.installed()[identity]['release_id'] == third
         print('PASS confirmed publisher-preserving update and CLI readback', flush=True)
@@ -284,6 +315,24 @@ def journey(binary, directory, screenshot):
         act(app.remove_button, True)
         assert not haps.installed() and not app.rows
         print('PASS current status, external removal/reinstall refresh, GUI removal and CLI readback', flush=True)
+
+        # Unaudited fresh install from Browse requires explicit warning checkbox opt-in.
+        unofficial = f.pack('trail-log', '0.1.0', audit=False)
+        tab('Browse')
+        app.term.set('trail')
+        app.search_button.invoke()
+        idle()
+        select(unofficial)
+        app.main_button.invoke()
+        assert app.dialog is not None
+        check_visible(root)
+        assert app.unaudited_check is not None and app.apply_button.instate(['disabled'])
+        app.unaudited_check.invoke()
+        assert not app.apply_button.instate(['disabled'])
+        app.apply_button.invoke()
+        idle()
+        assert '(unaudited)' in app.status.get() and (f.publisher + '/trail-log') in haps.installed(), app.status.get()
+        print('PASS unaudited fresh GUI install requires warning opt-in and succeeds when confirmed', flush=True)
     finally:
         if app.dialog:
             app.dialog.destroy()

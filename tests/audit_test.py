@@ -71,17 +71,41 @@ class Audits(unittest.TestCase):
         agent = self.bin / 'codex'
         agent.write_text('#!/usr/bin/env python3\n' + '''import json, os, pathlib, sys
 prompt = sys.stdin.read()
-assert 'UNTRUSTED SNAPSHOT' in prompt
 assert '--ignore-user-config' in sys.argv
-assert '--sandbox' in sys.argv and 'read-only' in sys.argv
-assert 'shell_tool' in sys.argv
-pathlib.Path(os.environ['AGENT_CALLED']).write_text('called')
-if os.environ.get('AGENT_PROMPT'):
-    pathlib.Path(os.environ['AGENT_PROMPT']).write_text(prompt)
 if '--model' in sys.argv:
     print('model: ' + sys.argv[sys.argv.index('--model') + 1], file=sys.stderr)
 out = pathlib.Path(sys.argv[sys.argv.index('--output-last-message') + 1])
-out.write_text(json.dumps({'verdict': os.environ.get('AUDIT_VERDICT', 'pass'), 'note': 'Reviewed the fixture source and build recipe.'}))
+if 'AUDIT FAILURE CONTEXT:' in prompt:
+    assert '--sandbox' in sys.argv and 'workspace-write' in sys.argv
+    if os.environ.get('REPAIR_AGENT_CALLED'):
+        pathlib.Path(os.environ['REPAIR_AGENT_CALLED']).write_text('repaired')
+    status = os.environ.get('REPAIR_STATUS', 'fixed')
+    if status == 'fixed':
+        for name in ('haps.toml', 'haps-build.toml'):
+            path = pathlib.Path(name)
+            if path.is_file():
+                path.write_text(path.read_text().replace('version="1.0.0"', 'version="1.0.1"'))
+        build_py = pathlib.Path('build.py')
+        if build_py.is_file():
+            build_py.write_text(build_py.read_text() + '# repaired\\n')
+    out.write_text(json.dumps({
+        'status': status,
+        'summary': os.environ.get('REPAIR_SUMMARY', 'Pinned download and fixed build script.'),
+    }))
+else:
+    assert 'UNTRUSTED SNAPSHOT' in prompt
+    assert '--sandbox' in sys.argv and 'read-only' in sys.argv
+    assert 'shell_tool' in sys.argv
+    pathlib.Path(os.environ['AGENT_CALLED']).write_text('called')
+    if os.environ.get('AGENT_PROMPT'):
+        pathlib.Path(os.environ['AGENT_PROMPT']).write_text(prompt)
+    is_repair_review = '"repair_review":' in prompt
+    verdict = (os.environ.get('REPAIR_AUDIT_VERDICT') if is_repair_review and os.environ.get('REPAIR_AUDIT_VERDICT')
+               else os.environ.get('AUDIT_VERDICT', 'pass'))
+    payload = {'verdict': verdict, 'note': 'Reviewed the fixture source and build recipe.'}
+    if os.environ.get('AUDIT_DISPOSITION') and not (is_repair_review and verdict == 'pass'):
+        payload['disposition'] = os.environ['AUDIT_DISPOSITION']
+    out.write_text(json.dumps(payload))
 ''')
         agent.chmod(0o755)
         self.env = dict(os.environ, HAPS_NO_DEFAULTS='true', HAPS_NON_INTERACTIVE='true',
@@ -104,7 +128,7 @@ out.write_text(json.dumps({'verdict': os.environ.get('AUDIT_VERDICT', 'pass'), '
         self.assertEqual(out.returncode == 0, success, (args, out.stdout, out.stderr))
         return out
 
-    def publish(self, matches=True, version='1.0.0', runnable=False, recipe_style='legacy'):
+    def publish(self, matches=True, version='1.0.0', runnable=False, recipe_style='legacy', with_source=True):
         def git(*args):
             return subprocess.check_output(['git', '-C', str(self.source), *args], stderr=subprocess.DEVNULL, text=True).strip()
         git('init')
@@ -132,7 +156,8 @@ out.write_text(json.dumps({'verdict': os.environ.get('AUDIT_VERDICT', 'pass'), '
         git('add', '.')
         git('commit', '-m', 'fixture')
         revision = git('rev-parse', 'HEAD')
-        spec += f'\n[source]\ngit={json.dumps(self.source.as_uri())}\nrev={json.dumps(revision)}\n'
+        if with_source:
+            spec += f'\n[source]\ngit={json.dumps(self.source.as_uri())}\nrev={json.dumps(revision)}\n'
         manifest = self.root / 'haps.toml'
         manifest.write_text(spec)
         payload = self.root / 'payload'
@@ -507,6 +532,9 @@ out.write_text(json.dumps({'verdict': os.environ.get('AUDIT_VERDICT', 'pass'), '
         self.run_cli('audit', 'settings', '--publish', 'true')
         self.env['AUDIT_VERDICT'] = 'block'
         term = self.terminal('install', self.package, '--audit-agent', 'codex')
+        term.read_until(b'Repair with agent', timeout=30)
+        # Select "Publish a public warning" (item 1 after default "Stop")
+        term.send(b'\x1b[B\r')
         term.read_until(b'Publish this warning?', timeout=30)
         self.assertIn(b'Public warning preview for hello 1.0.0', term.output)
         self.assertIn(b'Source review blocked this release: Reviewed the fixture source and build recipe.', term.output)
@@ -521,7 +549,7 @@ out.write_text(json.dumps({'verdict': os.environ.get('AUDIT_VERDICT', 'pass'), '
 
     @unittest.skipUnless(os.name == 'posix', 'requires a terminal')
     def test_public_warning_defaults_to_no_even_when_passing_audits_are_published(self):
-        info = self.blocked_warning(b'\n')
+        info = self.blocked_warning(b'\r')
         self.assertEqual(info['warnings'], [])
         self.assertFalse((self.home / 'discovery/outbox').exists())
 
@@ -538,8 +566,8 @@ out.write_text(json.dumps({'verdict': os.environ.get('AUDIT_VERDICT', 'pass'), '
         self.publish()
         gate = self.root / 'continue-review'
         agent = self.bin / 'codex'
-        agent.write_text(agent.read_text().replace('out.write_text(',
-            f'import time\nwhile not pathlib.Path({str(gate)!r}).exists(): time.sleep(0.02)\nout.write_text('))
+        agent.write_text(agent.read_text().replace('out.write_text(json.dumps(payload))',
+            f'import time\n    while not pathlib.Path({str(gate)!r}).exists(): time.sleep(0.02)\n    out.write_text(json.dumps(payload))'))
         term = self.terminal('install', self.package, '--audit-agent', 'codex', '--publish-audit', 'false')
         term.read_until(b'Reviewing source with codex', timeout=30)
         start = term.output.index(b'Reviewing source with codex')
@@ -579,10 +607,11 @@ out.write_text(json.dumps({'verdict': os.environ.get('AUDIT_VERDICT', 'pass'), '
         self.assertFalse((self.root / 'agent-called').exists())
         self.assertFalse((self.root / 'build-called').exists())
         term.send(b'y')
-        term.read_until(b'Audit and install')
-        term.send(b'y')
-        term.read_until(b'Choose how to audit')
-        term.send(b'\n')
+        term.read_until(b'Install without audit')
+        # Default is Cancel (0); move down once to "Audit and install" (1)
+        term.send(b'\x1b[B\r')
+        term.read_until(b'Review it myself')
+        term.send(b'\r')
         term.read_until(b'Publish this and future audits', timeout=30)
         term.send(b'n')
         code, output = term.finish()
@@ -591,6 +620,277 @@ out.write_text(json.dumps({'verdict': os.environ.get('AUDIT_VERDICT', 'pass'), '
         self.assertNotIn('Verify the published binary', output)
         self.assertFalse(json.loads(self.run_cli('audit', 'settings').stdout)['publish'])
         self.assertIn('Rebuilt payload matches', output)
+
+    @unittest.skipUnless(os.name == 'posix', 'requires a terminal')
+    def test_interactive_install_can_skip_unaudited_for_source_and_binary_packages(self):
+        self.publish()
+        # Default choice (Enter) cancels without auditing or installing.
+        cancelled = self.terminal('install', self.package)
+        cancelled.read_until(b'Install without audit')
+        cancelled.send(b'\r')
+        code, output = cancelled.finish()
+        self.assertNotEqual(code, 0, output)
+        self.assertFalse((self.root / 'agent-called').exists())
+        self.assertFalse((self.home / 'installed.json').exists())
+
+        # Choosing item 2 ("Install without audit") installs once without recording an audit.
+        skipped = self.terminal('install', self.package)
+        skipped.read_until(b'Install without audit')
+        skipped.send(b'\x1b[B\x1b[B\r')
+        code, output = skipped.finish()
+        self.assertEqual(code, 0, output)
+        self.assertIn('bypassing the audit requirement', output)
+        self.assertFalse((self.root / 'agent-called').exists())
+        self.assertEqual(json.loads(self.run_cli('info', self.package, '--json').stdout)['audits'], [])
+        self.assertTrue((self.home / 'installed.json').exists())
+
+        # Hardened threshold (>1) never offers the unaudited bypass option.
+        strict = self.terminal('install', self.package, '--require-attestations', '2')
+        strict.read_until(b'Audit and install')
+        self.assertNotIn(b'Install without audit', strict.output)
+        strict.send(b'\r')
+        code, _ = strict.finish()
+        self.assertNotEqual(code, 0)
+
+        # Binary-only package (no pinned source) still offers Cancel (0) / Install without audit (1).
+        self.run_cli('remove', self.package)
+        self.publish(version='1.1.0', with_source=False)
+        binary = self.terminal('install', self.package, '--version', '1.1.0')
+        binary.read_until(b'no pinned source to audit')
+        binary.read_until(b'Install without audit')
+        binary.send(b'\x1b[B\r')
+        code, output = binary.finish()
+        self.assertEqual(code, 0, output)
+        receipt = next(iter(json.loads((self.home / 'installed.json').read_text()).values()))
+        self.assertEqual(receipt['current']['id'], self.release['id'])
+
+    def test_pre_release_audit_check_reviews_builds_and_compares_payload(self):
+        self.publish(recipe_style='unified')
+        # Dirty checkout is rejected immediately.
+        (self.source / 'dirty.txt').write_text('uncommitted\n')
+        dirty = self.run_cli('audit', 'check', str(self.source), '--audit-agent', 'codex', '--allow-host-build', success=False)
+        self.assertIn('uncommitted changes', dirty.stderr)
+        (self.source / 'dirty.txt').unlink()
+
+        # Clean checkout passes review, builds, and matches staged payload.
+        out = self.run_cli('audit', 'check', str(self.source), '--payload', str(self.root / 'payload'),
+                           '--require-match', '--audit-agent', 'codex', '--allow-host-build', '--json')
+        report = json.loads(out.stdout)
+        self.assertEqual(report['package'], 'hello')
+        self.assertTrue(report['payload_match'])
+        self.assertEqual(report['built_manifest'], report['staged_manifest'])
+
+        # Mismatched payload reports payload_match=False and fails with --require-match.
+        bad_payload = self.root / 'bad-payload'
+        bad_payload.mkdir()
+        (bad_payload / 'hello').write_bytes(b'different')
+        mismatch = self.run_cli('audit', 'check', str(self.source), '--payload', str(bad_payload),
+                                '--audit-agent', 'codex', '--allow-host-build', '--json')
+        self.assertFalse(json.loads(mismatch.stdout)['payload_match'])
+        self.run_cli('audit', 'check', str(self.source), '--payload', str(bad_payload),
+                     '--require-match', '--audit-agent', 'codex', '--allow-host-build', success=False)
+
+        # Blocked review fails and retains failure report with disposition.
+        self.env['AUDIT_VERDICT'] = 'block'
+        self.env['AUDIT_DISPOSITION'] = 'repairable'
+        blocked = self.run_cli('audit', 'check', str(self.source), '--audit-agent', 'codex', '--allow-host-build', success=False)
+        self.assertIn('audit did not pass', blocked.stderr)
+        report_file = next(self.home.glob('audits/work/*/audit-failure.json'))
+        self.assertEqual(json.loads(report_file.read_text())['finding']['disposition'], 'repairable')
+
+    @unittest.skipUnless(os.name == 'posix', 'requires a terminal')
+    def test_malicious_and_unrepairable_dispositions_block_repair_and_offer_warning(self):
+        for disposition, phrase, preview_phrase in (
+            ('malicious', b'MALICIOUS', b'as malicious:'),
+            ('unrepairable', b'BEYOND REPAIR', b'beyond repair:'),
+        ):
+            with self.subTest(disposition=disposition):
+                self.publish(version='1.0.0' if disposition == 'malicious' else '1.0.1')
+                self.env['AUDIT_VERDICT'] = 'block'
+                self.env['AUDIT_DISPOSITION'] = disposition
+                term = self.terminal('install', self.package, '--audit-agent', 'codex')
+                term.read_until(b'Publish a public warning', timeout=30)
+                self.assertIn(phrase, term.output)
+                self.assertNotIn(b'Repair with agent', term.output)
+                self.assertNotIn(b'Install without audit', term.output)
+                # Select Publish a public warning (item 1) and confirm 'y'
+                term.send(b'\x1b[B\r')
+                term.read_until(b'Publish this warning?', timeout=30)
+                self.assertIn(preview_phrase, term.output)
+                term.send(b'y')
+                code, output = term.finish()
+                self.assertNotEqual(code, 0, output)
+                self.assertFalse((self.home / 'installed.json').exists())
+
+                # CLI repair fix refuses malicious/unrepairable sessions without --force.
+                failed = sorted(self.home.glob('audits/work/*/audit-failure.json'))[-1]
+                self.run_cli('audit', 'repair', 'prepare', str(failed))
+                session = sorted((self.home / 'audits/repairs').iterdir())[-1]
+                denied = self.run_cli('audit', 'repair', 'fix', session.name, '--agent', 'codex',
+                                      '--audit-agent', 'codex', '--allow-host-build', success=False)
+                self.assertIn('refusing automated repair', denied.stderr)
+
+    @unittest.skipUnless(os.name == 'posix', 'requires a terminal')
+    def test_incomplete_audit_offers_interactive_bypass(self):
+        self.publish()
+        self.env['AUDIT_VERDICT'] = 'incomplete'
+        self.env['AUDIT_DISPOSITION'] = 'coverage_gap'
+        term = self.terminal('install', self.package, '--audit-agent', 'codex')
+        term.read_until(b'Install without audit', timeout=30)
+        self.assertNotIn(b'Publish a public warning', term.output)
+        # Items: 0=Stop, 1=Repair with agent, 2=Install without audit
+        term.send(b'\x1b[B\x1b[B\r')
+        code, output = term.finish()
+        self.assertEqual(code, 0, output)
+        self.assertTrue((self.home / 'installed.json').exists())
+        self.assertEqual(json.loads(self.run_cli('info', self.package, '--json').stdout)['audits'], [])
+
+    def test_repair_fix_cli_runs_agent_re_audits_and_installs_and_rejects_malicious_discovery(self):
+        session = self.repair_fixture()
+        self.env['REPAIR_AGENT_CALLED'] = str(self.root / 'repair-agent-called')
+
+        # If fixing agent discovers malware during repair, nothing is committed, built, or installed.
+        self.env['REPAIR_STATUS'] = 'malicious'
+        self.env['REPAIR_SUMMARY'] = 'Hidden credential stealer found in helper.'
+        rejected = self.run_cli('audit', 'repair', 'fix', session.name, '--agent', 'codex',
+                                '--audit-agent', 'codex', '--allow-host-build', success=False)
+        self.assertIn('malicious', rejected.stderr)
+        self.assertFalse((self.root / 'build-called').exists())
+        self.assertFalse((self.home / 'installed.json').exists())
+
+        # Fixed repair commits, runs a separate read-only review_repair + build, and installs locally.
+        self.env['REPAIR_STATUS'] = 'fixed'
+        self.env['REPAIR_SUMMARY'] = 'Pinned download and fixed build script.'
+        self.env['AUDIT_VERDICT'] = 'pass'
+        self.env['AGENT_PROMPT'] = str(self.root / 're-audit-prompt')
+        fixed = self.run_cli('audit', 'repair', 'fix', session.name, '--agent', 'codex',
+                             '--audit-agent', 'codex', '--install', '--allow-host-build')
+        self.assertIn('Reviewed and built', fixed.stdout)
+        self.assertTrue((self.root / 'repair-agent-called').exists())
+        self.assertTrue((self.root / 'build-called').exists())
+        self.assertIn('repair_review', (self.root / 're-audit-prompt').read_text())
+        own = self.run_cli('identity', 'show').stdout.strip()
+        receipt = next(iter(json.loads((self.home / 'installed.json').read_text()).values()))
+        self.assertEqual(receipt['current']['pubkey'], own)
+        self.assertIn('1.0.1+haps.', receipt['current']['content'])
+
+    @unittest.skipUnless(os.name == 'posix', 'requires a terminal')
+    def test_interactive_post_failure_agent_repair_commits_reaudits_and_installs(self):
+        self.publish()
+        self.env['AUDIT_VERDICT'] = 'block'
+        self.env['AUDIT_DISPOSITION'] = 'repairable'
+        self.env['REPAIR_STATUS'] = 'fixed'
+        self.env['REPAIR_AUDIT_VERDICT'] = 'pass'
+        self.env['REPAIR_AGENT_CALLED'] = str(self.root / 'interactive-repair-called')
+        term = self.terminal('install', self.package, '--audit-agent', 'codex')
+        term.read_until(b'Repair with agent', timeout=30)
+        # 0=Stop, 1=Publish warning, 2=Repair with agent
+        term.send(b'\x1b[B\x1b[B\r')
+        term.read_until(b'to attempt a fix?', timeout=30)
+        term.send(b'y')
+        term.read_until(b'Commit this repair and run a separate read-only audit and build?', timeout=30)
+        term.send(b'y')
+        # If htree/git-remote-htree happen to be on PATH, decline public push when prompted.
+        deadline = time.monotonic() + 30
+        while True:
+            if b'Install this repaired local build now?' in term.output:
+                break
+            if b'Push repaired fork to htree://' in term.output:
+                term.send(b'n')
+                term.read_until(b'Install this repaired local build now?', timeout=30)
+                break
+            if time.monotonic() > deadline:
+                self.fail(f'Timed out waiting for install prompt: {term.output!r}')
+            term.read(0.1)
+        term.send(b'y')
+        code, output = term.finish(timeout=30)
+        self.assertEqual(code, 0, output)
+        self.assertTrue((self.root / 'interactive-repair-called').exists())
+        own = self.run_cli('identity', 'show').stdout.strip()
+        receipt = next(iter(json.loads((self.home / 'installed.json').read_text()).values()))
+        self.assertEqual(receipt['current']['pubkey'], own)
+        self.assertIn('1.0.1+haps.', receipt['current']['content'])
+
+    def test_repair_fix_pushes_public_htree_fork_and_opens_nip34_pr(self):
+        fork_npub = 'npub10elfcs4fr0l0r8af98jlmgdh9c8tcxjvz9qkw038js35mp4dma8qzvjptg'
+        upstream_npub = 'npub180cvv07tjdrrgpa0j7j7tmnyl2yr6yr7l8j4s3evf6u64th6gkwsyjh6w6'
+        bare = self.root / 'htree-mirror.git'
+        subprocess.run(['git', 'init', '--bare', str(bare)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        pr_log = self.root / 'pr-args.json'
+        push_log = self.root / 'htree-urls.log'
+
+        htree = self.bin / 'htree'
+        htree.write_text('#!/usr/bin/env python3\n' + f'''import json, pathlib, sys
+if sys.argv[1:2] == ['--version']:
+    print('htree 0.2.155')
+elif sys.argv[1:2] == ['user']:
+    print('{fork_npub} self')
+elif sys.argv[1:3] == ['pr', 'create']:
+    pathlib.Path({str(pr_log)!r}).write_text(json.dumps(sys.argv[1:]))
+    print('Created PR #1')
+else:
+    sys.exit(2)
+''')
+        htree.chmod(0o755)
+
+        helper = self.bin / 'git-remote-htree'
+        helper.write_text('#!/usr/bin/env python3\n' + f'''import json, os, pathlib, sys
+if sys.argv[1:2] == ['--publisher-capabilities']:
+    print(json.dumps({{'schema': 1, 'helper': 'git-remote-htree', 'version': '0.2.155', 'capabilities': ['complete-blob-dag-v1']}}))
+    sys.exit(0)
+if len(sys.argv) < 3:
+    print('Usage: git-remote-htree <remote> <url>', file=sys.stderr)
+    sys.exit(1)
+with pathlib.Path({str(push_log)!r}).open('a') as f:
+    f.write(sys.argv[2] + '\\n')
+for raw in sys.stdin:
+    line = raw.strip()
+    if line == 'capabilities':
+        print('connect\\n', flush=True)
+    elif line.startswith('connect '):
+        service = line.split(' ', 1)[1]
+        print('', flush=True)
+        os.execvp(service, [service, {str(bare)!r}])
+    elif not line:
+        break
+''')
+        helper.chmod(0o755)
+
+        self.publish()
+        subprocess.run(['git', '-C', str(self.source), 'push', str(bare), 'HEAD:refs/heads/master'],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.env['AUDIT_VERDICT'] = 'block'
+        self.env['AUDIT_DISPOSITION'] = 'repairable'
+        self.run_cli('install', self.package, '--audit-agent', 'codex', success=False)
+        failed = next(self.home.glob('audits/work/*/audit-failure.json'))
+        # Re-point failure fixture source URL to an htree:// upstream (no signed release mismatch check when release is omitted).
+        report = json.loads(failed.read_text())
+        report['recipe']['package']['source']['git'] = f'htree://{upstream_npub}/hello'
+        report['release'] = None
+        failed.write_text(json.dumps(report))
+
+        self.run_cli('audit', 'repair', 'prepare', str(failed))
+        session = next((self.home / 'audits/repairs').iterdir())
+        self.env['AUDIT_VERDICT'] = 'pass'
+        self.env['AUDIT_DISPOSITION'] = 'none'
+        self.env['REPAIR_STATUS'] = 'fixed'
+        self.env['REPAIR_SUMMARY'] = 'Pinned build download and bumped version.'
+
+        out = self.run_cli('audit', 'repair', 'fix', session.name,
+                           '--agent', 'codex', '--audit-agent', 'codex',
+                           '--push-htree', 'hello-fixed', '--open-pr', '--install', '--allow-host-build')
+        self.assertIn(f'Pushed repair fork to htree://{fork_npub}/hello-fixed', out.stdout)
+        self.assertIn('Created PR #1', out.stdout)
+        pr_args = json.loads(pr_log.read_text())
+        self.assertIn(f'htree://{upstream_npub}/hello', pr_args)
+        self.assertIn('--clone-url', pr_args)
+        self.assertEqual(pr_args[pr_args.index('--clone-url') + 1], f'htree://{fork_npub}/hello-fixed')
+        self.assertNotIn('htree://self/', json.dumps(pr_args))
+        pushed_urls = push_log.read_text().splitlines()
+        self.assertIn(f'htree://{fork_npub}/hello-fixed', pushed_urls)
+        own = self.run_cli('identity', 'show').stdout.strip()
+        receipt = next(iter(json.loads((self.home / 'installed.json').read_text()).values()))
+        self.assertEqual(receipt['current']['pubkey'], own)
 
 
 if __name__ == '__main__':

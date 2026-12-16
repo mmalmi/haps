@@ -60,7 +60,13 @@ haps pack haps.toml --payload stage --out catalog
 haps pack haps.toml --target iris-game-v1 --payload stage --out catalog
 ```
 
-Test native apps in an isolated environment. Check the [audit requirements](#release-audits) before sharing. For a game's first release, open `catalog` in Iris Games with **Open game folder**. Keep the publisher (`npub`), package name and the pinned play URL from the release’s `r` tag. Older versions of Haps print a combined URL. Use its `nhash` value to form the standalone link below.
+Test native apps in an isolated environment. Before publishing, commit your changes and run a pre-release self-audit so consumers' Haps audits pass too:
+
+```sh
+haps audit check --payload stage --audit-agent codex
+```
+
+Fix any blocked or incomplete findings before publishing. Check the [audit requirements](#release-audits) for build recipes, lockfiles and reproducibility. For a game's first release, open `catalog` in Iris Games with **Open game folder**. Keep the publisher (`npub`), package name and the pinned play URL from the release’s `r` tag. Older versions of Haps print a combined URL. Use its `nhash` value to form the standalone link below.
 
 ## Publish and verify
 
@@ -183,10 +189,13 @@ Try the staged app's basic functionality inside a VM or container before sharing
 After publishing, test discovery and installation from a separate Haps profile as
 shown below. A successful install alone does not prove the app works.
 
-From 0.1.13, installation also requires an explicit
-audit of the exact release by default (`--allow-unaudited` bypasses it for one operation). Another reader needs an audit from their social graph;
-your publisher self-audit only counts for your own installation. Provide pinned
-source and a matching `[build]` section in the same `haps.toml` to support automatic binary reproduction (legacy `haps-build.toml` is also accepted). Source installation audits and builds the pinned source without requiring a publisher-binary match. See the
+From 0.1.13, installation requires an explicit audit of the exact release by default (`--allow-unaudited` bypasses it for one operation; interactive CLI installs and Iris App Store also allow skipping an unaudited check after an explicit warning when no active warnings or mutes apply). Another reader needs an audit from their social graph; your publisher self-audit does not count as an independent audit for other users, **but you should still self-audit before every release** so consumer audits and sandboxed builds succeed:
+
+```sh
+haps audit check --payload stage --audit-agent codex
+```
+
+`haps audit check` clones the committed `HEAD` cleanly, runs the same source and recipe review consumers run, builds inside Haps's sandbox, and compares the rebuilt output against `--payload` (add `--require-match` in CI to fail on binary mismatch). Provide pinned source and a matching `[build]` section in the same `haps.toml` to support automatic binary reproduction (legacy `haps-build.toml` is also accepted). Source installation audits and builds the pinned source without requiring a publisher-binary match. See the
 [audit workflow](README.md#release-audits) for source review,
 rebuild comparison, and approvals with unverified reproducibility stated. Before
 sharing, follow [Preparing a package for audit](README.md#preparing-a-package-for-audit)
@@ -194,10 +203,11 @@ for dependency locks, verified downloads, prerequisites, and review coverage.
 
 To publish a fork after a failed audit, use the optional
 [repair workflow](README.md#repairing-a-failed-audit): preserve the findings with
-`haps audit repair prepare`, commit the fix in your own source repository, then
-run `haps audit repair build` for a fresh review and locally signed build.
+`haps audit repair prepare`, then either run `haps audit repair fix` (with optional
+`--push-htree`, `--open-pr`, `--install`, and `--publish`) or fix and commit manually
+and run `haps audit repair build` for a fresh review and locally signed build.
 `haps audit repair publish` shares only that selected repair and its audit.
-You can stop at any step if the package is unsuitable for repair.
+Stop and publish a warning instead if the audit flags a package as malicious or beyond repair.
 
 ### Managed event catalogs
 

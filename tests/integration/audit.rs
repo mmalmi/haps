@@ -277,11 +277,53 @@ fn terminal_audit_summary_is_short_without_losing_retained_findings() {
     );
     let finding = haps::audit::Finding {
         verdict: "block".into(),
+        disposition: None,
         note: note.clone(),
     };
     assert!(finding.to_string().chars().count() < 310);
     assert!(finding.to_string().contains("Action required"));
     assert_eq!(finding.note, note);
+    assert!(finding.is_warnable());
+    assert!(!finding.is_beyond_repair());
+    assert!(
+        finding
+            .warning_note()
+            .starts_with("Source review blocked this release: ")
+    );
+
+    let malicious = haps::audit::Finding {
+        verdict: "block".into(),
+        disposition: Some(haps::audit::Disposition::Malicious),
+        note: "Credential exfiltration in build script.".into(),
+    };
+    assert!(malicious.is_beyond_repair());
+    assert!(malicious.is_warnable());
+    assert!(malicious.to_string().contains("malicious"));
+    assert!(malicious.warning_note().contains("as malicious:"));
+
+    let unrepairable = haps::audit::Finding {
+        verdict: "block".into(),
+        disposition: Some(haps::audit::Disposition::Unrepairable),
+        note: "Broken architecture throughout.".into(),
+    };
+    assert!(unrepairable.is_beyond_repair());
+    assert!(unrepairable.warning_note().contains("beyond repair:"));
+
+    let incomplete = haps::audit::Finding {
+        verdict: "incomplete".into(),
+        disposition: Some(haps::audit::Disposition::CoverageGap),
+        note: "Review budget reached.".into(),
+    };
+    assert!(!incomplete.is_beyond_repair());
+    assert!(!incomplete.is_warnable());
+
+    let keys = Keys::generate();
+    use nostr::nips::nip19::ToBech32;
+    let npub = keys.public_key().to_bech32().unwrap();
+    assert!(haps::audit::repair::validate_public_htree_url(&format!("htree://{npub}/demo")).is_ok());
+    assert!(haps::audit::repair::validate_public_htree_url("htree://self/demo").is_err());
+    assert!(haps::audit::repair::validate_public_htree_url("https://example.invalid/demo").is_err());
+
     assert_eq!(
         haps::audit::summary("Short finding.\nOne limitation."),
         "Short finding. One limitation."

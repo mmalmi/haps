@@ -605,7 +605,9 @@ This records no audit and preserves your configured threshold for future operati
 Signatures, payload integrity, social filtering, direct mutes, and release warnings
 still apply. It cannot be combined with audit-review options.
 
-When an interactive install lacks an audit, Haps asks **Audit and install? y/N**:
+When an interactive install or update lacks an audit (with default threshold 1, no active warnings, and no mute), Haps warns that the release is unaudited and offers a choice menu defaulting to **Cancel**: **Cancel**, **Audit and install** (when pinned source is declared), or **Install without audit (this time only)**. Non-interactive runs and installations with `--require-attestations` > 1 never offer an interactive skip. In Iris App Store (desktop GUI), unaudited apps similarly show a warning banner and an unchecked opt-in checkbox to install/update unaudited for that operation only, while keeping active warnings and muted publishers blocked.
+
+Choosing **Audit and install** runs:
 
 1. Choose an installed Codex or Claude Code agent, or review the source yourself.
    On Omarchy, its supported default agent is shown first. Lazy mise launchers are
@@ -644,10 +646,15 @@ To build a later upstream version, repeat `haps install ORIGINAL_PUBLISHER/app
 
 Failed automatic reviews retain their checkout and `audit-failure.json` under
 `HAPS_HOME/audits/work`; Haps prints the location. Successful temporary checkouts
-are removed. Retained source and findings stay local. After a blocking finding,
-an interactive install displays the proposed public warning and separately asks
-**Publish this warning? y/N**. No is the default, even when successful audit
-publication is enabled. Non-interactive failures never publish warnings.
+are removed. Retained source and findings stay local. Reviews also classify failures
+by `disposition` (`repairable`, `malicious`, `unrepairable`, or `coverage_gap`).
+On an interactive failure, Haps offers a menu defaulting to **Stop**:
+
+- **Publish a public warning** (on blocking, malicious, or unrepairable findings) — previews the signed warning and asks **Publish this warning? y/N** (No is always the default, even when successful audit publication is enabled).
+- **Repair with agent** (on repairable or actionable failures, disabled for `malicious` or `unrepairable` packages) — prepares a repair checkout, runs the chosen coding agent with explicit confirmation, previews the diff, optionally pushes a public `htree://npub.../<repo>` fork and opens a NIP-34 PR (`htree pr create`), then runs a **separate** read-only audit and sandboxed build before installing locally.
+- **Install without audit (this time only)** (only on non-blocking `incomplete` results with threshold 1).
+
+Non-interactive failures never publish warnings, start repairs, or bypass audits.
 
 ```sh
 haps install alice/hello --audit --audit-agent codex
@@ -710,10 +717,12 @@ does not prove the code safe or independently verify the compiler and dependenci
 #### Repairing a failed audit
 
 A failed audit is a valid reason to stop using a package. Repair is optional:
-reject packages whose behavior, missing source, dependency risks, or maintenance
-burden make a trustworthy fix impractical. Haps never starts a repair automatically.
+reject packages flagged as `malicious` or `unrepairable`, or where missing source,
+dependency risks, or maintenance burden make a trustworthy fix impractical. Haps
+never starts a repair automatically, and refuses automated repair for `malicious`
+or `unrepairable` findings (steering toward **Stop** and optionally publishing a warning).
 
-For a finding you choose to fix, prepare a separate editable checkout from the
+For a repairable finding you choose to fix, prepare a separate editable checkout from the
 exact audited commit. Pass the retained directory or its `audit-failure.json`:
 
 ```sh
@@ -721,11 +730,22 @@ haps audit repair prepare FAILED_AUDIT_DIRECTORY
 ```
 
 The command prints a session name and source directory. It preserves the original
-report and recipe outside the checkout and runs no package code. Review those
-findings, edit the source yourself or with an agent, and test the fix. Commit the
-fix and a newer package version in `haps.toml` (legacy `haps-build.toml` also works).
-Keep the original audited commit in the fork's history. Respect the source license
-and publish the fork source to a repository you control when you intend to share it.
+report and recipe outside the checkout and runs no package code. You can either run
+agent-assisted repair end-to-end:
+
+```sh
+haps audit repair fix SESSION --agent codex --audit-agent codex \
+  --push-htree my-fixed-project --open-pr --install
+```
+
+The fixing agent edits only the prepared checkout (and stops without committing if
+deeper inspection reveals malware or an unrepairable package), then Haps commits the
+changes on a repair branch, optionally pushes the fork to `htree://npub1.../<repo>`
+and opens a NIP-34 PR via `htree pr create`, and always runs a **separate** read-only
+`review_repair` and sandboxed `build_repair` before installing or publishing (`--publish NAME`).
+
+Or edit and commit manually, keeping the original audited commit in the fork's history,
+bumping the package version in `haps.toml`, and running `build`:
 
 ```sh
 haps audit repair build SESSION --repository https://example.com/you/project.git \
@@ -780,6 +800,19 @@ Block unverified downloads; report incomplete when the pin or verification canno
 be established. Hash verification and a clean vulnerability report do not replace
 source inspection. Record dependency versions and source references, findings,
 unreviewed or inaccessible parts, and OS/toolchain assumptions in the review note.
+
+Before publishing a release, commit your changes and run a pre-release self-audit so
+you catch unpinned downloads, broken recipes, or audit findings before consumers hit them:
+
+```sh
+haps audit check --payload stage --audit-agent codex
+```
+
+`haps audit check` clones the committed `HEAD` cleanly, runs the same source/recipe review
+and sandboxed build consumers run, and compares the built output against `--payload`
+(pass `--require-match` to fail on binary mismatch, or `--no-build` to run review only).
+A publisher self-audit validates auditability before release, but other readers still require
+an independent audit from their social graph.
 
 To make a package reviewable, include its application source and `haps.toml`, commit
 dependency lockfiles, and use locked installs or builds. Every input downloaded by

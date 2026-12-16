@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::{path::Path, process::Command};
 mod failure;
 pub mod repair;
-pub use failure::{Finding, retain_failed, retain_failed_release};
+pub use failure::{Disposition, Finding, RetainedAudit, retain_failed, retain_failed_release};
 
 pub const REVIEW_SCOPE: &str = "Inspect the exact source, recipe, and direct/transitive runtime and build dependencies, including install hooks and build scripts. Read pinned dependency source independently; do not run npm install, builds, hooks, or project/dependency scripts during review. Check that downloads are content-pinned and verified before use. Record dependency versions, sources, findings, unreviewed parts, and OS/toolchain assumptions; a hash alone is not a code audit.";
 
@@ -38,8 +38,34 @@ pub struct Reviewer {
 #[derive(Deserialize)]
 pub struct Review {
     verdict: String,
+    #[serde(default)]
+    pub disposition: Option<Disposition>,
     pub note: String,
     pub reviewer: Reviewer,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AgentRepairResult {
+    pub status: String,
+    pub summary: String,
+    pub reviewer: Reviewer,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct LocalCheckResult {
+    pub package: String,
+    pub version: String,
+    pub target: String,
+    pub commit: String,
+    pub recipe_sha256: String,
+    pub note: String,
+    pub reviewer: Reviewer,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub built_manifest: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub staged_manifest: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub payload_match: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -249,6 +275,7 @@ fn review_with_progress(
             .interact_text()?;
         Review {
             verdict: "pass".into(),
+            disposition: Some(Disposition::None),
             note,
             reviewer: Reviewer {
                 agent: "manual".into(),
@@ -296,6 +323,7 @@ fn review_with_progress(
         if report.verdict != "pass" {
             return Err(Finding {
                 verdict: report.verdict,
+                disposition: report.disposition,
                 note: report.note,
             }
             .into());
@@ -309,6 +337,188 @@ fn review_with_progress(
     checkout.ensure_pristine()?;
     progress.clear();
     Ok(review)
+}
+
+/// Ask a user-selected coding agent to repair a prepared checkout after a failed audit.
+/// This never commits, builds, or approves the result; a separate review_repair is required.
+pub fn repair_with_agent(
+    session: &repair::Session,
+    agent: &str,
+    model: Option<&str>,
+) -> Result<AgentRepairResult> {
+    ensure!(
+        matches!(agent, "codex" | "claude"),
+        "agent-driven repair supports codex or claude"
+    );
+    let repo = session.repo_dir();
+    ensure!(repo.is_dir(), "repair checkout directory is missing");
+    let (progress, _reporter) = Progress::stderr(true)?;
+    progress.stage(format!("Repairing prepared checkout with {agent}"));
+    let mut input = tempfile::NamedTempFile::new()?;
+    let context = serde_json::json!({
+        "package": session.failure.recipe.package,
+        "original_recipe": session.failure.recipe,
+        "suggested_version": session.suggested_next_version().to_string(),
+        "prior_finding": session.failure.finding,
+        "error": session.failure.error,
+    });
+    std::io::Write::write_all(input.as_file_mut(), &serde_json::to_vec(&context)?)?;
+    input.as_file().sync_all()?;
+    let output = runner()
+        .arg("repair")
+        .arg(&repo)
+        .arg(input.path())
+        .arg(agent)
+        .arg(model.unwrap_or(""))
+        .output()
+        .context("could not start repair agent")?;
+    progress.clear();
+    ensure!(
+        output.status.success(),
+        "repair agent incomplete: {}",
+        String::from_utf8_lossy(&output.stderr)
+            .trim()
+            .escape_debug()
+    );
+    let result: AgentRepairResult = serde_json::from_slice(&output.stdout)
+        .context("repair agent returned an invalid report")?;
+    ensure!(
+        matches!(result.status.as_str(), "fixed" | "unrepairable" | "malicious"),
+        "invalid repair agent status"
+    );
+    ensure!(
+        !result.summary.trim().is_empty()
+            && result.summary.len() <= 1024
+            && !result.summary.chars().any(char::is_control),
+        "repair agent returned an invalid summary"
+    );
+    Ok(result)
+}
+
+/// Pre-release self-audit on a local Git project before publishing.
+/// Runs the exact clean-clone review and optional sandboxed build consumers will perform.
+#[allow(clippy::too_many_arguments)]
+pub async fn check_local(
+    home: &Path,
+    project_root: &Path,
+    package: Option<&str>,
+    recipe_path: Option<&str>,
+    payload: Option<&Path>,
+    agent: &str,
+    model: Option<&str>,
+    interactive: bool,
+    run_build: bool,
+    execution: crate::build::sandbox::Execution,
+) -> Result<LocalCheckResult> {
+    if run_build {
+        execution.preflight()?;
+    }
+    let root = project_root
+        .canonicalize()
+        .with_context(|| format!("project path does not exist: {}", project_root.display()))?;
+    ensure!(root.is_dir(), "project path must be a directory");
+    let status = crate::build::git()
+        .current_dir(&root)
+        .args(["status", "--porcelain"])
+        .output()
+        .context("project path must be a Git repository")?;
+    ensure!(
+        status.status.success(),
+        "project path is not a Git repository: {}",
+        String::from_utf8_lossy(&status.stderr).trim()
+    );
+    ensure!(
+        status.stdout.is_empty(),
+        "working tree has uncommitted changes; commit them before running haps audit check so the audited snapshot matches what consumers will fetch"
+    );
+    let head = crate::build::git()
+        .current_dir(&root)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .context("could not resolve Git HEAD commit")?;
+    ensure!(
+        head.status.success(),
+        "could not resolve HEAD commit; create a commit first"
+    );
+    let rev = String::from_utf8(head.stdout)?.trim().to_owned();
+    let url = reqwest::Url::from_directory_path(&root)
+        .map_err(|()| anyhow::anyhow!("could not convert project path to a file:// URL"))?;
+    let source = crate::model::SourceInfo {
+        git: url.to_string(),
+        rev: rev.clone(),
+    };
+    let (progress, _reporter) = Progress::stderr(true)?;
+    progress.stage("Cloning committed HEAD for pre-release audit");
+    let fetched = crate::build::SourceCheckout::fetch(source, &home.join("audits/work"))?;
+    let recipe = fetched
+        .recipe_for(recipe_path, package)?
+        .context("no [build] recipe found in haps.toml or haps-build.toml; add [build] instructions so consumers can audit and reproduce releases")?;
+    ensure!(
+        recipe.build.unavailable.is_none(),
+        "build recipe is marked unavailable ({}); consumers cannot automatically reproduce this release",
+        recipe.build.unavailable.as_deref().unwrap_or("")
+    );
+    let checkout = crate::build::Checkout::with_recipe(fetched, recipe)?;
+    let result = async {
+        let recipe_hash = recipe_sha256(&checkout.recipe)?;
+        let review = review_with_progress(&checkout, agent, model, interactive, &progress, None)?;
+        let (built_manifest, staged_manifest, payload_match) = if run_build {
+            if crate::security::enabled(home) {
+                progress.stage("Scanning source before pre-release build");
+                crate::security::scan_source(
+                    home,
+                    checkout
+                        .recipe
+                        .package
+                        .source
+                        .as_ref()
+                        .context("source missing")?,
+                    &checkout.root(),
+                )?;
+            }
+            progress.stage("Building reviewed source in sandbox");
+            progress.clear();
+            let built_dir = checkout.execute_with(execution)?;
+            progress.stage("Packing rebuilt payload");
+            let temp_repo = crate::repository::Repository::local(
+                checkout.root().parent().unwrap().join("check-build"),
+            )?;
+            let built = temp_repo
+                .pack_payload(&checkout.recipe.package, &built_dir)
+                .await?;
+            let (staged, matched) = if let Some(payload_dir) = payload {
+                progress.stage("Comparing rebuilt payload with staged payload");
+                let staged_repo = crate::repository::Repository::local(
+                    checkout.root().parent().unwrap().join("check-staged"),
+                )?;
+                let staged_cid = staged_repo
+                    .pack_payload(&checkout.recipe.package, payload_dir)
+                    .await?;
+                let is_match = staged_cid == built;
+                (Some(staged_cid), Some(is_match))
+            } else {
+                (None, None)
+            };
+            progress.clear();
+            (Some(built), staged, matched)
+        } else {
+            (None, None, None)
+        };
+        Ok(LocalCheckResult {
+            package: checkout.recipe.package.name.clone(),
+            version: checkout.recipe.package.version.to_string(),
+            target: checkout.recipe.package.target.clone(),
+            commit: rev,
+            recipe_sha256: recipe_hash,
+            note: review.note,
+            reviewer: review.reviewer,
+            built_manifest,
+            staged_manifest,
+            payload_match,
+        })
+    }
+    .await;
+    result.map_err(|error| retain_failed(checkout, error))
 }
 
 pub async fn review_and_rebuild(

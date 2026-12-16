@@ -1,26 +1,92 @@
 //! Auditing has a separate poll frame from unrelated command handlers.
 use crate::*;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum UnauditedAction {
+    Cancel,
+    Audit,
+    InstallUnaudited,
+}
+
+pub(super) enum FailureResolution {
+    Abort,
+    InstallUnaudited,
+    Repaired(Box<Candidate>),
+}
+
+/// Interactive choice when a release lacks trusted audits.
+/// Always defaults to Cancel. Never offers unaudited bypass when minimum > 1.
+pub(super) fn prompt_unaudited(
+    release: &Release,
+    aliases: &std::collections::BTreeMap<String, String>,
+    minimum: usize,
+) -> Result<UnauditedAction> {
+    let label = terminal_text(&release_label(release, aliases));
+    let version = &release.data.package.version;
+    let has_source = release.data.package.source.is_some();
+    if minimum > 1 {
+        if !has_source {
+            return Ok(UnauditedAction::Cancel);
+        }
+        let items = ["Cancel", "Audit and install"];
+        let choice = dialoguer::Select::new()
+            .with_prompt("This release needs an audit. How do you want to proceed?")
+            .items(items)
+            .default(0)
+            .interact_opt()?;
+        return Ok(match choice {
+            Some(1) => UnauditedAction::Audit,
+            _ => UnauditedAction::Cancel,
+        });
+    }
+    if has_source {
+        eprintln!("Warning: {label} {version} has no trusted audits in your network.");
+        let items = [
+            "Cancel",
+            "Audit and install",
+            "Install without audit (this time only)",
+        ];
+        let choice = dialoguer::Select::new()
+            .with_prompt("This release needs an audit. How do you want to proceed?")
+            .items(items)
+            .default(0)
+            .interact_opt()?;
+        Ok(match choice {
+            Some(1) => UnauditedAction::Audit,
+            Some(2) => UnauditedAction::InstallUnaudited,
+            _ => UnauditedAction::Cancel,
+        })
+    } else {
+        eprintln!(
+            "Warning: {label} {version} has no trusted audits and no pinned source to audit."
+        );
+        let items = ["Cancel", "Install without audit (this time only)"];
+        let choice = dialoguer::Select::new()
+            .with_prompt("This release has no trusted audits. How do you want to proceed?")
+            .items(items)
+            .default(0)
+            .interact_opt()?;
+        Ok(match choice {
+            Some(1) => UnauditedAction::InstallUnaudited,
+            _ => UnauditedAction::Cancel,
+        })
+    }
+}
+
 /// Publishing a failed review is separate from the install decision and from
 /// the saved preference for successful audit publication.
-pub(super) async fn offer_warning(
+pub(super) async fn offer_warning_finding(
     home: &Path,
     config: &mut Config,
     trust: &mut Trust,
     release: &Release,
-    error: &anyhow::Error,
+    finding: &haps::audit::Finding,
     interactive: bool,
 ) -> Result<()> {
-    let Some(finding) = error.downcast_ref::<haps::audit::Finding>() else {
-        return Ok(());
-    };
-    if !interactive || finding.verdict != "block" {
+    if !interactive || !finding.is_warnable() {
         return Ok(());
     }
-    let mut note = format!("Source review blocked this release: {}", finding.note);
-    while note.len() > 4096 {
-        note.pop();
-    }
+    let note = finding.warning_note();
     eprintln!(
         "Public warning preview for {} {}:\n{}",
         release.data.package.name,
@@ -50,16 +116,182 @@ pub(super) async fn offer_warning(
     Ok(())
 }
 
+/// Interactive disposition-aware triage after an audit fails.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn handle_failure(
+    home: &Path,
+    config: &mut Config,
+    trust: &mut Trust,
+    release: &Release,
+    error: &anyhow::Error,
+    review_args: &AuditReviewArgs,
+    minimum: usize,
+    interactive: bool,
+    allow_repair: bool,
+) -> Result<FailureResolution> {
+    if !interactive {
+        return Ok(FailureResolution::Abort);
+    }
+    let Some(finding) = error.downcast_ref::<haps::audit::Finding>() else {
+        return Ok(FailureResolution::Abort);
+    };
+    let retained = error.downcast_ref::<haps::audit::RetainedAudit>();
+    let name = terminal_text(&release.data.package.name);
+    let version = &release.data.package.version;
+    let summary = terminal_text(&haps::audit::summary(&finding.note));
+    match finding.disposition {
+        Some(haps::audit::Disposition::Malicious) => {
+            eprintln!("Audit flagged {name} {version} as MALICIOUS: {summary}");
+            eprintln!("Automated repair is disabled for malicious packages.");
+        }
+        Some(haps::audit::Disposition::Unrepairable) => {
+            eprintln!("Audit flagged {name} {version} as BEYOND REPAIR: {summary}");
+            eprintln!("Automated repair is disabled for packages beyond repair.");
+        }
+        _ if finding.verdict == "block" => {
+            eprintln!("Audit blocked {name} {version}: {summary}");
+        }
+        _ => {
+            eprintln!("Audit incomplete for {name} {version}: {summary}");
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    enum Choice {
+        Stop,
+        Warn,
+        Repair,
+        Bypass,
+    }
+    let mut actions = vec![(Choice::Stop, "Stop (do not install)")];
+    if finding.is_warnable() {
+        actions.push((Choice::Warn, "Publish a public warning"));
+    }
+    if allow_repair && !finding.is_beyond_repair() && retained.is_some() {
+        actions.push((
+            Choice::Repair,
+            "Repair with agent (fix, re-audit, and install)",
+        ));
+    }
+    if !finding.is_warnable() && !finding.is_beyond_repair() && minimum == 1 {
+        actions.push((
+            Choice::Bypass,
+            "Install without audit (bypass for this operation only)",
+        ));
+    }
+    if actions.len() == 1 {
+        return Ok(FailureResolution::Abort);
+    }
+    let labels: Vec<_> = actions.iter().map(|(_, label)| *label).collect();
+    let selected = dialoguer::Select::new()
+        .with_prompt("How do you want to handle this audit failure?")
+        .items(&labels)
+        .default(0)
+        .interact_opt()?;
+    match selected.map(|index| actions[index].0) {
+        Some(Choice::Warn) => {
+            offer_warning_finding(home, config, trust, release, finding, true).await?;
+            Ok(FailureResolution::Abort)
+        }
+        Some(Choice::Repair) => {
+            let report = &retained.expect("checked retained").report_path;
+            match Box::pin(crate::cli_repair::interactive_repair(
+                home,
+                config,
+                trust,
+                release,
+                report,
+                review_args,
+                false,
+            ))
+            .await?
+            {
+                Some(candidate) => Ok(FailureResolution::Repaired(Box::new(candidate))),
+                None => Ok(FailureResolution::Abort),
+            }
+        }
+        Some(Choice::Bypass) => Ok(FailureResolution::InstallUnaudited),
+        Some(Choice::Stop) | None => Ok(FailureResolution::Abort),
+    }
+}
+
 pub(super) async fn run(
     home: &Path,
     config: &mut Config,
     trust: &mut Trust,
+    installation: &Installation,
     action: AuditAction,
     non_interactive: bool,
 ) -> Result<()> {
     match action {
+        AuditAction::Check {
+            path,
+            package,
+            recipe,
+            payload,
+            require_match,
+            no_build,
+            audit_agent: requested_agent,
+            audit_model,
+            build_execution,
+            json,
+        } => {
+            let interactive = is_interactive(non_interactive || json);
+            let agent = audit_agent(
+                requested_agent.as_deref().or(config.audit.agent.as_deref()),
+                interactive,
+            )?;
+            let model = audit_model.or_else(|| {
+                (agent != "manual")
+                    .then(|| config.audit.model.clone())
+                    .flatten()
+            });
+            let result = haps::audit::check_local(
+                home,
+                &path,
+                package.as_deref(),
+                recipe.as_deref(),
+                payload.as_deref(),
+                &agent,
+                model.as_deref(),
+                interactive,
+                !no_build,
+                build_execution.execution(),
+            )
+            .await?;
+            if require_match {
+                ensure!(
+                    result.payload_match == Some(true),
+                    "rebuilt payload differs from staged payload; fix reproducibility or omit --require-match"
+                );
+            }
+            if json {
+                println!("{}", serde_json::to_string_pretty(&result)?);
+            } else {
+                println!(
+                    "Pre-release audit passed: {} {} ({}) at {}",
+                    result.package, result.version, result.target, result.commit
+                );
+                println!("Reviewer: {}", result.reviewer.agent);
+                println!("Note: {}", terminal_text(&result.note));
+                if let Some(built) = &result.built_manifest {
+                    println!("Built manifest: {built}");
+                }
+                match result.payload_match {
+                    Some(true) => println!("Payload match: exact match with staged payload"),
+                    Some(false) => println!(
+                        "Payload match: DIFFERS from staged payload (consumers verifying binaries will fall back to local source builds)"
+                    ),
+                    None => {}
+                }
+                println!(
+                    "Note: this pre-release self-audit checks auditability before publishing; other readers still require an independent audit from their social graph."
+                );
+            }
+        }
         AuditAction::Repair { action } => {
-            crate::cli_repair::run(home, config, trust, action, non_interactive).await?;
+            crate::cli_repair::run(home, config, trust, installation, action, non_interactive)
+                .await?;
         }
         AuditAction::Settings {
             agent,

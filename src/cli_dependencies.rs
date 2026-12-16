@@ -117,7 +117,7 @@ pub(super) async fn install(
                 .map_or(0, |r| r.minimum_attestations),
         );
         if release.event.id != root.release.event.id {
-            ensure_audited(
+            let _ = ensure_audited(
                 home,
                 config,
                 trust,
