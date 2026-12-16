@@ -704,7 +704,8 @@ impl Discovery {
         .await
     }
     pub async fn export_index(&self, out: &Path, keys: &Keys) -> Result<()> {
-        let _guard = lock(&out.join("index.lock"))?;
+        let _guard = lock(&out.join("._index.lock"))?;
+        crate::model::cleanup_legacy_lock(&out.join("index.lock"));
         let previous = out.join("index.json");
         let root = self.cache.lock().await.root.clone();
         let sequence = if previous.exists() {

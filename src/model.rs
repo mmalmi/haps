@@ -495,3 +495,25 @@ pub fn lock_with_wait(path: &Path, on_wait: impl FnOnce()) -> Result<std::fs::Fi
     }
     Ok(file)
 }
+
+/// Remove an unlocked, empty legacy lockfile left inside a published directory
+/// so unencrypted `htree add` does not publish a 0-byte lockfile to Blossom.
+pub(crate) fn cleanup_legacy_lock(path: &Path) {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return;
+    };
+    if !meta.is_file() || meta.len() != 0 {
+        return;
+    }
+    let Ok(file) = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+    else {
+        return;
+    };
+    if fs2::FileExt::try_lock_exclusive(&file).is_ok() {
+        drop(file);
+        let _ = std::fs::remove_file(path);
+    }
+}

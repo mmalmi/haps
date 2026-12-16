@@ -657,7 +657,8 @@ impl Repository {
         let path = self
             .path()
             .context("publish requires a local output directory")?;
-        let _guard = lock(&path.join(".publish.lock"))?;
+        let _guard = lock(&path.join("._publish.lock"))?;
+        crate::model::cleanup_legacy_lock(&path.join(".publish.lock"));
         let mut catalog = Catalog::default();
         let mut sequence = 1;
         let mut existing = None;

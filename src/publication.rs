@@ -139,6 +139,8 @@ pub(crate) fn upload_directory(home: &Path, helper: &Path, path: &Path) -> Resul
     } else {
         None
     };
+    crate::model::cleanup_legacy_lock(&catalog.join(".publish.lock"));
+    crate::model::cleanup_legacy_lock(&catalog.join("index.lock"));
     let output = command.output()?;
     eprint!("{}", String::from_utf8_lossy(&output.stderr));
     ensure!(
@@ -228,6 +230,25 @@ mod tests {
         }
         assert!(helper_scope(directory.path(), &"index", &path)?.is_none());
         assert!(!directory.path().join("publication").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn cleanup_legacy_lock_removes_only_empty_unlocked_files() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let empty_lock = directory.path().join(".publish.lock");
+        fs::write(&empty_lock, b"")?;
+        let nonempty = directory.path().join("nonempty.lock");
+        fs::write(&nonempty, b"keep")?;
+
+        crate::model::cleanup_legacy_lock(&empty_lock);
+        crate::model::cleanup_legacy_lock(&nonempty);
+
+        assert!(
+            !empty_lock.exists(),
+            "empty unlocked legacy lock should be removed"
+        );
+        assert!(nonempty.exists(), "non-empty file must never be removed");
         Ok(())
     }
 }

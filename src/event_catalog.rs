@@ -242,6 +242,8 @@ pub fn upload(home: &Path, path: &Path, legacy_name: Option<&str>) -> Result<Str
         !name.is_empty() && !name.starts_with('-'),
         "invalid catalog name"
     );
+    crate::model::cleanup_legacy_lock(&path.join(".publish.lock"));
+    crate::model::cleanup_legacy_lock(&path.join("index.lock"));
     let mut command = std::process::Command::new(&helper);
     command.arg("add").arg(path);
     if crate::publication::supports(&helper, "add", "--unencrypted") {
