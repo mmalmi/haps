@@ -114,6 +114,36 @@ pub(crate) fn remember(scope: &Path, root: &str) -> Result<()> {
     )
 }
 
+pub(crate) fn blossom_push_summary_lines(stdout: &[u8]) -> Vec<&str> {
+    let Ok(text) = std::str::from_utf8(stdout) else {
+        return Vec::new();
+    };
+    let mut lines = Vec::new();
+    let mut in_server_list = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("file servers:") {
+            lines.push(line);
+            in_server_list = true;
+            continue;
+        }
+        if in_server_list
+            && (trimmed.starts_with("https://") || trimmed.starts_with("http://"))
+        {
+            lines.push(line);
+        } else {
+            in_server_list = false;
+        }
+    }
+    lines
+}
+
+pub(crate) fn print_blossom_push_summary(stdout: &[u8]) {
+    for line in blossom_push_summary_lines(stdout) {
+        eprintln!("{line}");
+    }
+}
+
 pub(crate) fn upload_directory(home: &Path, helper: &Path, path: &Path) -> Result<String> {
     let catalog = path.canonicalize()?;
     let scope = helper_scope(home, &catalog, helper)?;
@@ -168,6 +198,7 @@ pub(crate) fn upload_directory(home: &Path, helper: &Path, path: &Path) -> Resul
     }
     let output = command.output().context("cannot upload Hashtree catalog")?;
     eprint!("{}", String::from_utf8_lossy(&output.stderr));
+    print_blossom_push_summary(&output.stdout);
     ensure!(
         output.status.success(),
         "Hashtree content upload failed; catalog was not announced"
@@ -250,5 +281,18 @@ mod tests {
         );
         assert!(nonempty.exists(), "non-empty file must never be removed");
         Ok(())
+    }
+
+    #[test]
+    fn blossom_push_summary_lines_extracts_server_breakdown() {
+        let stdout = b"Collecting blocks...\nFound 2 blocks to push\n  file servers: 2/2 processed (2 uploaded, 0 already exist, 0 failed)\n    https://upload.iris.to (2 uploaded, 0 already exist)\n    https://blossom.example.com (2 uploaded, 0 already exist)\n\nUploaded: 2, Skipped: 0, Errors: 0\nDone!\n";
+        assert_eq!(
+            blossom_push_summary_lines(stdout),
+            vec![
+                "  file servers: 2/2 processed (2 uploaded, 0 already exist, 0 failed)",
+                "    https://upload.iris.to (2 uploaded, 0 already exist)",
+                "    https://blossom.example.com (2 uploaded, 0 already exist)",
+            ]
+        );
     }
 }

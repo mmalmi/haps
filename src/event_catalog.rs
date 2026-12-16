@@ -251,6 +251,7 @@ pub fn upload(home: &Path, path: &Path, legacy_name: Option<&str>) -> Result<Str
     }
     let output = command.args(["--publish", name]).output()?;
     eprint!("{}", String::from_utf8_lossy(&output.stderr));
+    crate::publication::print_blossom_push_summary(&output.stdout);
     ensure!(
         output.status.success(),
         "Hashtree catalog publication failed"
