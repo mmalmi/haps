@@ -424,3 +424,146 @@ async fn signed_catalog_search_and_install_through_daemon_and_standalone() -> an
     task.abort();
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn large_multi_chunk_payloads_install_across_encrypted_and_public_catalogs()
+-> anyhow::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let publisher = Keys::generate();
+    let host = Keys::generate();
+    let payload = temp.path().join("payload");
+    fs::create_dir_all(payload.join("bin"))?;
+
+    // Include one >4 MiB file (exceeding MAX_BLOCK) and one 2.5 MiB file
+    // (between DEFAULT_CHUNK_SIZE and MAX_BLOCK) so both multi-chunk `TreeNode`
+    // failure modes are exercised regardless of host binary size.
+    let large_bytes: Vec<u8> = (0..(4 * 1024 * 1024 + 350_000))
+        .map(|i| ((i * 31 + 17) & 0xff) as u8)
+        .collect();
+    let medium_bytes: Vec<u8> = (0..(2 * 1024 * 1024 + 512 * 1024))
+        .map(|i| ((i * 13 + 7) & 0xff) as u8)
+        .collect();
+    fs::write(payload.join("bin/large"), &large_bytes)?;
+    fs::write(payload.join("bin/medium"), &medium_bytes)?;
+
+    let repo_dir = temp.path().join("catalog");
+    let local = Repository::local(repo_dir.clone())?;
+    let spec = PackageSpec {
+        name: "large-public".into(),
+        version: "1.0.0".parse()?,
+        target: target().into(),
+        description: "Multi-chunk public payload fixture".into(),
+        commands: BTreeMap::from([
+            ("large".into(), "bin/large".into()),
+            ("medium".into(), "bin/medium".into()),
+        ]),
+        dependencies: Vec::new(),
+        source: None,
+        app: None,
+        desktop: None,
+    };
+    let public_release = local.publish(&publisher, spec.clone(), &payload).await?;
+
+    // Also include a legacy/versioned CHK >2 MiB payload in the same catalog so
+    // an outer-chunked `blobs/aa/bb/rest` ciphertext block is verified too.
+    let chk_spec = PackageSpec {
+        name: "large-chk".into(),
+        version: "1.0.0".parse()?,
+        target: target().into(),
+        description: "Multi-chunk CHK payload fixture".into(),
+        commands: BTreeMap::from([
+            ("large-chk".into(), "bin/large".into()),
+            ("medium-chk".into(), "bin/medium".into()),
+        ]),
+        dependencies: Vec::new(),
+        source: None,
+        app: None,
+        desktop: None,
+    };
+    let chk_manifest = local
+        .pack_payload_with_mode(
+            &chk_spec,
+            &payload,
+            haps::repository::PackingMode::VersionedChk,
+        )
+        .await?;
+    let chk_event = haps::model::sign_release(
+        &publisher,
+        &haps::model::ReleaseData {
+            schema: "haps.release.v1".into(),
+            package: chk_spec,
+            manifest: chk_manifest,
+        },
+    )?;
+    let chk_release = haps::model::Release::verify(chk_event)?;
+
+    let store = Arc::new(MemoryStore::new());
+    let encrypted_tree = HashTree::new(HashTreeConfig::new(store.clone()));
+    let encrypted_root = add_directory(&encrypted_tree, &repo_dir).await?;
+    assert!(encrypted_root.key.is_some());
+    let public_tree = HashTree::new(HashTreeConfig::new(store.clone()).public());
+    let public_root = add_directory(&public_tree, &repo_dir).await?;
+    assert!(public_root.key.is_none());
+
+    let dummy_event = EventBuilder::new(Kind::Custom(30064), "")
+        .tags(vec![
+            Tag::identifier("packages"),
+            Tag::parse(["hash", &hex::encode(encrypted_root.hash)])?,
+            Tag::parse(["l", "hashtree"])?,
+        ])
+        .sign_with_keys(&host)?;
+    let app = Router::new()
+        .route("/health", get(|| async { "ok" }))
+        .route("/ws", get(ws))
+        .route("/:hash", get(blob))
+        .with_state(Fixture {
+            store,
+            event: dummy_event,
+            delay_ms: Arc::new(AtomicU64::new(0)),
+            one_root_only: Arc::new(AtomicBool::new(false)),
+            root_requests: Arc::new(AtomicU64::new(0)),
+        });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}", listener.local_addr()?);
+    let task = tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    for (label, root) in [("encrypted", encrypted_root), ("public", public_root)] {
+        let nhash = hashtree_core::nhash_encode_full(&hashtree_core::NHashData {
+            hash: root.hash,
+            decrypt_key: root.key,
+        })?;
+        let location = format!("htree://{nhash}");
+        let cache = temp.path().join(format!("cache-{label}"));
+        let config = ClientConfig {
+            daemon_url: None,
+            local_only: false,
+            relays: vec![],
+            read_servers: vec![url.clone()],
+            resolve_window: Duration::from_secs(5),
+            request_timeout: Duration::from_secs(5),
+        };
+        let repository = Repository::hashtree(&location, &cache, config)?;
+        let install_home = temp.path().join(format!("install-{label}"));
+        let installer = Installation::new(install_home)?.with_desktop_dir(None);
+
+        for (release, large_cmd, medium_cmd) in [
+            (&public_release, "large", "medium"),
+            (&chk_release, "large-chk", "medium-chk"),
+        ] {
+            installer.install(&repository, release).await?;
+            assert_eq!(
+                fs::read(installer.command(&release.data.package.name, Some(large_cmd))?)?,
+                large_bytes
+            );
+            assert_eq!(
+                fs::read(installer.command(&release.data.package.name, Some(medium_cmd))?)?,
+                medium_bytes
+            );
+        }
+    }
+
+    task.abort();
+    Ok(())
+}

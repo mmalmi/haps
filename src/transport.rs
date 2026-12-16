@@ -61,16 +61,43 @@ impl CatalogTransport {
     /// (native unencrypted Hashtree blobs), falling back to `blobs/aa/bb/rest`
     /// for encrypted or legacy directory catalogs.
     pub async fn read_block(&self, hash: &hashtree_core::Hash, limit: usize) -> Result<Vec<u8>> {
-        use hashtree_core::Store;
+        use anyhow::{Context, ensure};
+        use hashtree_core::{HashTree, HashTreeConfig, Store, decrypt_object, sha256};
+
         let root = self.resolve_root().await?;
+        let store = self.client.store();
         if root.key.is_none()
-            && let Ok(Some(bytes)) = self.client.store().get(hash).await
+            && let Ok(Some(bytes)) = store.get(hash).await
             && bytes.len() <= limit
+            && sha256(&bytes) == *hash
         {
             return Ok(bytes);
         }
         let hex = hex::encode(hash);
         let relative = format!("blobs/{}/{}/{}", &hex[..2], &hex[2..4], &hex[4..]);
-        self.client.read_file(root, &relative, limit).await
+        let tree = HashTree::new(HashTreeConfig::new(store.clone()));
+        let cid = tree
+            .resolve(root, &relative)
+            .await?
+            .context("Hashtree file is missing")?;
+        // Public multi-chunk payloads store plaintext `TreeNode` blocks inside
+        // `blobs/aa/bb/rest`. Reading via `tree.get` would interpret that inner
+        // `TreeNode` as an outer chunk tree instead of returning the raw block.
+        // Return the resolved root block directly when its SHA-256 matches the
+        // requested block hash, and fall back to `tree.get` only when the outer
+        // catalog itself chunked the block (e.g. a >2 MiB CHK ciphertext block).
+        if let Some(raw) = store.get(&cid.hash).await? {
+            let block = match &cid.key {
+                Some(key) => decrypt_object(&raw, key)?,
+                None => raw,
+            };
+            if sha256(&block) == *hash {
+                ensure!(block.len() <= limit, "Hashtree block exceeds size limit");
+                return Ok(block);
+            }
+        }
+        tree.get(&cid, Some(limit as u64))
+            .await?
+            .context("Hashtree file is unavailable")
     }
 }
