@@ -127,9 +127,7 @@ pub(crate) fn blossom_push_summary_lines(stdout: &[u8]) -> Vec<&str> {
             in_server_list = true;
             continue;
         }
-        if in_server_list
-            && (trimmed.starts_with("https://") || trimmed.starts_with("http://"))
-        {
+        if in_server_list && (trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
             lines.push(line);
         } else {
             in_server_list = false;

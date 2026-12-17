@@ -45,18 +45,17 @@ pub fn is_deleted_software_event(event: &Event) -> bool {
     }
     let trimmed = event.content.trim();
     if trimmed.is_empty() || trimmed == "{}" {
-        let has_android_app = event
-            .tags
-            .iter()
-            .any(|t| t.as_slice().first().is_some_and(|k| k == "name") && t.content().is_some_and(|v| !v.trim().is_empty()))
-            && event
-                .tags
-                .iter()
-                .any(|t| t.as_slice().first().is_some_and(|k| k == "f") && t.content().is_some_and(|v| v.starts_with("android-")));
-        let has_legacy_catalog = event
-            .tags
-            .iter()
-            .any(|t| t.as_slice().first().is_some_and(|k| k == "haps_catalog") && t.content().is_some_and(|v| !v.trim().is_empty()));
+        let has_android_app = event.tags.iter().any(|t| {
+            t.as_slice().first().is_some_and(|k| k == "name")
+                && t.content().is_some_and(|v| !v.trim().is_empty())
+        }) && event.tags.iter().any(|t| {
+            t.as_slice().first().is_some_and(|k| k == "f")
+                && t.content().is_some_and(|v| v.starts_with("android-"))
+        });
+        let has_legacy_catalog = event.tags.iter().any(|t| {
+            t.as_slice().first().is_some_and(|k| k == "haps_catalog")
+                && t.content().is_some_and(|v| !v.trim().is_empty())
+        });
         return !has_android_app && !has_legacy_catalog;
     }
     if trimmed == "null" {
@@ -241,9 +240,8 @@ impl Announcement {
                         match fields[0].as_str() {
                             "d" | "name" | "haps_catalog" | "haps_head" => false,
                             "t" => !matches!(value, Some("haps" | "iris-game")),
-                            "r" => !value.is_some_and(|url| {
-                                is_managed_game_url(url, &publisher_npub, name)
-                            }),
+                            "r" => !value
+                                .is_some_and(|url| is_managed_game_url(url, &publisher_npub, name)),
                             _ => true,
                         }
                     })
@@ -573,7 +571,10 @@ impl Discovery {
                 continue;
             };
             let key = (event.pubkey.to_hex(), d.to_owned());
-            if latest_by_addr.get(&key).is_none_or(|old| newer(&event, old)) {
+            if latest_by_addr
+                .get(&key)
+                .is_none_or(|old| newer(&event, old))
+            {
                 latest_by_addr.insert(key, event);
             }
         }
@@ -1037,10 +1038,7 @@ mod tests {
         let manifest = Cid::parse(&game.data.manifest)?;
         assert!(manifest.key.is_none());
         let nhash = crate::event_catalog::root_hash(&manifest)?;
-        let game_page = format!(
-            "https://games.iris.to/{}/pond-hop",
-            publisher.to_bech32()?
-        );
+        let game_page = format!("https://games.iris.to/{}/pond-hop", publisher.to_bech32()?);
         let legacy_hash_play = format!(
             "https://games.iris.to/#/{}/pond-hop/play",
             publisher.to_bech32()?
@@ -1220,14 +1218,30 @@ mod tests {
         assert!(is_deleted_software_event(&tombstone));
 
         discovery.ingest([live.clone()]).await?;
-        assert_eq!(discovery.announcements(Some(keys.public_key())).await?.len(), 1);
+        assert_eq!(
+            discovery
+                .announcements(Some(keys.public_key()))
+                .await?
+                .len(),
+            1
+        );
 
         discovery.ingest([tombstone]).await?;
-        assert!(discovery.announcements(Some(keys.public_key())).await?.is_empty());
+        assert!(
+            discovery
+                .announcements(Some(keys.public_key()))
+                .await?
+                .is_empty()
+        );
 
         // Re-ingesting the stale older live event does not resurrect the deleted package.
         discovery.ingest([live]).await?;
-        assert!(discovery.announcements(Some(keys.public_key())).await?.is_empty());
+        assert!(
+            discovery
+                .announcements(Some(keys.public_key()))
+                .await?
+                .is_empty()
+        );
         Ok(())
     }
 }
