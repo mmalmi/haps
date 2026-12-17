@@ -45,9 +45,12 @@
   import MarkdownContent from '../components/MarkdownContent.svelte'
   import PackageTile from '../components/PackageTile.svelte'
   import Platforms from '../components/Platforms.svelte'
+  import PublicLikeConfirmDialog from '../components/PublicLikeConfirmDialog.svelte'
   import ReleaseInstall from '../components/ReleaseInstall.svelte'
   import Statements from '../components/Statements.svelte'
+  import { accounts } from '../lib/accounts.svelte'
   import { catalog, latestGroup, packageKey, versionGroups } from '../lib/catalog.svelte'
+  import { acknowledgePublicLike, needsPublicLikeConfirm, packageLikes } from '../lib/likes.svelte'
   import { classifyClaim } from '../lib/haps/claims'
   import { packagePath, publisherPath, releasePath } from '../lib/haps/install'
   import { routeHref, router } from '../lib/router.svelte'
@@ -73,11 +76,16 @@
   let shots = $state.raw<ReadyShot[]>([])
   let lightboxIndex = $state<number | null>(null)
   let lightboxUrl = $state('')
+  let likeError = $state('')
+  let confirmPublicLike = $state(false)
 
   $effect(() => {
     void catalog.loadPackage(publisher, name)
     void catalog.loadNameCollisions(name)
     void zapstore.loadApp(publisher, name)
+    packageLikes.observe([{ publisher, appId: name }])
+    likeError = ''
+    confirmPublicLike = false
   })
 
   const announcement = $derived(catalog.packages.get(packageKey(publisher, name)))
@@ -293,6 +301,40 @@
     return asset.filename || shortId(asset.hash)
   }
   const commentVersion = $derived(latest?.version.raw ?? selectedZapRelease?.version ?? '')
+  const likeSummary = $derived(packageLikes.summary(publisher, name))
+  const likeCount = $derived(likeSummary?.count ?? 0)
+  const likedByMe = $derived(Boolean(likeSummary?.likedByViewer))
+  const likeBusy = $derived(packageLikes.isBusy(publisher, name))
+  const signInHref = $derived(routeHref(`/profiles?from=${encodeURIComponent(router.currentRoute)}`))
+
+  async function performAppLike() {
+    likeError = ''
+    try {
+      await packageLikes.toggle({
+        publisher,
+        appId: name,
+        eventId: announcement?.event.id ?? zapApp?.event.id,
+      })
+    } catch (e) {
+      likeError = e instanceof Error ? e.message : 'Could not update like.'
+    }
+  }
+
+  function onAppLikeClick() {
+    if (likeBusy) return
+    likeError = ''
+    if (!likedByMe && needsPublicLikeConfirm(accounts.active)) {
+      confirmPublicLike = true
+      return
+    }
+    void performAppLike()
+  }
+
+  function confirmAndLikeApp() {
+    confirmPublicLike = false
+    acknowledgePublicLike(accounts.active)
+    void performAppLike()
+  }
 
   function tally(ids: string[]) {
     let audits = 0
@@ -350,8 +392,42 @@
   <header class="title">
     <PackageTile author={publisher} {name} src={nativeListing?.icon ?? zapApp?.icon} size={64} />
     <div class="title-body">
-      <h1>{displayTitle}</h1>
+      <div class="title-row">
+        <h1>{displayTitle}</h1>
+        {#if accounts.active}
+          <button
+            type="button"
+            class="secondary like-app-btn"
+            class:liked={likedByMe}
+            aria-pressed={likedByMe}
+            aria-label={likedByMe
+              ? `Unlike ${displayTitle}${likeCount ? ` (${likeCount})` : ''}`
+              : `Like ${displayTitle}${likeCount ? ` (${likeCount})` : ''}`}
+            title={likedByMe ? 'Remove public like' : 'Public Nostr like'}
+            disabled={likeBusy}
+            data-testid="package-like-button"
+            onclick={onAppLikeClick}
+          >
+            <Icon name={likedByMe ? 'heart' : 'heartOutline'} size={15} />
+            <span>{likedByMe ? 'Liked' : 'Like'}</span>
+            {#if likeCount > 0}<span class="like-count">{likeCount}</span>{/if}
+          </button>
+        {:else}
+          <a
+            class="secondary like-app-btn"
+            href={signInHref}
+            aria-label={`Sign in to like ${displayTitle}${likeCount ? ` (${likeCount})` : ''}`}
+            title="Sign in to publish a public Nostr like"
+            data-testid="package-like-button"
+          >
+            <Icon name="heartOutline" size={15} />
+            <span>Like</span>
+            {#if likeCount > 0}<span class="like-count">{likeCount}</span>{/if}
+          </a>
+        {/if}
+      </div>
       {#if summaryText}<p class="description">{summaryText}</p>{/if}
+      {#if likeError}<p class="like-error" role="alert">{likeError}</p>{/if}
       <div class="title-chips">
         {#if zapApp && zapApp.name !== zapApp.id}<span class="chip mono">{zapApp.id}</span>{/if}
         {#if zapApp?.license}<span class="chip positive">{zapApp.license}</span>{/if}
@@ -671,6 +747,12 @@
   </section>
 {/if}
 
+<PublicLikeConfirmDialog
+  open={confirmPublicLike}
+  onCancel={() => (confirmPublicLike = false)}
+  onConfirm={confirmAndLikeApp}
+/>
+
 {#if lightboxIndex !== null && lightboxUrl}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -710,19 +792,50 @@
     display: flex;
     gap: 18px;
     align-items: flex-start;
+    max-width: 820px;
     margin-bottom: 22px;
   }
   .title-body {
     min-width: 0;
     flex: 1;
   }
+  .title-row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px 14px;
+    flex-wrap: wrap;
+    margin-bottom: 6px;
+  }
   h1 {
-    margin: 0 0 6px;
+    margin: 0;
     font-size: clamp(28px, 4.4vw, 42px);
     letter-spacing: -1.3px;
     font-weight: 650;
     line-height: 1.1;
     overflow-wrap: anywhere;
+  }
+  .like-app-btn {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 12px;
+    font-size: 13px;
+    text-decoration: none;
+    margin-top: 4px;
+  }
+  .like-app-btn.liked {
+    color: var(--danger-text, #e11d48);
+    border-color: color-mix(in srgb, var(--danger-text, #e11d48) 45%, var(--control-border));
+  }
+  .like-count {
+    font-variant-numeric: tabular-nums;
+  }
+  .like-error {
+    color: var(--danger-text);
+    font-size: 13px;
+    margin: 6px 0 0;
   }
   .description {
     color: var(--text-muted);

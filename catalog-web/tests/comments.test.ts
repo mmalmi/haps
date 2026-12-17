@@ -22,6 +22,20 @@ import {
   summarizeCommentLikes,
 } from '../src/lib/comments'
 import { computeRelationship, isAuthorVisible, snapshotRoot } from '../src/lib/social-graph-model'
+import {
+  acknowledgePublicLike,
+  buildPackageLikeDraft,
+  buildPackageUnlikeDraft,
+  LIKE_SCORE_CAP,
+  LIKE_SCORE_WEIGHT,
+  needsPublicLikeConfirm,
+  packageLikeCoordinate,
+  parsePackageLike,
+  parsePackageLikeCoordinate,
+  popularityLift,
+  rankCatalogItems,
+  summarizePackageLikes,
+} from '../src/lib/likes.svelte'
 import { parseRoute } from '../src/lib/router.svelte'
 import { plainSummary, socialProfileUrl } from '../src/lib/names.svelte'
 import { validateImgProxyInput } from '../src/lib/imgproxy.svelte'
@@ -261,5 +275,165 @@ describe('unified routing, social links, imgproxy settings, and plain summaries'
     expect(plainSummary('## Heading\nCheck [this **app**](https://example.com) ![img](https://x/y.png)\n\nnow')).toBe(
       'Heading Check this app now',
     )
+  })
+})
+
+describe('NIP-25 package likes, social-graph filtering, and catalog ranking', () => {
+  it('drafts, parses, and validates addressable kind-32267 package likes while rejecting comment likes and negative content', () => {
+    const now = Math.floor(Date.now() / 1000)
+    const coord = packageLikeCoordinate(pubHex, 'iris-chat')
+    expect(coord).toBe(`32267:${pubHex}:iris-chat`)
+    expect(parsePackageLikeCoordinate(coord)).toEqual({ publisher: pubHex, appId: 'iris-chat' })
+    expect(parsePackageLikeCoordinate(`30078:${pubHex}:iris-chat`)).toBeNull()
+
+    const listingEventId = 'a'.repeat(64)
+    const draft = buildPackageLikeDraft({ publisher: pubHex, appId: 'iris-chat', eventId: listingEventId }, now - 5)
+    expect(draft.kind).toBe(REACTION_KIND)
+    expect(draft.content).toBe('+')
+    expect(draft.tags).toEqual([
+      ['a', coord],
+      ['e', listingEventId, '', pubHex],
+      ['p', pubHex],
+      ['k', '32267'],
+    ])
+
+    const signed = finalizeEvent(draft, aliceKey)
+    const parsed = parsePackageLike(signed, new Set([coord]), now)
+    expect(parsed?.coordinate).toBe(coord)
+    expect(parsed?.pubkey).toBe(getPublicKey(aliceKey))
+
+    // Rejects unknown coordinate, comment reactions (k=1111), and negative content.
+    expect(parsePackageLike(signed, new Set([packageLikeCoordinate(pubHex, 'other')]), now)).toBeNull()
+    const commentReaction = finalizeEvent(
+      {
+        kind: REACTION_KIND,
+        created_at: now - 4,
+        tags: [
+          ['a', coord],
+          ['e', 'b'.repeat(64)],
+          ['k', String(COMMENT_KIND)],
+        ],
+        content: '+',
+      },
+      aliceKey,
+    )
+    expect(parsePackageLike(commentReaction, new Set([coord]), now)).toBeNull()
+
+    const dislike = finalizeEvent(
+      {
+        kind: REACTION_KIND,
+        created_at: now - 3,
+        tags: [
+          ['a', coord],
+          ['k', '32267'],
+        ],
+        content: '-',
+      },
+      aliceKey,
+    )
+    expect(parsePackageLike(dislike, new Set([coord]), now)).toBeNull()
+  })
+
+  it('counts only non-muted, non-overmuted in-graph likes, honors NIP-09 unlikes, and ranks catalog items', async () => {
+    const now = Math.floor(Date.now() / 1000)
+    const rootSk = generateSecretKey()
+    const rootPk = getPublicKey(rootSk)
+    const directSk = generateSecretKey()
+    const directPk = getPublicKey(directSk)
+    const fofSk = generateSecretKey()
+    const fofPk = getPublicKey(fofSk)
+    const mutedSk = generateSecretKey()
+    const mutedPk = getPublicKey(mutedSk)
+    const overmutedSk = generateSecretKey()
+    const overmutedPk = getPublicKey(overmutedSk)
+    const outsiderSk = generateSecretKey()
+    const outsiderPk = getPublicKey(outsiderSk)
+    const muterSks = [generateSecretKey(), generateSecretKey(), generateSecretKey(), generateSecretKey()]
+    const muterPks = muterSks.map((sk) => getPublicKey(sk))
+
+    const graph = new SocialGraph(snapshotRoot)
+    await graph.setRoot(rootPk)
+    graph.handleEvent(
+      [
+        finalizeEvent(
+          { kind: 3, created_at: now - 500, tags: [directPk, ...muterPks].map((pk) => ['p', pk]), content: '' },
+          rootSk,
+        ),
+        finalizeEvent({ kind: 10000, created_at: now - 500, tags: [['p', mutedPk]], content: '' }, rootSk),
+        finalizeEvent(
+          { kind: 3, created_at: now - 500, tags: [['p', fofPk], ['p', mutedPk], ['p', overmutedPk]], content: '' },
+          directSk,
+        ),
+        ...muterSks.map((sk) =>
+          finalizeEvent({ kind: 10000, created_at: now - 500, tags: [['p', overmutedPk]], content: '' }, sk),
+        ),
+      ],
+      true,
+    )
+    const relFor = (pk: string) => computeRelationship(graph, pk, rootPk, rootPk)
+    const allowLiker = (pk: string) => isAuthorVisible(relFor(pk), false)
+
+    const appPopular = { key: 'a-pop', author: directPk, name: 'popular', updatedAt: now - 5 * 86_400 }
+    const appFresh = { key: 'b-fresh', author: directPk, name: 'fresh', updatedAt: now - 60 }
+    const appOvermuted = { key: 'c-over', author: overmutedPk, name: 'spam', updatedAt: now - 10 }
+    const appOutside = { key: 'd-out', author: outsiderPk, name: 'outside', updatedAt: now - 5 }
+
+    // 2 valid in-graph likes on appPopular (plus duplicate from directSk and unliked reaction from rootSk)
+    const lPop1 = parsePackageLike(finalizeEvent(buildPackageLikeDraft({ publisher: directPk, appId: 'popular' }, now - 40), directSk), undefined, now)!
+    const lPop1Dup = parsePackageLike(finalizeEvent(buildPackageLikeDraft({ publisher: directPk, appId: 'popular' }, now - 35), directSk), undefined, now)!
+    const lPop2 = parsePackageLike(finalizeEvent(buildPackageLikeDraft({ publisher: directPk, appId: 'popular' }, now - 30), fofSk), undefined, now)!
+    const lPopRoot = parsePackageLike(finalizeEvent(buildPackageLikeDraft({ publisher: directPk, appId: 'popular' }, now - 25), rootSk), undefined, now)!
+    const delRoot = parseDeletion(finalizeEvent(buildPackageUnlikeDraft([{ id: lPopRoot.id, createdAt: lPopRoot.createdAt }], now - 20), rootSk), now)!
+
+    // Invalid likes on appFresh from muted, overmuted, outsider accounts
+    const lFreshMuted = parsePackageLike(finalizeEvent(buildPackageLikeDraft({ publisher: directPk, appId: 'fresh' }, now - 15), mutedSk), undefined, now)!
+    const lFreshOver = parsePackageLike(finalizeEvent(buildPackageLikeDraft({ publisher: directPk, appId: 'fresh' }, now - 14), overmutedSk), undefined, now)!
+    const lFreshOut = parsePackageLike(finalizeEvent(buildPackageLikeDraft({ publisher: directPk, appId: 'fresh' }, now - 13), outsiderSk), undefined, now)!
+
+    const tombstones = buildDeletionTombstones([delRoot])
+    const summaries = summarizePackageLikes(
+      [lPop1, lPop1Dup, lPop2, lPopRoot, lFreshMuted, lFreshOver, lFreshOut],
+      tombstones,
+      allowLiker,
+      directPk,
+    )
+    const popCoord = packageLikeCoordinate(directPk, 'popular')
+    const freshCoord = packageLikeCoordinate(directPk, 'fresh')
+    expect(summaries.get(popCoord)?.count).toBe(2)
+    expect(summaries.get(popCoord)?.likedByViewer).toBe(true)
+    expect(summaries.get(freshCoord)?.count ?? 0).toBe(0)
+
+    // Popularity lift matches Iris Games formula and cap.
+    expect(popularityLift(0)).toBe(0)
+    expect(popularityLift(1)).toBeCloseTo(LIKE_SCORE_WEIGHT, 6)
+    expect(popularityLift(100)).toBe(LIKE_SCORE_CAP)
+
+    // With 0 likes, ranking reduces to inNetwork first then newest-first.
+    const zeroRanked = rankCatalogItems(
+      [appPopular, appFresh, appOutside],
+      relFor,
+      () => 0,
+      now,
+    )
+    expect(zeroRanked.map((i) => i.name)).toEqual(['fresh', 'popular', 'outside'])
+
+    // With 2 verified in-graph likes on appPopular, it rises above newer unliked appFresh,
+    // while out-of-network and overmuted apps never outrank in-network apps.
+    const withLikes = rankCatalogItems(
+      [appPopular, appFresh, appOvermuted, appOutside],
+      relFor,
+      (author, name) => {
+        if (author === overmutedPk && name === 'spam') return 50
+        return summaries.get(packageLikeCoordinate(author, name))?.count ?? 0
+      },
+      now,
+    )
+    expect(withLikes.map((i) => i.name)).toEqual(['popular', 'fresh', 'outside', 'spam'])
+
+    // First-like confirmation prompts once per viewer and skips if already liked or acknowledged.
+    expect(needsPublicLikeConfirm(rootPk, false)).toBe(true)
+    expect(needsPublicLikeConfirm(rootPk, true)).toBe(false)
+    acknowledgePublicLike(rootPk)
+    expect(needsPublicLikeConfirm(rootPk, false)).toBe(false)
   })
 })

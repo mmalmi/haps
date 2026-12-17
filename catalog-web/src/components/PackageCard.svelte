@@ -1,11 +1,12 @@
 <script lang="ts">
+  import Icon from './Icon.svelte'
   import Identity from './Identity.svelte'
   import PackageTile from './PackageTile.svelte'
   import Platforms from './Platforms.svelte'
   import type { Listing } from '../lib/listing'
   import { formatRelative } from '../lib/names.svelte'
 
-  let { item, sameName = 0 }: { item: Listing; sameName?: number } = $props()
+  let { item, sameName = 0, likes = 0 }: { item: Listing; sameName?: number; likes?: number } = $props()
 </script>
 
 <article class="card">
@@ -20,6 +21,11 @@
       <div class="meta">
         {#if item.version}<span class="version mono">{item.version}</span>{/if}
         <Platforms targets={item.targets} compact />
+        {#if likes > 0}
+          <span class="likes" aria-label={`${likes} ${likes === 1 ? 'like' : 'likes'}`}>
+            <Icon name="heart" size={12} />{likes}
+          </span>
+        {/if}
       </div>
     </a>
     <div class="by">
@@ -95,6 +101,14 @@
     font-size: 12px;
     overflow-wrap: anywhere;
     color: var(--command);
+  }
+  .likes {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12px;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
   }
   .by {
     display: flex;

@@ -3,6 +3,7 @@
   import PackageCard from '../components/PackageCard.svelte'
   import Statements from '../components/Statements.svelte'
   import { catalog } from '../lib/catalog.svelte'
+  import { packageLikes } from '../lib/likes.svelte'
   import { displayName } from '../lib/names.svelte'
   import { hapsListing, zapstoreListing } from '../lib/listing'
   import { INDEXER } from '../lib/zapstore'
@@ -23,6 +24,9 @@
   const items = $derived(
     [...hapsItems, ...zapItems].sort((a, b) => b.updatedAt - a.updatedAt || a.name.localeCompare(b.name)),
   )
+  $effect(() => {
+    packageLikes.observe(items.map((item) => ({ publisher: item.author, appId: item.name })))
+  })
   const loading = $derived(
     catalog.packageStatus.get(publisher) !== 'ready' || zapstore.authorStatus.get(publisher) === 'loading',
   )
@@ -47,7 +51,7 @@
 <section>
   <p class="section-label">Apps {#if items.length}({items.length}){/if}</p>
   {#each items as item (item.key)}
-    <PackageCard {item} />
+    <PackageCard {item} likes={packageLikes.count(item.author, item.name)} />
   {:else}
     <p class="muted">{loading ? 'Reading signed apps…' : 'No signed apps from this account were found.'}</p>
   {/each}

@@ -13,8 +13,10 @@
   import { untrack } from 'svelte'
   import Icon from './Icon.svelte'
   import Identity from './Identity.svelte'
+  import PublicLikeConfirmDialog from './PublicLikeConfirmDialog.svelte'
   import { accounts } from '../lib/accounts.svelte'
   import { catalog } from '../lib/catalog.svelte'
+  import { acknowledgePublicLike, needsPublicLikeConfirm } from '../lib/likes.svelte'
   import {
     appAnchor,
     buildCommentDraft,
@@ -78,6 +80,7 @@
   let replyDraft = $state('')
   let busy = $state(false)
   let likingIds = $state.raw<Set<string>>(new Set())
+  let pendingConfirmLike = $state<ParsedComment | null>(null)
   let error = $state('')
   const ownReactionTime = new Map<string, number>()
 
@@ -296,6 +299,18 @@
     )
   })
 
+  const viewerHasLikedAnyComment = $derived.by(() => {
+    for (const info of likeMap.values()) {
+      if (info.likedByViewer) return true
+    }
+    return false
+  })
+  $effect(() => {
+    if (viewerHasLikedAnyComment && accounts.active) {
+      acknowledgePublicLike(accounts.active)
+    }
+  })
+
   const threads = $derived.by(() => {
     void social.version
     return buildThread(visibleComments, {
@@ -371,6 +386,7 @@
         )
         await publishEvent(event)
         ownReactionTime.set(reactKey, event.created_at)
+        acknowledgePublicLike(viewer)
         ingestReactionOrDeletion(key, [event])
       }
     } catch (e) {
@@ -380,6 +396,22 @@
       cleaned.delete(comment.id)
       likingIds = cleaned
     }
+  }
+
+  function onCommentLikeClick(comment: ParsedComment, liked: boolean) {
+    if (!accounts.active || likingIds.has(comment.id)) return
+    if (!liked && needsPublicLikeConfirm(accounts.active, viewerHasLikedAnyComment)) {
+      pendingConfirmLike = comment
+      return
+    }
+    void toggleLike(comment)
+  }
+
+  function confirmCommentLike() {
+    const target = pendingConfirmLike
+    pendingConfirmLike = null
+    acknowledgePublicLike(accounts.active)
+    if (target) void toggleLike(target)
   }
 
   function handleKey(event: KeyboardEvent, text: string, parent?: { id: string; pubkey: string }) {
@@ -407,9 +439,10 @@
       aria-label={liked
         ? `Unlike comment${count ? ` (${count})` : ''}`
         : `Like comment${count ? ` (${count})` : ''}`}
+      title={liked ? 'Remove public like' : 'Public Nostr like'}
       disabled={isLiking}
       data-testid={`comment-like-${comment.id}`}
-      onclick={() => void toggleLike(comment)}
+      onclick={() => onCommentLikeClick(comment, liked)}
     >
       <Icon name={liked ? 'heart' : 'heartOutline'} size={13} />
       {#if count > 0}<span class="like-count">{count}</span>{/if}
@@ -419,6 +452,7 @@
       class="ghost tiny like-btn"
       href={signInHref}
       aria-label={`Sign in to like comment${count ? ` (${count})` : ''}`}
+      title="Sign in to publish a public Nostr like"
       data-testid={`comment-like-${comment.id}`}
     >
       <Icon name="heartOutline" size={13} />
@@ -588,6 +622,12 @@
     </ul>
   {/if}
 </section>
+
+<PublicLikeConfirmDialog
+  open={pendingConfirmLike !== null}
+  onCancel={() => (pendingConfirmLike = null)}
+  onConfirm={confirmCommentLike}
+/>
 
 <style>
   .comments {

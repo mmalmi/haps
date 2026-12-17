@@ -9,8 +9,8 @@
   import { HAPS_PUBLISH_URL } from '../lib/config'
   import { osFamily, PLATFORM_ICON, type OsFamily } from '../lib/haps/platforms'
   import { ListPresentation } from '../lib/list-presentation.svelte'
+  import { packageLikes, rankCatalogItems } from '../lib/likes.svelte'
   import { hapsListing, zapstoreListing } from '../lib/listing'
-  import { inNetwork } from '../lib/relationships'
   import { routeHref, router } from '../lib/router.svelte'
   import { social } from '../lib/social.svelte'
   import { zapstore } from '../lib/zapstore-list.svelte'
@@ -42,18 +42,24 @@
     void social.loadSubjects(publishers)
     catalog.loadProfiles(publishers)
   })
+  $effect(() => {
+    packageLikes.observe(items.map((item) => ({ publisher: item.author, appId: item.name })))
+  })
 
   // Haps packages match as `haps search` does: every term in the name or
   // description. Zapstore's relay already searched its listings.
   const ranked = $derived.by(() => {
     const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
     void social.version
-    return items
+    void packageLikes.version
+    const filtered = items
       .filter((item) => item.source === 'zapstore' || terms.every((t) => `${item.name} ${item.displayName ?? ''} ${item.description}`.toLowerCase().includes(t)))
       .filter((item) => !os || item.targets.some((t) => osFamily(t) === os))
-      .map((item) => ({ item, near: inNetwork(social.relationship(item.author)) ? 0 : 1 }))
-      .sort((x, y) => x.near - y.near || y.item.updatedAt - x.item.updatedAt || x.item.key.localeCompare(y.item.key))
-      .map((x) => x.item)
+    return rankCatalogItems(
+      filtered,
+      (author) => social.relationship(author),
+      (author, name) => packageLikes.count(author, name),
+    )
   })
   const byKey = $derived(new Map(ranked.map((item) => [item.key, item])))
   const settling = $derived(catalog.indexStatus !== 'ready' || social.status !== 'ready' || (android && zapstore.status === 'loading'))
@@ -148,7 +154,11 @@
   </div>
   <div class="list" bind:this={list}>
     {#each shown as item (item.key)}
-      <PackageCard {item} sameName={item.source === 'haps' ? (byName.get(item.name) ?? 1) - 1 : 0} />
+      <PackageCard
+        {item}
+        sameName={item.source === 'haps' ? (byName.get(item.name) ?? 1) - 1 : 0}
+        likes={packageLikes.count(item.author, item.name)}
+      />
     {/each}
   </div>
   {#if presentation.painted && !shown.length && !settling}
