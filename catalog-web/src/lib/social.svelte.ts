@@ -8,6 +8,7 @@ import { verifySigned } from './haps/model'
 import { lookup } from './net/nostr'
 import {
   emptyRelationship,
+  isAuthorVisible as isAuthorVisibleModel,
   snapshotRoot,
   type ConnectionKind,
   type ConnectionsResult,
@@ -15,7 +16,15 @@ import {
 } from './social-graph-model'
 import type { GraphWorkerReply, GraphWorkerRequest } from './social-graph-worker'
 
-export { OVERMUTE_THRESHOLD, snapshotRoot, type ConnectionKind, type ConnectionsResult, type Relationship } from './social-graph-model'
+export {
+  MAX_VISIBLE_FOLLOW_DISTANCE,
+  OVERMUTE_THRESHOLD,
+  isAuthorVisible,
+  snapshotRoot,
+  type ConnectionKind,
+  type ConnectionsResult,
+  type Relationship,
+} from './social-graph-model'
 
 const HEX_PUBKEY = /^[0-9a-f]{64}$/
 const BATCH = 200
@@ -314,6 +323,21 @@ class Social {
   relationship(subject: string): Relationship {
     void this.version
     return this.relationships.get(subject) ?? emptyRelationship(subject, this.viewer, this.isPublicGraph)
+  }
+
+  hasRelationship(subject: string): boolean {
+    void this.version
+    return this.relationships.has(subject)
+  }
+
+  isAuthorVisible(subject: string, isOfficial = false): boolean {
+    void this.version
+    if (!HEX_PUBKEY.test(subject)) return false
+    if (this.viewer !== null && subject === this.viewer) return true
+    if (this.status !== 'ready') return isOfficial
+    const rel = this.relationships.get(subject)
+    if (!rel) return isOfficial
+    return isAuthorVisibleModel(rel, isOfficial)
   }
 }
 

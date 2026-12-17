@@ -124,8 +124,8 @@
   <section class="qa">
     <h2><Icon name="comment" size={18} /> Comments &amp; privacy</h2>
     <ul class="bullets">
-      <li><strong>Open Nostr comments</strong> — Threaded NIP-22 comments sync across compatible Nostr app catalogs.</li>
-      <li><strong>Automatic spam hiding</strong> — Accounts muted in your network are hidden automatically (with a toggle to show them).</li>
+      <li><strong>Open Nostr comments &amp; likes</strong> — Threaded NIP-22 comments and NIP-25 likes sync across compatible Nostr catalogs, sorted by likes or newest.</li>
+      <li><strong>Social-graph filtering</strong> — Only comments and likes from non-overmuted accounts within your active social graph are shown and counted.</li>
       <li><strong>Private browsing</strong> — Browsing and searching are completely anonymous; signing in never publishes anything unless you post a comment.</li>
       <li><strong>Image proxy</strong> — External icons, avatars, and screenshots load through an image proxy by default, configurable in <a href={routeHref('/settings')}>Settings</a>.</li>
     </ul>

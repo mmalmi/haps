@@ -10,6 +10,7 @@ export const snapshotUsers = provenance.snapshot.users
 
 /** Haps' nearest-distance overmute rule (src/trust.rs, Iris feeds). */
 export const OVERMUTE_THRESHOLD = 3
+export const MAX_VISIBLE_FOLLOW_DISTANCE = 5
 export const UNKNOWN_FOLLOW_DISTANCE = 1000
 
 const HEX_PUBKEY = /^[0-9a-f]{64}$/
@@ -74,6 +75,27 @@ export function emptyRelationship(subject: string, viewer: string | null, public
     overmuted: false,
     publicGraph,
   }
+}
+
+/**
+ * Whether an author is visible in social-graph-filtered surfaces (matches Iris Games & nostreddit):
+ * - Always allows the signed-in viewer (`self`).
+ * - Always hides directly muted authors.
+ * - Allows `isOfficial` (e.g. a package's own publisher in its thread) unless directly muted.
+ * - Allows the active discovery root and direct follows (unless directly muted).
+ * - Hides overmuted authors and authors outside the social graph (beyond `maxDistance`).
+ */
+export function isAuthorVisible(
+  relationship: Pick<Relationship, 'self' | 'muted' | 'isRoot' | 'follows' | 'overmuted' | 'distance'>,
+  isOfficial = false,
+  maxDistance = MAX_VISIBLE_FOLLOW_DISTANCE,
+): boolean {
+  if (relationship.self) return true
+  if (relationship.muted) return false
+  if (isOfficial) return true
+  if (relationship.isRoot || relationship.follows) return true
+  if (relationship.overmuted) return false
+  return relationship.distance !== null && relationship.distance <= maxDistance
 }
 
 export function discoveryGraphMinimum(embeddedUsers = 0): number {

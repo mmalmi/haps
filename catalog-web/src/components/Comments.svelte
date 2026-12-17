@@ -1,9 +1,11 @@
 <script module lang="ts">
   import { SvelteMap } from 'svelte/reactivity'
-  import type { ParsedComment } from '../lib/comments'
+  import type { ParsedComment, ParsedCommentLike, ParsedDeletion } from '../lib/comments'
 
-  // Cache comments per thread key across navigations so Back/Forward is instant.
+  // Cache comments, likes, and deletions per thread key across navigations so Back/Forward is instant.
   const commentCache = new SvelteMap<string, Map<string, ParsedComment>>()
+  const likeCache = new SvelteMap<string, Map<string, ParsedCommentLike>>()
+  const deletionCache = new SvelteMap<string, Map<string, ParsedDeletion>>()
   const threadStatus = new SvelteMap<string, 'loading' | 'ready'>()
 </script>
 
@@ -16,11 +18,26 @@
   import {
     appAnchor,
     buildCommentDraft,
+    buildCommentLikeDraft,
+    buildDeletionTombstones,
     buildThread,
+    buildUnlikeDraft,
     COMMENT_KIND,
+    commentProximityRank,
+    DELETION_KIND,
+    filterVisibleComments,
     legacyHapsCoordinate,
     MAX_COMMENT_LENGTH,
+    MAX_RAW_COMMENTS,
+    MAX_RAW_DELETIONS,
+    MAX_RAW_REACTIONS,
     parseComment,
+    parseCommentLike,
+    parseDeletion,
+    REACTION_KIND,
+    summarizeCommentLikes,
+    type CommentLikeSummary,
+    type CommentSort,
   } from '../lib/comments'
   import { ZAPSTORE_RELAY } from '../lib/config'
   import { formatRelative } from '../lib/names.svelte'
@@ -51,14 +68,71 @@
     return set
   })
   const releaseSet = $derived(new Set(releaseIds))
-  const cacheKey = $derived(`${anchor.coordinate}|${includeZapstore ? 'z' : ''}|${includeLegacyHaps ? 'h' : ''}|${releaseIds.join(',')}`)
+  const cacheKey = $derived(
+    `${anchor.coordinate}|${includeZapstore ? 'z' : ''}|${includeLegacyHaps ? 'h' : ''}|${releaseIds.join(',')}`,
+  )
 
+  let sort = $state<CommentSort>('top')
   let draft = $state('')
   let replyTo = $state<{ id: string; pubkey: string } | null>(null)
   let replyDraft = $state('')
   let busy = $state(false)
+  let likingIds = $state.raw<Set<string>>(new Set())
   let error = $state('')
-  let showMuted = $state(false)
+  const ownReactionTime = new Map<string, number>()
+
+  function ingestCommentEvents(
+    key: string,
+    events: import('nostr-tools/pure').Event[],
+    coordSet: ReadonlySet<string>,
+    relSet: ReadonlySet<string>,
+  ) {
+    const current = new Map(untrack(() => commentCache.get(key)) ?? [])
+    let changed = false
+    for (const ev of events) {
+      if (current.has(ev.id) || current.size >= MAX_RAW_COMMENTS) continue
+      const parsed = parseComment(ev, coordSet, relSet)
+      if (parsed) {
+        current.set(parsed.id, parsed)
+        changed = true
+      }
+    }
+    if (changed) commentCache.set(key, current)
+  }
+
+  function ingestReactionOrDeletion(
+    key: string,
+    events: import('nostr-tools/pure').Event[],
+    knownIds?: ReadonlySet<string>,
+  ) {
+    const currentLikes = new Map(untrack(() => likeCache.get(key)) ?? [])
+    const currentDels = new Map(untrack(() => deletionCache.get(key)) ?? [])
+    let likesChanged = false
+    let delsChanged = false
+    for (const ev of events) {
+      if (ev.kind === REACTION_KIND) {
+        if (currentLikes.has(ev.id) || currentLikes.size >= MAX_RAW_REACTIONS) continue
+        const parsed = parseCommentLike(ev, knownIds)
+        if (parsed) {
+          if (accounts.active && parsed.pubkey === accounts.active) {
+            const reactKey = `${parsed.pubkey}:${parsed.targetId}`
+            ownReactionTime.set(reactKey, Math.max(ownReactionTime.get(reactKey) ?? 0, parsed.createdAt))
+          }
+          currentLikes.set(parsed.id, parsed)
+          likesChanged = true
+        }
+      } else if (ev.kind === DELETION_KIND) {
+        if (currentDels.has(ev.id) || currentDels.size >= MAX_RAW_DELETIONS) continue
+        const parsed = parseDeletion(ev)
+        if (parsed) {
+          currentDels.set(parsed.id, parsed)
+          delsChanged = true
+        }
+      }
+    }
+    if (likesChanged) likeCache.set(key, currentLikes)
+    if (delsChanged) deletionCache.set(key, currentDels)
+  }
 
   $effect(() => {
     const key = cacheKey
@@ -68,22 +142,13 @@
     const coords = [...coordSet]
     const relIds = [...relSet]
     const zap = includeZapstore
+    social.warm()
     if (untrack(() => threadStatus.get(key))) return
     untrack(() => threadStatus.set(key, 'loading'))
     const controller = new AbortController()
     const ingest = (events: import('nostr-tools/pure').Event[]) => {
       if (controller.signal.aborted) return
-      const current = new Map(untrack(() => commentCache.get(key)) ?? [])
-      let changed = false
-      for (const ev of events) {
-        if (current.has(ev.id)) continue
-        const parsed = parseComment(ev, coordSet, relSet)
-        if (parsed) {
-          current.set(parsed.id, parsed)
-          changed = true
-        }
-      }
-      if (changed) commentCache.set(key, current)
+      ingestCommentEvents(key, events, coordSet, relSet)
     }
 
     const filters = [
@@ -119,24 +184,135 @@
   })
 
   const allComments = $derived([...(commentCache.get(cacheKey)?.values() ?? [])])
-  const authors = $derived([...new Set(allComments.map((c) => c.pubkey))])
+  const allLikes = $derived([...(likeCache.get(cacheKey)?.values() ?? [])])
+  const allDeletions = $derived([...(deletionCache.get(cacheKey)?.values() ?? [])])
+  const tombstones = $derived(buildDeletionTombstones(allDeletions))
+
+  // Load social-graph relationships for every raw comment author and liker so we can strictly filter by graph.
+  const graphSubjectKey = $derived.by(() => {
+    const set = new Set<string>([pubkey])
+    for (const c of allComments) set.add(c.pubkey)
+    for (const l of allLikes) set.add(l.pubkey)
+    return [...set].sort().join(',')
+  })
   $effect(() => {
-    if (!authors.length) return
-    catalog.loadProfiles(authors)
-    void social.loadSubjects(authors)
+    if (!graphSubjectKey) return
+    void social.loadSubjects(graphSubjectKey.split(','))
   })
 
-  const isHidden = (author: string) => {
+  // Strictly show comments from non-muted, non-overmuted accounts within the active social graph
+  // (always allowing the signed-in viewer and the app's own publisher unless directly muted).
+  const visibleComments = $derived.by(() => {
     void social.version
-    if (author === accounts.active) return false
-    const rel = social.relationship(author)
-    return rel.muted || rel.overmuted
-  }
+    return filterVisibleComments(allComments, tombstones, (author) =>
+      social.isAuthorVisible(author, author === pubkey),
+    )
+  })
 
-  const visibleComments = $derived(showMuted ? allComments : allComments.filter((c) => !isHidden(c.pubkey)))
-  const hiddenCount = $derived(allComments.length - allComments.filter((c) => !isHidden(c.pubkey)).length)
-  const threads = $derived(buildThread(visibleComments))
-  const ready = $derived(threadStatus.get(cacheKey) === 'ready')
+  // Load display profiles ONLY for visible, in-graph comment authors (never for filtered spam).
+  const visibleAuthorKey = $derived([...new Set(visibleComments.map((c) => c.pubkey))].sort().join(','))
+  $effect(() => {
+    if (!visibleAuthorKey) return
+    catalog.loadProfiles(visibleAuthorKey.split(','))
+  })
+
+  // Fetch NIP-25 likes (kind 7) and comment deletions (kind 5) for visible comments only.
+  const visibleCommentIdKey = $derived(
+    visibleComments
+      .map((c) => c.id)
+      .sort()
+      .slice(0, 120)
+      .join(','),
+  )
+  $effect(() => {
+    const key = cacheKey
+    const idKey = visibleCommentIdKey
+    if (!idKey) return
+    const ids = idKey.split(',')
+    const idSet = new Set(ids)
+    const controller = new AbortController()
+    const timer = setTimeout(() => {
+      if (controller.signal.aborted) return
+      void lookup([{ kinds: [REACTION_KIND, DELETION_KIND], '#e': ids, limit: 400 }], {
+        timeoutMs: 6000,
+        signal: controller.signal,
+        settle: { sources: 3, graceMs: 400 },
+        onEvent: (ev) => {
+          if (!controller.signal.aborted) ingestReactionOrDeletion(key, [ev], idSet)
+        },
+      })
+    }, 80)
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  })
+
+  // Fetch NIP-09 deletions (kind 5) referencing active reaction events so unlikes persist across reloads.
+  const activeReactionIdKey = $derived.by(() => {
+    void social.version
+    const visibleSet = new Set(visibleCommentIdKey ? visibleCommentIdKey.split(',') : [])
+    const ids: string[] = []
+    for (const like of allLikes) {
+      if (!visibleSet.has(like.targetId)) continue
+      if (!social.isAuthorVisible(like.pubkey, false)) continue
+      ids.push(like.id)
+    }
+    return ids.sort().slice(0, 120).join(',')
+  })
+  $effect(() => {
+    const key = cacheKey
+    const idKey = activeReactionIdKey
+    if (!idKey) return
+    const ids = idKey.split(',')
+    const controller = new AbortController()
+    const timer = setTimeout(() => {
+      if (controller.signal.aborted) return
+      void lookup([{ kinds: [DELETION_KIND], '#e': ids, limit: 200 }], {
+        timeoutMs: 5000,
+        signal: controller.signal,
+        settle: { sources: 3, graceMs: 350 },
+        onEvent: (ev) => {
+          if (!controller.signal.aborted) ingestReactionOrDeletion(key, [ev])
+        },
+      })
+    }, 160)
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  })
+
+  // Strictly count likes ONLY from non-muted, non-overmuted accounts within the active social graph (or self).
+  const likeMap = $derived.by((): Map<string, CommentLikeSummary> => {
+    void social.version
+    const visibleSet = new Set(visibleCommentIdKey ? visibleCommentIdKey.split(',') : [])
+    const scopedLikes = allLikes.filter((like) => visibleSet.has(like.targetId))
+    return summarizeCommentLikes(
+      scopedLikes,
+      tombstones,
+      (pk) => social.isAuthorVisible(pk, false),
+      accounts.active,
+    )
+  })
+
+  const threads = $derived.by(() => {
+    void social.version
+    return buildThread(visibleComments, {
+      order: sort,
+      likes: likeMap,
+      proximityFor: (pk) => commentProximityRank(social.relationship(pk), pk === pubkey),
+    })
+  })
+
+  const graphPending = $derived.by(() => {
+    void social.version
+    if (social.status === 'idle' || social.status === 'loading') return true
+    if (social.status !== 'ready') return false
+    return allComments.some((c) => !social.hasRelationship(c.pubkey))
+  })
+
+  const ready = $derived(threadStatus.get(cacheKey) === 'ready' && !graphPending)
   const signInHref = $derived(routeHref(`/profiles?from=${encodeURIComponent(router.currentRoute)}`))
 
   function authorBadge(author: string): { tone: string; text: string } | null {
@@ -170,6 +346,42 @@
     }
   }
 
+  async function toggleLike(comment: ParsedComment) {
+    const viewer = accounts.active
+    if (!viewer || likingIds.has(comment.id)) return
+    error = ''
+    const nextBusy = new Set(likingIds)
+    nextBusy.add(comment.id)
+    likingIds = nextBusy
+    const key = cacheKey
+    const reactKey = `${viewer}:${comment.id}`
+
+    try {
+      const summary = likeMap.get(comment.id)
+      if (summary?.likedByViewer && summary.viewerReactions.length > 0) {
+        const nowSec = Math.max(Math.floor(Date.now() / 1000), ownReactionTime.get(reactKey) ?? 0)
+        const event = await accounts.signEvent(buildUnlikeDraft(summary.viewerReactions, nowSec))
+        await publishEvent(event)
+        ownReactionTime.set(reactKey, event.created_at)
+        ingestReactionOrDeletion(key, [event])
+      } else {
+        const nowSec = Math.max(Math.floor(Date.now() / 1000), (ownReactionTime.get(reactKey) ?? 0) + 1)
+        const event = await accounts.signEvent(
+          buildCommentLikeDraft({ id: comment.id, pubkey: comment.pubkey }, nowSec),
+        )
+        await publishEvent(event)
+        ownReactionTime.set(reactKey, event.created_at)
+        ingestReactionOrDeletion(key, [event])
+      }
+    } catch (e) {
+      error = e instanceof Error ? e.message : 'Could not update like.'
+    } finally {
+      const cleaned = new Set(likingIds)
+      cleaned.delete(comment.id)
+      likingIds = cleaned
+    }
+  }
+
   function handleKey(event: KeyboardEvent, text: string, parent?: { id: string; pubkey: string }) {
     if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
       event.preventDefault()
@@ -181,18 +393,81 @@
   }
 </script>
 
-<section class="comments" aria-labelledby="comments-heading">
+{#snippet likeControl(comment: ParsedComment)}
+  {@const info = likeMap.get(comment.id)}
+  {@const count = info?.count ?? 0}
+  {@const liked = Boolean(info?.likedByViewer)}
+  {@const isLiking = likingIds.has(comment.id)}
+  {#if accounts.active}
+    <button
+      type="button"
+      class="ghost tiny like-btn"
+      class:liked
+      aria-pressed={liked}
+      aria-label={liked
+        ? `Unlike comment${count ? ` (${count})` : ''}`
+        : `Like comment${count ? ` (${count})` : ''}`}
+      disabled={isLiking}
+      data-testid={`comment-like-${comment.id}`}
+      onclick={() => void toggleLike(comment)}
+    >
+      <Icon name={liked ? 'heart' : 'heartOutline'} size={13} />
+      {#if count > 0}<span class="like-count">{count}</span>{/if}
+    </button>
+  {:else}
+    <a
+      class="ghost tiny like-btn"
+      href={signInHref}
+      aria-label={`Sign in to like comment${count ? ` (${count})` : ''}`}
+      data-testid={`comment-like-${comment.id}`}
+    >
+      <Icon name="heartOutline" size={13} />
+      {#if count > 0}<span class="like-count">{count}</span>{/if}
+    </a>
+  {/if}
+{/snippet}
+
+<section class="comments" aria-labelledby="comments-heading" data-testid="comments-section">
   <div class="comments-head">
-    <h2 id="comments-heading"><Icon name="comment" size={18} /> Comments {#if visibleComments.length}<span class="count muted">{visibleComments.length}</span>{/if}</h2>
-    {#if hiddenCount > 0}
-      <button class="ghost small" onclick={() => (showMuted = !showMuted)}>
-        {showMuted ? 'Hide muted' : `${hiddenCount} muted hidden · Show`}
-      </button>
+    <h2 id="comments-heading">
+      <Icon name="comment" size={18} />
+      Comments
+      {#if visibleComments.length}
+        <span class="count muted" data-testid="comments-count">{visibleComments.length}</span>
+      {/if}
+    </h2>
+    {#if threads.length > 1}
+      <div class="sort-tabs" role="group" aria-label="Sort comments">
+        <button
+          type="button"
+          class="sort-btn"
+          class:active={sort === 'top'}
+          aria-pressed={sort === 'top'}
+          onclick={() => (sort = 'top')}
+        >
+          Top
+        </button>
+        <button
+          type="button"
+          class="sort-btn"
+          class:active={sort === 'new'}
+          aria-pressed={sort === 'new'}
+          onclick={() => (sort = 'new')}
+        >
+          Newest
+        </button>
+      </div>
     {/if}
   </div>
 
   {#if accounts.active}
-    <form class="composer" onsubmit={(e) => { e.preventDefault(); void post(draft) }}>
+    <form
+      class="composer"
+      onsubmit={(e) => {
+        e.preventDefault()
+        void post(draft)
+      }}
+    >
       <label class="visually-hidden" for="comment-input">Write a comment</label>
       <textarea
         id="comment-input"
@@ -204,12 +479,14 @@
       ></textarea>
       <div class="composer-bar">
         <span class="muted hint">Signed with Nostr (NIP-22)</span>
-        <button type="submit" class="primary small" disabled={busy || !draft.trim()}>{busy ? 'Posting…' : 'Comment'}</button>
+        <button type="submit" class="primary small" disabled={busy || !draft.trim()}>
+          {busy ? 'Posting…' : 'Comment'}
+        </button>
       </div>
     </form>
   {:else}
     <div class="signin-prompt">
-      <span class="muted">Sign in with Nostr to comment or reply.</span>
+      <span class="muted">Sign in with Nostr to comment, reply, or like.</span>
       <a class="secondary small" href={signInHref}><Icon name="person" size={14} />Sign in</a>
     </div>
   {/if}
@@ -225,16 +502,19 @@
       {#each threads as thread (thread.comment.id)}
         {@const c = thread.comment}
         {@const badge = authorBadge(c.pubkey)}
-        <li class="comment-card">
+        <li class="comment-card" data-comment-id={c.id}>
           <div class="comment-meta">
             <Identity pubkey={c.pubkey} size={26} />
             {#if badge}<span class={`chip ${badge.tone}`}>{badge.text}</span>{/if}
             {#if c.version}<span class="chip mono">{c.version}</span>{/if}
-            <span class="muted time" title={new Date(c.createdAt * 1000).toLocaleString()}>{formatRelative(c.createdAt)}</span>
+            <span class="muted time" title={new Date(c.createdAt * 1000).toLocaleString()}>
+              {formatRelative(c.createdAt)}
+            </span>
           </div>
           <p class="comment-body">{c.content}</p>
-          {#if accounts.active}
-            <div class="comment-actions">
+          <div class="comment-actions">
+            {@render likeControl(c)}
+            {#if accounts.active}
               <button
                 type="button"
                 class="ghost tiny"
@@ -245,11 +525,17 @@
               >
                 <Icon name="reply" size={13} />Reply
               </button>
-            </div>
-          {/if}
+            {/if}
+          </div>
 
           {#if replyTo?.id === c.id}
-            <form class="composer reply-box" onsubmit={(e) => { e.preventDefault(); void post(replyDraft, replyTo!) }}>
+            <form
+              class="composer reply-box"
+              onsubmit={(e) => {
+                e.preventDefault()
+                void post(replyDraft, replyTo!)
+              }}
+            >
               <label class="visually-hidden" for={`reply-${c.id}`}>Write a reply</label>
               <textarea
                 id={`reply-${c.id}`}
@@ -260,8 +546,19 @@
                 onkeydown={(e) => handleKey(e, replyDraft, replyTo!)}
               ></textarea>
               <div class="composer-bar">
-                <button type="button" class="ghost small" onclick={() => { replyTo = null; replyDraft = '' }}>Cancel</button>
-                <button type="submit" class="primary small" disabled={busy || !replyDraft.trim()}>{busy ? 'Posting…' : 'Reply'}</button>
+                <button
+                  type="button"
+                  class="ghost small"
+                  onclick={() => {
+                    replyTo = null
+                    replyDraft = ''
+                  }}
+                >
+                  Cancel
+                </button>
+                <button type="submit" class="primary small" disabled={busy || !replyDraft.trim()}>
+                  {busy ? 'Posting…' : 'Reply'}
+                </button>
               </div>
             </form>
           {/if}
@@ -270,13 +567,18 @@
             <ul class="replies">
               {#each thread.replies as reply (reply.id)}
                 {@const rBadge = authorBadge(reply.pubkey)}
-                <li class="reply-item">
+                <li class="reply-item" data-comment-id={reply.id}>
                   <div class="comment-meta">
                     <Identity pubkey={reply.pubkey} size={22} />
                     {#if rBadge}<span class={`chip ${rBadge.tone}`}>{rBadge.text}</span>{/if}
-                    <span class="muted time" title={new Date(reply.createdAt * 1000).toLocaleString()}>{formatRelative(reply.createdAt)}</span>
+                    <span class="muted time" title={new Date(reply.createdAt * 1000).toLocaleString()}>
+                      {formatRelative(reply.createdAt)}
+                    </span>
                   </div>
                   <p class="comment-body">{reply.content}</p>
+                  <div class="comment-actions">
+                    {@render likeControl(reply)}
+                  </div>
                 </li>
               {/each}
             </ul>
@@ -310,6 +612,34 @@
   .count {
     font-size: 14px;
     font-weight: 500;
+    font-variant-numeric: tabular-nums;
+  }
+  .sort-tabs {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--surface);
+  }
+  .sort-btn {
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--text-muted);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 580;
+    padding: 4px 10px;
+    cursor: pointer;
+  }
+  .sort-btn:hover {
+    color: var(--text);
+  }
+  .sort-btn.active {
+    background: var(--surface-raised, var(--control-bg));
+    color: var(--text);
   }
   .signin-prompt {
     display: flex;
@@ -358,7 +688,7 @@
   }
   .tiny {
     font-size: 12px;
-    padding: 3px 6px;
+    padding: 3px 8px;
   }
   .error {
     color: var(--danger-text);
@@ -401,7 +731,21 @@
   }
   .comment-actions {
     display: flex;
-    gap: 8px;
+    align-items: center;
+    gap: 6px;
+    margin-left: -8px;
+  }
+  .like-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    text-decoration: none;
+  }
+  .like-btn.liked {
+    color: var(--danger-text, #e11d48);
+  }
+  .like-count {
+    font-variant-numeric: tabular-nums;
   }
   .reply-box {
     margin-top: 4px;
