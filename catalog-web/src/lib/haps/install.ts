@@ -135,13 +135,16 @@ export function sourceLinks(source: Pick<SourceInfo, 'git' | 'rev'>): SourceLink
   return {}
 }
 
-// An exact release uses the standalone manifest route. The publisher
-// route resolves its own signed listing and rejects externally supplied pins.
+// Open the verified publisher's game page on Iris Games (clean path on web,
+// hash route on Drive gateways where static hosting has no path rewrites).
 // A cached release may have been loaded for a different head, so recheck it here.
 export function gamePlayUrl(publisher: string, name: string, pointer: ReleasePointer, release: Release, url: URL) {
   if (pointer.target !== GAME_TARGET || !matchesPointer(pointer, release, publisher, name)) return null
+  ensure(/^[0-9a-f]{64}$/.test(publisher), 'publisher must be a hex public key')
   safeName(name)
-  return directGamePlayUrl(release, url)
+  const links = siteLinks(url)
+  const drive = url.hostname.endsWith('.iris.localhost')
+  return `${links.gamesOrigin}${drive ? '/#' : ''}/${npubEncode(publisher)}/${name}`
 }
 
 /** Direct immutable / CHK-encrypted play link on Iris Games (zero Nostr relay lookup). */

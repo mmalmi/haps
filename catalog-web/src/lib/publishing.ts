@@ -46,6 +46,6 @@ export function enhanceGuide(root: HTMLElement) {
   }
 
   copyButton('link', links.guide || url.href)
-  copyButton('prompt', `Follow ${markdown} to prepare a Haps package for my project. Check the existing publisher and release history. Test the staged files, pack locally and report the result. Publish only if I ask, then verify the release. For browser games, test the pinned play URL and give me that link first. For native apps, give me the install command.`)
+  copyButton('prompt', `Follow ${markdown} to prepare a Haps package for my project. Check the existing publisher and release history. Test the staged files, pack locally and report the result. Publish only if I ask, then verify the release. For browser games, test the game page on Iris Games and give me that link first. For native apps, give me the install command.`)
   return () => window.removeEventListener('hashchange', updateSection)
 }

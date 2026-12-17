@@ -66,7 +66,7 @@ Test native apps in an isolated environment. Before publishing, commit your chan
 haps audit check --payload stage --audit-agent codex
 ```
 
-Fix any blocked or incomplete findings before publishing. Check the [audit requirements](#release-audits) for build recipes, lockfiles and reproducibility. For a game's first release, open `catalog` in Iris Games with **Open game folder**. Keep the publisher (`npub`), package name and the pinned play URL from the release’s `r` tag. Older versions of Haps print a combined URL. Use its `nhash` value to form the standalone link below.
+Fix any blocked or incomplete findings before publishing. Check the [audit requirements](#release-audits) for build recipes, lockfiles and reproducibility. For a game's first release, open `catalog` in Iris Games with **Open game folder**. Keep the publisher (`npub`) and package name to form the [game page URL](#browser-game-links) (`https://games.iris.to/<npub>/<name>`).
 
 ## Publish and verify
 
@@ -77,7 +77,7 @@ haps publish catalog --name my-packages
 ```
 
 - **Native app** — Check `haps info PACKAGE_KEY/my-app` from a separate profile. Replace `PACKAGE_KEY` with the publisher’s public key. Share `haps install PACKAGE_KEY/my-app` after verification.
-- **Browser game** — Open the [pinned play URL](#browser-game-links) in a fresh browser session and test the controls. Give the user that link first. Offer a ZIP only on request.
+- **Browser game** — Open the [game page](#browser-game-links) (`https://games.iris.to/<npub>/<name>`) in a fresh browser session, launch the game and test the controls. Give the user that game page link first. Offer a ZIP only on request.
 - **Updates** — Keep the same publisher, package name and catalog. Increment the version, rebuild, test and repeat the pack and publish steps.
 
 ## Reference
@@ -324,20 +324,26 @@ failed publication acknowledgements can be retried with `haps sync`.
 
 ### Browser game links
 
-Use the release’s `r` tag (kind 30078) to play the exact signed file manifest,
-including its Hashtree key. The pinned play URL uses a standalone hash.
+Share the publisher game page first. It shows the store listing, supports link
+previews, and stays on the publisher’s latest verified release when you publish
+updates. Both the package head (kind 32267, hashtag `iris-game`) and new
+release events (kind 30078) carry this URL in their `r` tag:
 
 ```text
-https://games.iris.to/#/<nhash>
+https://games.iris.to/<npub>/<name>
 ```
 
-The package head (kind 32267, hashtag `iris-game`) links to the latest browser
-game from the publisher. Iris Games verifies the signed listing and release
-before loading the files. Leave the hash parameter off this link.
+Use `/play` only when you want a direct-launch URL to the latest verified
+release:
 
 ```text
-https://games.iris.to/#/<npub>/<name>/play
+https://games.iris.to/<npub>/<name>/play
 ```
+
+Older versions of Haps emitted `https://games.iris.to/#/<nhash>` (or
+`#/<npub>/<name>/play`) in the release `r` tag. Avoid sharing `#/<nhash>` links
+as the main game URL: they freeze a single build and do not render link
+previews.
 
 ### Updates and other platforms
 

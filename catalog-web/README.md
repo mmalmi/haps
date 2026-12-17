@@ -12,7 +12,7 @@ version and release event:
 haps install npub1…/iris-chat --version 2026.12.103 --release 4c3a…6de6
 ```
 
-For a browser game, **Play on Iris Games** opens the selected release using the verified manifest hash.
+For a browser game, **Play on Iris Games** opens the verified publisher’s game page on Iris Games.
 
 Visitors can connect a Nostr identity (a NIP-07 extension or a public key) to see
 how audit and warning authors relate to them, such as "You follow this auditor."

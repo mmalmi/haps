@@ -1,7 +1,7 @@
 mod desktop_tag;
 mod release_meta_tag;
 use anyhow::{Context, Result, bail, ensure};
-use nostr::{Event, EventBuilder, Keys, Kind, Tag};
+use nostr::{Event, EventBuilder, Keys, Kind, PublicKey, Tag, nips::nip19::ToBech32};
 pub use release_meta_tag::{RELEASE_META_TAG, ReleaseAsset, ReleaseMeta, is_valid_release_version};
 use semver::Version;
 use serde::{Deserialize, Serialize};
@@ -241,6 +241,15 @@ pub fn release_tag(package: &PackageSpec) -> String {
 
 pub(crate) const IRIS_GAME_TARGET: &str = "iris-game-v1";
 
+pub(crate) fn game_page_url(publisher: &PublicKey, name: &str) -> Result<String> {
+    safe_name(name)?;
+    Ok(format!(
+        "https://games.iris.to/{}/{}",
+        publisher.to_bech32()?,
+        name
+    ))
+}
+
 /// Sign release metadata with backward-readable platform extensions.
 pub fn sign_release(keys: &Keys, data: &ReleaseData) -> Result<Event> {
     sign_release_with_meta(keys, data, None)
@@ -262,12 +271,12 @@ pub fn sign_release_with_meta(
         tags.push(release_meta_tag::encode(meta)?);
     }
     if package.target == IRIS_GAME_TARGET {
-        // A release pins the exact files, independent of the current publisher head.
-        let manifest = hashtree_core::Cid::parse(&data.manifest)?;
-        tags.push(Tag::reference(format!(
-            "https://games.iris.to/#/{}",
-            crate::event_catalog::root_hash(&manifest)?
-        )));
+        // Validate the manifest CID and link to the canonical, updatable game page.
+        let _ = hashtree_core::Cid::parse(&data.manifest)?;
+        tags.push(Tag::reference(game_page_url(
+            &keys.public_key(),
+            &package.name,
+        )?));
     }
     Ok(
         EventBuilder::new(APP_KIND, serde_json::to_string(&content)?)
