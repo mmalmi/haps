@@ -12,8 +12,7 @@ fn executable(path: &std::path::Path, text: &str) -> anyhow::Result<()> {
 }
 
 #[tokio::test]
-async fn publishing_pushes_pinned_source_and_blocks_announcement_on_cold_fetch_failure()
--> anyhow::Result<()> {
+async fn publishing_pushes_pinned_source_and_only_cold_fetches_on_request() -> anyhow::Result<()> {
     let temp = tempfile::tempdir()?;
     let root = temp.path();
     let source = root.join("source");
@@ -135,10 +134,12 @@ os.execv(os.environ['REAL_GIT'], [os.environ['REAL_GIT']] + args)
         ("BAD_CAPABILITIES", ""),
         ("FAIL_PUSH", "source-push\n"),
         ("FAIL_FETCH", "source-push\ncold-fetch\n"),
-        ("NONE", "source-push\ncold-fetch\npackage-upload\n"),
+        ("VERIFY", "source-push\ncold-fetch\npackage-upload\n"),
+        ("DEFAULT", "source-push\npackage-upload\n"),
     ] {
         fs::write(&marker, "")?;
-        let result = Command::new(env!("CARGO_BIN_EXE_haps"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_haps"));
+        command
             .current_dir(&source)
             .env("PATH", &path)
             .env("REAL_GIT", &real_git)
@@ -156,8 +157,13 @@ os.execv(os.environ['REAL_GIT'], [os.environ['REAL_GIT']] + args)
             .arg(&home)
             .args(["publish"])
             .arg(&catalog)
-            .args(["--name", "fixture"])
-            .output()?;
+            .args(["--name", "fixture"]);
+        if matches!(failure, "VERIFY" | "FAIL_FETCH") {
+            command.arg("--verify-source");
+        } else {
+            command.env("FAIL_FETCH", "1");
+        }
+        let result = command.output()?;
         assert!(!result.status.success()); // fake package uploader deliberately fails
         assert_eq!(
             fs::read_to_string(&marker)?,

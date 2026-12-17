@@ -372,6 +372,9 @@ struct ManifestArgs {
 
 #[derive(Args)]
 struct PublishArgs {
+    /// Verify the full Git history of locally packaged Hashtree sources before upload.
+    #[arg(long)]
+    verify_source: bool,
     /// Require a specific signed listing for a package in this catalog before upload (repeatable).
     #[arg(long, value_name = "EVENT_ID")]
     expect_listing_head: Vec<nostr::EventId>,
@@ -769,6 +772,9 @@ enum CatalogAction {
     Discover,
     /// Upload your catalog and announce its immutable index on Nostr.
     Publish {
+        /// Verify the full Git history of locally packaged Hashtree sources before upload.
+        #[arg(long)]
+        verify_source: bool,
         /// Catalog name (defaults to local `git config haps.catalog`, else "default").
         name: Option<String>,
         /// Use an existing publisher key without changing the local identity.
@@ -2626,6 +2632,7 @@ async fn run_import_release(
 
 async fn run_publish(home: &Path, config: &Config, args: PublishArgs) -> Result<()> {
     let PublishArgs {
+        verify_source,
         expect_listing_head,
         catalog,
         name,
@@ -2637,14 +2644,17 @@ async fn run_publish(home: &Path, config: &Config, args: PublishArgs) -> Result<
     let expected = existing_catalog_signer(&path).await?;
     let keys = resolve_publisher_keys(home, key_file.as_deref(), expected)?;
     let discovery = refresh_publisher_listings(home, config, &keys).await?;
-    let events = haps::event_catalog::package_events_with_heads(
+    let events = haps::event_catalog::package_events_with_options(
         &discovery,
         home,
         &path,
         &keys,
         Some(&name),
         &std::env::current_dir()?,
-        &expect_listing_head,
+        haps::event_catalog::PublishOptions {
+            expected_heads: &expect_listing_head,
+            verify_source,
+        },
     )
     .await?;
     discovery.queue(&events)?;

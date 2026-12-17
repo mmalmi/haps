@@ -1232,19 +1232,24 @@ install, or execute the package. `catalog publish` uploads content, exports the
 selected Nostr event index, and announces its immutable address. Publication
 uses the existing `htree` helper, included in the Haps bundle.
 
-Before uploading packages with `htree://` source, publication checks that the
-pinned commit and its full Git history can be fetched with an empty Hashtree
-cache and without the local daemon. If the source belongs to the publishing
-identity and its commit exists in the current repository, Haps first pushes it
-to `refs/tags/haps-source/<commit>` on that source URL. This preserves existing
-branches and tags and excludes uncommitted files. The source URL must identify
-its owner with a public key, and the corresponding Hashtree signing identity
-must be configured. A failed push or source check stops package publication.
-`import-release --publish` uses the repository containing its release config
-instead of the current directory. Run these publishing commands from the source
-repository when publishing locally prepared packages; if the source is already
-public, a local source checkout is not required. Other publishers' source is
-checked without pushing changes to their repositories.
+Ordinary package and catalog publishes skip the Git history download. Haps
+checks the signed release metadata and skips source tags for exact release IDs
+already in the publisher's current listing. For other releases with
+`htree://` source, Haps pushes locally available commits owned by the publisher
+to `refs/tags/haps-source/<commit>`. A failed push stops publication. The URL
+must identify the owner by public key. Haps leaves branches, existing tags and
+uncommitted files alone.
+
+Run these commands from the source repository when publishing local commits.
+`import-release --publish` uses the repository containing its release config.
+An ordinary publish can succeed without a local checkout, so its success alone
+does not establish that the source is retrievable. Use
+`import-release --publish-source` to push and verify the configured release
+from an empty cache. It also checks other publishers' sources read-only.
+
+For a full catalog check, pass `--verify-source` to `haps publish` or
+`haps catalog publish`. Haps checks every retained source revision in one
+fresh clone per Hashtree repository. A failed check stops the upload.
 
 Source pushes prefer the qualified bundled Git helper. Separately installed
 helpers must match a pinned companion binary or report the

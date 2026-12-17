@@ -156,13 +156,14 @@ pub async fn prepare(args: &ReleaseArgs, home: &Path) -> Result<Option<PreparedR
                 .is_some_and(|s| s.git.starts_with("htree://"))),
             "source publication requires an explicit htree:// source URL for every package"
         );
-        crate::source_publication::ensure_available(
+        crate::source_publication::publish(
             plan.iter().filter_map(|p| p.spec.source.as_ref()),
             keys.public_key(),
             args.config
                 .canonicalize()?
                 .parent()
                 .context("release config has no parent")?,
+            crate::source_publication::Mode::PublishAndVerify,
         )?;
         println!("Published and verified source for {}", args.tag);
         return Ok(None);

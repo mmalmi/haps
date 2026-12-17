@@ -1,5 +1,5 @@
 use haps::{
-    discovery::Discovery,
+    discovery::{Announcement, Discovery},
     model::{PackageSpec, SourceInfo, target},
     repository::Repository,
 };
@@ -12,7 +12,7 @@ fn executable(path: &std::path::Path, text: &str) -> anyhow::Result<()> {
 }
 
 #[tokio::test]
-async fn catalog_resume_groups_exact_urls_and_checks_all_history_with_explicit_key()
+async fn catalog_verification_groups_exact_urls_and_checks_all_history_with_explicit_key()
 -> anyhow::Result<()> {
     let temp = tempfile::tempdir()?;
     let root = temp.path();
@@ -87,6 +87,18 @@ async fn catalog_resume_groups_exact_urls_and_checks_all_history_with_explicit_k
             .publish(&keys, spec(name, version, url, rev), &payload)
             .await?;
         selected.ingest([release.event]).await?;
+        if rev == &old && name == "hello" {
+            let snapshot = repo.catalog(&keys.public_key().to_hex()).await?;
+            let listing = Announcement::sign_direct(
+                &keys,
+                &repo,
+                &snapshot,
+                name,
+                "https://example.com/fixture",
+            )
+            .await?;
+            selected.ingest([listing]).await?;
+        }
     }
     let catalog = directory.join("packages/catalog.json");
     let original_catalog = fs::read(&catalog)?;
@@ -111,6 +123,7 @@ print('Usage: git-remote-htree',file=sys.stderr);sys.exit(1)
         r#"#!/usr/bin/env python3
 import json,os,sys
 if sys.argv[1:] == ['--version']: print('htree 0.2.156');sys.exit(0)
+if '--help' in sys.argv[1:]: sys.exit(0)
 with open(os.environ['MARKER'],'a') as f:f.write(json.dumps({'kind':'package-upload'})+'\n')
 sys.exit(1)
 "#,
@@ -157,6 +170,7 @@ os.execv(real,[real]+args)
     let path = std::env::join_paths(paths)?;
     let marker = root.join("marker");
     for mode in [
+        "DEFAULT",
         "NONE",
         "MISSING",
         "CORRUPT",
@@ -176,7 +190,8 @@ os.execv(real,[real]+args)
         }
         let before = fs::read(&catalog)?;
         fs::write(&marker, "")?;
-        let output = Command::new(env!("CARGO_BIN_EXE_haps"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_haps"));
+        command
             .current_dir(&source)
             .env("PATH", &path)
             .env("REAL_GIT", &real_git)
@@ -194,7 +209,12 @@ os.execv(real,[real]+args)
             .env("PUBLISHER_CONFIG", root.join("publisher-config"))
             .arg("--home")
             .arg(&home)
-            .args(["catalog", "publish", "fixture", "--key-file"])
+            .args(["catalog", "publish", "fixture"]);
+        if mode != "DEFAULT" {
+            command.arg("--verify-source");
+        }
+        let output = command
+            .arg("--key-file")
             .arg(if mode == "WRONG_KEY" {
                 &wrong_key
             } else {
@@ -224,7 +244,24 @@ os.execv(real,[real]+args)
             );
         }
         assert_eq!(fs::read(&checkpoint)?, b"existing private checkpoint");
-        if mode == "NONE" {
+        if mode == "DEFAULT" {
+            // The previous listing covers the historical pin. Push the new
+            // commit once per owned URL, with no reads of any Git history.
+            let git_calls: Vec<_> = calls
+                .iter()
+                .filter(|v| v["kind"] != "package-upload")
+                .collect();
+            assert_eq!(git_calls.len(), 2, "{calls:?}");
+            for (push, url) in git_calls.iter().zip([&own_a, &own_b]) {
+                assert_eq!(push["kind"], "push");
+                assert_eq!(push["url"], *url);
+                assert_eq!(
+                    push["refs"],
+                    serde_json::json!([format!("{new}:refs/tags/haps-source/{new}")])
+                );
+            }
+            assert_eq!(calls.last().unwrap()["kind"], "package-upload");
+        } else if mode == "NONE" {
             let clones = calls
                 .iter()
                 .filter(|v| v["kind"] == "clone")

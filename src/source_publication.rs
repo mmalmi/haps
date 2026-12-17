@@ -1,4 +1,4 @@
-//! Source must be publicly readable before packages referring to it are announced.
+//! Push owned source pins. Only explicit source publication also downloads the history.
 use crate::{
     build::{SourceCheckout, git},
     model::SourceInfo,
@@ -10,10 +10,16 @@ use std::{
     path::Path,
 };
 
-pub(crate) fn ensure_available<'a>(
+pub(crate) enum Mode {
+    Catalog,
+    PublishAndVerify,
+}
+
+pub(crate) fn publish<'a>(
     sources: impl Iterator<Item = &'a SourceInfo>,
     publisher: PublicKey,
     repository: &Path,
+    mode: Mode,
 ) -> Result<()> {
     let mut grouped = BTreeMap::<String, BTreeSet<String>>::new();
     for source in sources.filter(|source| source.git.starts_with("htree://")) {
@@ -23,10 +29,6 @@ pub(crate) fn ensure_available<'a>(
             .or_default()
             .insert(source.rev.clone());
     }
-    if grouped.is_empty() {
-        return Ok(());
-    }
-    let work = tempfile::tempdir()?;
     for (source_url, revisions) in grouped {
         let url = reqwest::Url::parse(&source_url)?;
         let owned = url
@@ -62,12 +64,15 @@ pub(crate) fn ensure_available<'a>(
                 "source upload failed; packages were not announced"
             );
         }
-        eprintln!(
-            "Checking {} source revision(s) from one empty-cache clone",
-            revisions.len()
-        );
-        SourceCheckout::verify_public_revisions(&source_url, &revisions, work.path())
-            .context("public source is incomplete; packages were not announced. Publish the pinned source and its complete Git history to Hashtree, then retry")?;
+        if matches!(mode, Mode::PublishAndVerify) {
+            let work = tempfile::tempdir()?;
+            eprintln!(
+                "Checking {} source revision(s) from one empty-cache clone",
+                revisions.len()
+            );
+            SourceCheckout::verify_public_revisions(&source_url, &revisions, work.path())
+                .context("public source is incomplete; publish the pinned source and its complete Git history to Hashtree, then retry")?;
+        }
     }
     Ok(())
 }

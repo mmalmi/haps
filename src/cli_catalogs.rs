@@ -78,7 +78,11 @@ pub(super) async fn run(
             location,
             author,
         } => add_index(home, config, name, location, author, true).await?,
-        CatalogAction::Publish { name, key_file } => {
+        CatalogAction::Publish {
+            name,
+            key_file,
+            verify_source,
+        } => {
             let name = match name {
                 Some(name) => name,
                 None => load_local_publish_config_in(&std::env::current_dir()?)?
@@ -115,13 +119,17 @@ pub(super) async fn run(
                             .cloned(),
                     )
                     .await?;
-                package_events = haps::event_catalog::package_events_from_discovery(
+                package_events = haps::event_catalog::package_events_with_options(
                     &discovery,
                     home,
                     &path.join("packages"),
                     &keys,
                     None,
                     &std::env::current_dir()?,
+                    haps::event_catalog::PublishOptions {
+                        verify_source,
+                        ..Default::default()
+                    },
                 )
                 .await?;
                 package_events.retain(|event| {

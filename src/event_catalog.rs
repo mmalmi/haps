@@ -330,6 +330,36 @@ pub async fn package_events_with_heads(
     source_repository: &Path,
     expected: &[nostr::EventId],
 ) -> Result<Vec<Event>> {
+    package_events_with_options(
+        discovery,
+        home,
+        path,
+        keys,
+        legacy_name,
+        source_repository,
+        PublishOptions {
+            expected_heads: expected,
+            ..Default::default()
+        },
+    )
+    .await
+}
+
+#[derive(Default)]
+pub struct PublishOptions<'a> {
+    pub expected_heads: &'a [nostr::EventId],
+    pub verify_source: bool,
+}
+
+pub async fn package_events_with_options(
+    discovery: &Discovery,
+    home: &Path,
+    path: &Path,
+    keys: &Keys,
+    legacy_name: Option<&str>,
+    source_repository: &Path,
+    options: PublishOptions<'_>,
+) -> Result<Vec<Event>> {
     let repo = crate::repository::Repository::local(path.to_path_buf())?;
     let snapshot = repo.catalog(&keys.public_key().to_hex()).await?;
     let releases = repo.releases(&snapshot).await?;
@@ -340,7 +370,7 @@ pub async fn package_events_with_heads(
         .filter(|r| r.event.pubkey == keys.public_key())
         .map(|r| r.data.package.name.as_str())
         .collect();
-    for id in expected {
+    for id in options.expected_heads {
         ensure!(
             listings
                 .iter()
@@ -360,12 +390,27 @@ pub async fn package_events_with_heads(
             "missing previous listing for {name}; refresh from the game's publishing relays before retrying"
         );
     }
-    crate::source_publication::ensure_available(
+    // A verified listing pins exact signed release IDs. Reposting the catalog
+    // or updating its artwork should not push those source tags again.
+    let listed: BTreeSet<_> = listings
+        .iter()
+        .filter_map(|listing| listing.head.as_ref())
+        .flat_map(|head| head.releases.iter().map(|pointer| pointer.id.as_str()))
+        .collect();
+    crate::source_publication::publish(
         releases
             .iter()
+            .filter(|release| {
+                options.verify_source || !listed.contains(release.event.id.to_hex().as_str())
+            })
             .filter_map(|release| release.data.package.source.as_ref()),
         keys.public_key(),
         source_repository,
+        if options.verify_source {
+            crate::source_publication::Mode::PublishAndVerify
+        } else {
+            crate::source_publication::Mode::Catalog
+        },
     )?;
     let location = upload(home, path, legacy_name)?;
     for name in names {

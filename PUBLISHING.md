@@ -426,13 +426,19 @@ Hapstore uses that route for its signed Android APK, notarized Mac disk image
 and standalone Linux and Windows archives. Its [distribution guide](hapstore/desktop/distribution/README.md)
 describes the native acceptance and publication steps.
 
-From 0.1.22, `--publish-source` pushes the exact owned Hashtree source revision
-and checks its complete Git history from an empty cache. It does not publish
-binary assets. Normal package publication repeats the source check before
-announcing packages. It groups all retained source revisions by exact repository
-URL, pushes locally available owned revisions together, and checks every revision
-and its history in one fresh clone per URL. Missing, shallow, or corrupt history
-blocks publication; earlier verification and publisher caches are not reused.
+`--publish-source` pushes the exact owned Hashtree source revision and verifies
+its full Git history from an empty cache before binary publication. Missing,
+shallow or corrupt history fails that explicit check. Run it in release CI.
+
+Regular `publish`, `catalog publish` and `import-release --publish` skip the
+history download. They still push available local source commits to the
+publisher's repository and stop if a push fails. Releases already identified
+by their exact signed event ID in the current listing skip that push as well.
+
+For a full catalog check, pass `--verify-source` to `haps publish` or
+`haps catalog publish`. Haps checks every retained source revision in one
+fresh clone per Hashtree repository. A failed check stops the upload.
+
 See [source publication](README.md#package-discovery-and-event-catalogs)
 for checkout and identity requirements. CI can independently run
 `scripts/verify-public-source.py` with checksum-pinned Git helpers, without a
