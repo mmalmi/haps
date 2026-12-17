@@ -1,6 +1,6 @@
 import type { Event } from 'nostr-tools/pure'
 import { npubEncode } from 'nostr-tools/nip19'
-import { newerEvent, SOFTWARE_KIND, verifySigned } from './haps/model'
+import { isDeletedSoftwareEvent, newerEvent, SOFTWARE_KIND, verifySigned } from './haps/model'
 import { isCanonicalEventId } from './haps/validate'
 import { isIrisIcon, isIrisScreenshot } from './listing-metadata'
 import { routeHref } from './router.svelte'
@@ -36,7 +36,7 @@ function valid(event: Event, kind: number) {
 }
 
 export function parseApp(event: Event) {
-  if (!valid(event, SOFTWARE_KIND) || event.tags.some(t => t[0] === 'haps_head')) return
+  if (!valid(event, SOFTWARE_KIND) || event.tags.some(t => t[0] === 'haps_head') || isDeletedSoftwareEvent(event)) return
   const id = field(event, 'd')
   const name = field(event, 'name')
   if (!/^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,254}$/.test(id) || !name.trim() || name.length > 200) return
@@ -112,6 +112,27 @@ export function preferredApkUrl(asset: ZapAsset | undefined): string | undefined
       return false
     }
   }) ?? asset.urls[0]
+}
+
+/** Resolve newest verified kind-32267 per (pubkey, d) first so null/deleted replacements hide older apps. */
+export function latestApps(events: readonly Event[]): ZapApp[] {
+  const latest = new Map<string, Event>()
+  for (const event of events) {
+    if (event.kind !== SOFTWARE_KIND) continue
+    const id = field(event, 'd')
+    if (!id) continue
+    const key = event.pubkey + ':' + id
+    const old = latest.get(key)
+    if (old && !newerEvent(event, old)) continue
+    if (!valid(event, SOFTWARE_KIND)) continue
+    latest.set(key, event)
+  }
+  const apps: ZapApp[] = []
+  for (const event of latest.values()) {
+    const app = parseApp(event)
+    if (app) apps.push(app)
+  }
+  return apps.sort((a, b) => b.event.created_at - a.event.created_at || a.event.id.localeCompare(b.event.id))
 }
 
 /** Addressable events sharing a version or identifier retain their signer. */

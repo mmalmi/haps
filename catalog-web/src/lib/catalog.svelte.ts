@@ -6,6 +6,7 @@ import type { Event } from 'nostr-tools/pure'
 import { latestClaims, parseClaim, FACT_SNAPSHOT_KIND, type Claim } from './haps/claims'
 import {
   APP_KIND,
+  isDeletedSoftwareEvent,
   isHapsHeadEvent,
   matchesPointer,
   newerEvent,
@@ -18,7 +19,7 @@ import {
   type ReleasePointer,
 } from './haps/model'
 import { compareVersions, isStable } from './haps/semver'
-import { HapsValidationError } from './haps/validate'
+import { HapsValidationError, safeName, tagValue } from './haps/validate'
 import { readEventAt } from './net/hashtree'
 import { releaseIcon } from './icons'
 import { osFamily } from './haps/platforms'
@@ -76,6 +77,7 @@ class Catalog {
   /** App logo object URLs by package key; null when no signed release has one. */
   icons = new SvelteMap<string, string | null>()
 
+  private latestHeads = new Map<string, Event>()
   private profileRequests = new Set<string>()
   private pendingProfiles = new Set<string>()
   private profileTimer: ReturnType<typeof setTimeout> | undefined
@@ -107,7 +109,34 @@ class Catalog {
   }
 
   ingestHead(event: Event) {
-    if (!isHapsHeadEvent(event) || event.created_at > Date.now() / 1000 + FUTURE_SLACK) return
+    if (event.kind !== SOFTWARE_KIND || event.created_at > Date.now() / 1000 + FUTURE_SLACK) return
+    const isHead = isHapsHeadEvent(event)
+    const isDeleted = isDeletedSoftwareEvent(event)
+    if (!isHead && !isDeleted) return
+    let name: string
+    try {
+      name = tagValue(event.tags, 'd')
+      safeName(name)
+    } catch {
+      if (isHead) this.rejected++
+      return
+    }
+    const key = packageKey(event.pubkey, name)
+    const prev = this.latestHeads.get(key)
+    if (prev && !newerEvent(event, prev)) return
+
+    if (isDeleted) {
+      try {
+        verifySigned(event)
+      } catch {
+        this.rejected++
+        return
+      }
+      this.latestHeads.set(key, event)
+      this.packages.delete(key)
+      return
+    }
+
     let announcement: Announcement
     try {
       announcement = verifyAnnouncement(event)
@@ -115,9 +144,8 @@ class Catalog {
       this.rejected++
       return
     }
-    const key = packageKey(announcement.author, announcement.name)
-    const old = this.packages.get(key)
-    if (!old || newerEvent(event, old.event)) this.packages.set(key, announcement)
+    this.latestHeads.set(key, event)
+    this.packages.set(key, announcement)
   }
 
   /** Every direct Haps package head the relays return. */

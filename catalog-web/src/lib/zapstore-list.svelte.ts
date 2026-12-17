@@ -4,7 +4,7 @@ import { untrack } from 'svelte'
 import { SvelteMap } from 'svelte/reactivity'
 import { DEFAULT_STARTING_POINT } from './config'
 import { readZapstore } from './net/nostr'
-import { ASSET_KIND, INDEXER, RELEASE_KIND, latestByAddress, parseApp, parseAsset, parseRelease, type ZapApp, type ZapAsset, type ZapRelease } from './zapstore'
+import { ASSET_KIND, INDEXER, RELEASE_KIND, latestApps, latestByAddress, parseAsset, parseRelease, type ZapApp, type ZapAsset, type ZapRelease } from './zapstore'
 import { SOFTWARE_KIND } from './haps/model'
 
 const PAGE = 24
@@ -90,11 +90,15 @@ export class ZapstoreListing {
           : readZapstore({ kinds: [SOFTWARE_KIND], authors: [signer], '#d': [id], limit: 1 }),
         readZapstore({ kinds: [RELEASE_KIND], authors: [...new Set([signer, INDEXER])], '#i': [id], limit: 48 }),
       ])
-      const current = existing && !force ? existing : appEvents.map(parseApp).find((a) => a?.id === id && a.event.pubkey === signer)
+      const current =
+        existing && !force
+          ? existing
+          : latestApps(appEvents).find((a) => a.id === id && a.event.pubkey === signer)
       if (current) {
         this.rememberApps([current])
         this.releases.set(key, latestByAddress(releaseEvents.map((e) => parseRelease(e, current))))
       } else {
+        if (force) this.byKey.delete(key)
         this.releases.set(key, [])
       }
       this.appStatus.set(key, 'ready')
@@ -130,7 +134,7 @@ export class ZapstoreListing {
     untrack(() => this.authorStatus.set(signer, 'loading'))
     try {
       const events = await readZapstore({ kinds: [SOFTWARE_KIND], authors: [signer], limit: 64 })
-      const parsed = latestByAddress(events.map(parseApp))
+      const parsed = latestApps(events)
       this.rememberApps(parsed)
       this.authorApps.set(signer, parsed)
       this.authorStatus.set(signer, 'ready')
@@ -160,7 +164,7 @@ export class ZapstoreListing {
         for (const batch of batches) for (const event of batch) byId.set(event.id, event)
         const events = [...byId.values()]
         const words = term.toLowerCase().split(/\s+/).filter(Boolean)
-        const parsed = latestByAddress(events.map(parseApp))
+        const parsed = latestApps(events)
         this.rememberApps(parsed)
         this.apps = parsed.filter((app) => {
           const tags = app.event.tags.filter((t) => t[0] === 't').map((t) => t[1])

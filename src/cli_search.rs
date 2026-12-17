@@ -6,7 +6,7 @@ use futures::{
     stream::{self, LocalBoxStream, SelectAll},
 };
 use haps::{
-    discovery::SOFTWARE_KIND,
+    discovery::{SOFTWARE_KIND, is_deleted_software_event},
     event_catalog::{INDEX_KIND, IndexAnnouncement},
     lookup::Lookup,
 };
@@ -29,6 +29,7 @@ fn matches(query: &str, name: &str, description: &str) -> bool {
 #[derive(Default)]
 struct Results {
     heads: BTreeMap<(String, String), Announcement>,
+    head_events: BTreeMap<(String, String), Event>,
     releases: BTreeMap<EventId, Release>,
     indexes: BTreeMap<(String, String), IndexAnnouncement>,
     catalogs: BTreeMap<(String, String), Vec<Release>>,
@@ -62,14 +63,29 @@ impl Results {
                 continue;
             }
             if event.kind == SOFTWARE_KIND {
-                if let Ok(head) = Announcement::verify(event.clone()) {
+                if is_deleted_software_event(event) {
+                    if let Ok(name) = tag_value(event, "d") {
+                        self.seen.insert(event.id);
+                        let key = (event.pubkey.to_hex(), name.to_owned());
+                        if self
+                            .head_events
+                            .get(&key)
+                            .is_none_or(|old| newer(event, old))
+                        {
+                            self.head_events.insert(key.clone(), event.clone());
+                            self.heads.remove(&key);
+                        }
+                        discovery_events.push(event.clone());
+                    }
+                } else if let Ok(head) = Announcement::verify(event.clone()) {
                     self.seen.insert(event.id);
                     let key = (head.author(), head.name.clone());
                     if self
-                        .heads
+                        .head_events
                         .get(&key)
-                        .is_none_or(|old| newer(event, &old.event))
+                        .is_none_or(|old| newer(event, old))
                     {
+                        self.head_events.insert(key.clone(), event.clone());
                         self.heads.insert(key, head);
                     }
                     discovery_events.push(event.clone());

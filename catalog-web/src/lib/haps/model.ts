@@ -509,6 +509,47 @@ export function verifyAnnouncement(event: Event): Announcement {
 export const isHapsHeadEvent = (event: Event) =>
   event.kind === SOFTWARE_KIND && event.tags.some((tag) => tag[0] === 'haps_head')
 
+/** True when a kind-32267 replaceable event explicitly represents a null/deleted tombstone. */
+export function isDeletedSoftwareEvent(event: Event): boolean {
+  if (
+    event.kind !== SOFTWARE_KIND ||
+    typeof event.content !== 'string' ||
+    byteLength(event.content) > MAX_SOFTWARE_CONTENT ||
+    !Array.isArray(event.tags) ||
+    event.tags.length > 100
+  ) {
+    return false
+  }
+  const dTags = event.tags.filter((tag) => tag[0] === 'd')
+  if (dTags.length !== 1 || typeof dTags[0][1] !== 'string' || !dTags[0][1]) return false
+  if (event.tags.some((t) => t[0] === 'deleted' && t[1] !== '0' && t[1] !== 'false')) return true
+  const trimmed = event.content.trim()
+  if (!trimmed || trimmed === '{}') {
+    const hasAndroidApp =
+      event.tags.some((t) => t[0] === 'name' && typeof t[1] === 'string' && t[1].trim() !== '') &&
+      event.tags.some((t) => t[0] === 'f' && typeof t[1] === 'string' && t[1].startsWith('android-'))
+    const hasLegacyCatalog = event.tags.some(
+      (t) => t[0] === 'haps_catalog' && typeof t[1] === 'string' && t[1].trim() !== '',
+    )
+    return !hasAndroidApp && !hasLegacyCatalog
+  }
+  if (trimmed === 'null') return true
+  try {
+    const parsed = JSON.parse(trimmed)
+    if (parsed === null) return true
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const rec = parsed as Record<string, unknown>
+      if (rec.deleted === true) return true
+      if (rec.schema === 'haps.package-head.v1' && Array.isArray(rec.releases) && rec.releases.length === 0) {
+        return true
+      }
+    }
+  } catch {
+    return false
+  }
+  return false
+}
+
 /** `PackageHead::matches_verified_release`. */
 export function matchesPointer(pointer: ReleasePointer, release: Release, author: string, name: string) {
   return (

@@ -36,6 +36,9 @@ import {
   rankCatalogItems,
   summarizePackageLikes,
 } from '../src/lib/likes.svelte'
+import { catalog, packageKey } from '../src/lib/catalog.svelte'
+import { isDeletedSoftwareEvent, SOFTWARE_KIND } from '../src/lib/haps/model'
+import { latestApps } from '../src/lib/zapstore'
 import { parseRoute } from '../src/lib/router.svelte'
 import { plainSummary, socialProfileUrl } from '../src/lib/names.svelte'
 import { validateImgProxyInput } from '../src/lib/imgproxy.svelte'
@@ -435,5 +438,119 @@ describe('NIP-25 package likes, social-graph filtering, and catalog ranking', ()
     expect(needsPublicLikeConfirm(rootPk, true)).toBe(false)
     acknowledgePublicLike(rootPk)
     expect(needsPublicLikeConfirm(rootPk, false)).toBe(false)
+  })
+})
+
+describe('null/deleted kind-32267 replaceable tombstones', () => {
+  it('evicts cached Haps package heads and hides older Zapstore listings when superseded by a newer null tombstone', () => {
+    const now = Math.floor(Date.now() / 1000)
+    const sk = generateSecretKey()
+    const pk = getPublicKey(sk)
+    const head = {
+      schema: 'haps.package-head.v1',
+      description: 'Stealth game',
+      payload: 'htree://nhash1qqsq3vajjyhjuayrep3cn0yg9qvwuhsj69n4w25da7lpm2fxteqvc0c9yyq5hedwelazn8lra94n9rjzrtnggwaq3lnu8asl82pe6vzxe9s3a2qessgah',
+      card: `${'11'.repeat(32)}:${'22'.repeat(32)}`,
+      releases: [{ id: '33'.repeat(32), cid: `${'44'.repeat(32)}:${'55'.repeat(32)}`, version: '0.2.0', target: 'iris-game-v1' }],
+    }
+    const liveHead = finalizeEvent(
+      {
+        kind: SOFTWARE_KIND,
+        created_at: now - 200,
+        tags: [
+          ['d', 'wolfenberg'],
+          ['name', 'Wolfenberg'],
+          ['t', 'haps'],
+          ['haps_head', '1'],
+        ],
+        content: JSON.stringify(head),
+      },
+      sk,
+    )
+    const nullTombstone = finalizeEvent(
+      {
+        kind: SOFTWARE_KIND,
+        created_at: now - 100,
+        tags: [['d', 'wolfenberg']],
+        content: '',
+      },
+      sk,
+    )
+    const jsonNullTombstone = finalizeEvent(
+      {
+        kind: SOFTWARE_KIND,
+        created_at: now - 90,
+        tags: [['d', 'wolfenberg']],
+        content: 'null',
+      },
+      sk,
+    )
+    const deletedHeadTombstone = finalizeEvent(
+      {
+        kind: SOFTWARE_KIND,
+        created_at: now - 80,
+        tags: [['d', 'wolfenberg'], ['haps_head', '1']],
+        content: JSON.stringify({ deleted: true }),
+      },
+      sk,
+    )
+    expect(isDeletedSoftwareEvent(liveHead)).toBe(false)
+    expect(isDeletedSoftwareEvent(nullTombstone)).toBe(true)
+    expect(isDeletedSoftwareEvent(jsonNullTombstone)).toBe(true)
+    expect(isDeletedSoftwareEvent(deletedHeadTombstone)).toBe(true)
+
+    const key = packageKey(pk, 'wolfenberg')
+    catalog.ingestHead(liveHead)
+    expect(catalog.packages.get(key)?.name).toBe('wolfenberg')
+
+    // Newer null replacement removes the cached package and blocks stale older copies.
+    catalog.ingestHead(nullTombstone)
+    expect(catalog.packages.has(key)).toBe(false)
+    catalog.ingestHead(liveHead)
+    expect(catalog.packages.has(key)).toBe(false)
+
+    // Republishing with a newer timestamp restores the package cleanly.
+    const republished = finalizeEvent(
+      {
+        kind: SOFTWARE_KIND,
+        created_at: now - 10,
+        tags: [
+          ['d', 'wolfenberg'],
+          ['name', 'Wolfenberg'],
+          ['t', 'haps'],
+          ['haps_head', '1'],
+        ],
+        content: JSON.stringify(head),
+      },
+      sk,
+    )
+    catalog.ingestHead(republished)
+    expect(catalog.packages.get(key)?.event.id).toBe(republished.id)
+
+    // Zapstore latestApps also resolves newest kind-32267 first before parsing.
+    const zapLive = finalizeEvent(
+      {
+        kind: SOFTWARE_KIND,
+        created_at: now - 200,
+        tags: [
+          ['d', 'org.example.zap'],
+          ['name', 'Example App'],
+          ['f', 'android-arm64-v8a'],
+        ],
+        content: 'An Android app',
+      },
+      sk,
+    )
+    const zapNull = finalizeEvent(
+      {
+        kind: SOFTWARE_KIND,
+        created_at: now - 50,
+        tags: [['d', 'org.example.zap']],
+        content: '',
+      },
+      sk,
+    )
+    expect(latestApps([zapLive, zapNull])).toEqual([])
+    expect(latestApps([zapNull, zapLive])).toEqual([])
   })
 })

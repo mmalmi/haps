@@ -23,6 +23,60 @@ pub(crate) const MAX_SOFTWARE_CONTENT: usize = 16_384;
 const LIMIT: usize = 2048;
 const INDEX_ID: &str = "haps/discovery-index/v1";
 
+/// True when a signed kind-32267 addressable event represents a null/deleted tombstone.
+pub fn is_deleted_software_event(event: &Event) -> bool {
+    if event.kind != SOFTWARE_KIND
+        || event.content.len() > MAX_SOFTWARE_CONTENT
+        || event.tags.len() > 100
+    {
+        return false;
+    }
+    let Ok(name) = tag_value(event, "d") else {
+        return false;
+    };
+    if safe_name(name).is_err() || event.verify().is_err() {
+        return false;
+    }
+    if event.tags.iter().any(|t| {
+        t.as_slice().first().is_some_and(|k| k == "deleted")
+            && t.content().is_none_or(|v| v != "0" && v != "false")
+    }) {
+        return true;
+    }
+    let trimmed = event.content.trim();
+    if trimmed.is_empty() || trimmed == "{}" {
+        let has_android_app = event
+            .tags
+            .iter()
+            .any(|t| t.as_slice().first().is_some_and(|k| k == "name") && t.content().is_some_and(|v| !v.trim().is_empty()))
+            && event
+                .tags
+                .iter()
+                .any(|t| t.as_slice().first().is_some_and(|k| k == "f") && t.content().is_some_and(|v| v.starts_with("android-")));
+        let has_legacy_catalog = event
+            .tags
+            .iter()
+            .any(|t| t.as_slice().first().is_some_and(|k| k == "haps_catalog") && t.content().is_some_and(|v| !v.trim().is_empty()));
+        return !has_android_app && !has_legacy_catalog;
+    }
+    if trimmed == "null" {
+        return true;
+    }
+    match serde_json::from_str::<serde_json::Value>(trimmed) {
+        Ok(serde_json::Value::Null) => true,
+        Ok(serde_json::Value::Object(map)) => {
+            map.get("deleted") == Some(&serde_json::Value::Bool(true))
+                || (map.get("schema").and_then(serde_json::Value::as_str)
+                    == Some("haps.package-head.v1")
+                    && map
+                        .get("releases")
+                        .and_then(serde_json::Value::as_array)
+                        .is_some_and(Vec::is_empty))
+        }
+        _ => false,
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Announcement {
     pub event: Event,
@@ -267,7 +321,7 @@ fn retained(event: &Event) -> bool {
         return false;
     }
     if event.kind == SOFTWARE_KIND {
-        Announcement::verify(event.clone()).is_ok()
+        Announcement::verify(event.clone()).is_ok() || is_deleted_software_event(event)
     } else if event.kind == index_kind {
         crate::event_catalog::IndexAnnouncement::verify(event.clone()).is_ok()
     } else {
@@ -439,18 +493,24 @@ impl Discovery {
         if let Some(publisher) = publisher {
             filter = filter.author(publisher);
         }
-        let mut latest = BTreeMap::<(String, String), Announcement>::new();
+        let mut latest = BTreeMap::<(String, String), Event>::new();
         for event in self.events(vec![filter]).await? {
-            let announcement = Announcement::verify(event)?;
-            let key = (announcement.author(), announcement.name.clone());
-            if latest
-                .get(&key)
-                .is_none_or(|old| newer(&announcement.event, &old.event))
-            {
-                latest.insert(key, announcement);
+            let Ok(name) = tag_value(&event, "d") else {
+                continue;
+            };
+            let key = (event.pubkey.to_hex(), name.to_owned());
+            if latest.get(&key).is_none_or(|old| newer(&event, old)) {
+                latest.insert(key, event);
             }
         }
-        Ok(latest.into_values().collect())
+        let mut announcements = Vec::new();
+        for event in latest.into_values() {
+            if is_deleted_software_event(&event) {
+                continue;
+            }
+            announcements.push(Announcement::verify(event)?);
+        }
+        Ok(announcements)
     }
     /// Query currently available records, never a proof of absence. The duration
     /// is a response deadline, not a mandatory observation period after EOSE.
@@ -497,8 +557,23 @@ impl Discovery {
         } else {
             filter = filter.hashtag("haps");
         }
-        let mut announcements = Vec::new();
+        let mut latest_by_addr = BTreeMap::<(String, String), Event>::new();
         for event in lookup.query(vec![filter]).await? {
+            let Ok(d) = tag_value(&event, "d") else {
+                continue;
+            };
+            let key = (event.pubkey.to_hex(), d.to_owned());
+            if latest_by_addr.get(&key).is_none_or(|old| newer(&event, old)) {
+                latest_by_addr.insert(key, event);
+            }
+        }
+        let mut announcements = Vec::new();
+        let mut tombstones = Vec::new();
+        for event in latest_by_addr.into_values() {
+            if is_deleted_software_event(&event) {
+                tombstones.push(event);
+                continue;
+            }
             let Ok(announcement) = Announcement::verify(event) else {
                 continue;
             };
@@ -527,7 +602,11 @@ impl Discovery {
             .flat_map(|head| head.releases.iter())
             .filter_map(|pointer| nostr::EventId::from_hex(&pointer.id).ok())
             .collect();
-        let mut events: Vec<_> = announcements.into_iter().map(|a| a.event).collect();
+        let mut events: Vec<_> = announcements
+            .into_iter()
+            .map(|a| a.event)
+            .chain(tombstones)
+            .collect();
         if !ids.is_empty() {
             events.extend(
                 lookup
@@ -1094,6 +1173,44 @@ mod tests {
         let announcements = discovery.announcements(Some(keys.public_key())).await?;
         assert_eq!(announcements.len(), 1);
         assert_eq!(announcements[0].event.id, event.id);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn newer_null_software_replacement_removes_cached_announcement() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let discovery = Discovery::open(tmp.path())?;
+        let keys = Keys::generate();
+        let pkg: PackageSpec = toml::from_str(
+            r#"name = "wolfenberg"
+            version = "0.2.0"
+            target = "iris-game-v1"
+            description = "Stealth fortress""#,
+        )?;
+        let live = EventBuilder::new(SOFTWARE_KIND, &pkg.description)
+            .tags([
+                Tag::identifier(&pkg.name),
+                Tag::parse(["name", &pkg.name])?,
+                Tag::hashtag("haps"),
+                Tag::parse(["haps_catalog", "https://example.test/catalog"])?,
+            ])
+            .custom_created_at(nostr::Timestamp::from(100))
+            .sign_with_keys(&keys)?;
+        let tombstone = EventBuilder::new(SOFTWARE_KIND, "")
+            .tags([Tag::identifier(&pkg.name)])
+            .custom_created_at(nostr::Timestamp::from(200))
+            .sign_with_keys(&keys)?;
+        assert!(is_deleted_software_event(&tombstone));
+
+        discovery.ingest([live.clone()]).await?;
+        assert_eq!(discovery.announcements(Some(keys.public_key())).await?.len(), 1);
+
+        discovery.ingest([tombstone]).await?;
+        assert!(discovery.announcements(Some(keys.public_key())).await?.is_empty());
+
+        // Re-ingesting the stale older live event does not resurrect the deleted package.
+        discovery.ingest([live]).await?;
+        assert!(discovery.announcements(Some(keys.public_key())).await?.is_empty());
         Ok(())
     }
 }
