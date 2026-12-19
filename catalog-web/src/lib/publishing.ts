@@ -7,7 +7,9 @@ export function publishingPrompt(markdown: string) {
     'For native apps, give me the install command. For browser games, open `https://games.iris.to/<npub>/<name>` ' +
     'using the signing publisher and package name in a fresh browser profile. Check the version, press Play and verify that a real input changes gameplay. ' +
     'A relay acknowledgement or visible listing is insufficient. Only then share the game page first and report the version, input and result. ' +
-    'Never share a `#/nhash` link. If the page fails, do not substitute `/play`. Fix failures and retest. If you cannot verify play, report the blocker without a link.'
+    'If the page fails, do not substitute `/play`. Fix failures and retest. If you cannot verify play, report the blocker and withhold the release link. ' +
+    'Share a `#/nhash` link when requested or when an exact build matters, such as for debugging or reproducing a result. ' +
+    'Label it as a pinned build. Never use it as a fallback or as proof of publication.'
   )
 }
 

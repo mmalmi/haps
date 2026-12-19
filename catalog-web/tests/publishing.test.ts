@@ -58,8 +58,10 @@ describe('Haps publishing guide', () => {
       expect(plain).toContain('https://games.iris.to/<npub>/<name>')
       expect(plain).not.toContain('https://games.iris.to/#/')
       expect(plain).toMatch(/fresh browser profile[\s\S]*version[\s\S]*press Play[\s\S]*input/i)
-      expect(plain).toMatch(/never share[\s\S]*#\/nhash/i)
-      expect(plain).toContain('without a link')
+      expect(plain).toMatch(/report the blocker/i)
+      expect(plain).toMatch(/#\/nhash.*when requested.*debugging/i)
+      expect(plain).toMatch(/never use it as a fallback or as proof of publication/i)
+      expect(plain).not.toMatch(/never share a .?#\/nhash/i)
     }
   })
 

@@ -77,7 +77,7 @@ haps publish catalog --name my-packages
 ```
 
 - **Native app** — Check `haps info PACKAGE_KEY/my-app` from a separate profile. Replace `PACKAGE_KEY` with the publisher’s public key. Share `haps install PACKAGE_KEY/my-app` after verification.
-- **Browser game** — Open the [game page](#browser-game-links) (`https://games.iris.to/<npub>/<name>`) in a fresh browser profile. Confirm the published version, **press Play** and verify that a real input changes gameplay. A relay acknowledgement or visible listing alone cannot prove the game loads. Only then give the user the game page first and describe the input and result. **Never share a `#/nhash` link**, even if the page fails. If you cannot verify play, report the failed step and error without a link. Offer a ZIP only on request.
+- **Browser game** — Open the [game page](#browser-game-links) (`https://games.iris.to/<npub>/<name>`) in a fresh browser profile. Confirm the published version, **press Play** and verify that a real input changes gameplay. A relay acknowledgement or visible listing alone cannot prove the game loads. Only then give the user the game page first and describe the input and result. If you cannot verify play, report the blocker and withhold the release link. A pinned build cannot replace this check. Offer a ZIP only on request.
 - **Updates** — Keep the same publisher, package name and catalog. Increment the version, rebuild, test and repeat the pack and publish steps.
 
 ## Reference
@@ -333,11 +333,12 @@ https://games.iris.to/<npub>/<name>
 ```
 
 Verify the game from that page on every release. If verification fails,
-fix the cause and repeat the test in a fresh profile before sending any link.
+fix the cause and repeat the test in a fresh profile before sharing the release link.
 
 - **“This game couldn’t be found” or an old version.** Check that the signed package head (kind 32267, `d` = package name, `t` = `iris-game`) points to the intended release and is readable on the Iris Games directory relays. A single relay accepting a release event (kind 30078) does not establish this. Check [publication and discovery](#publication-and-discovery) for queued announcements.
 - **The listing loads but Play fails.** Check the player error and public availability of the signed release, manifest, WASM and assets. A local catalog or cached copy can mask missing files.
-- **A pinned build works.** It bypasses publisher discovery and stays on one build. Ignore hash links from older tools or release tags. Never use one as a fallback.
+
+**Sharing an exact build.** Share a `#/nhash` link when requested or when an exact build matters, such as for debugging or reproducing a result. Label it as a pinned build. It bypasses publisher discovery and stays on that build across updates. Never use it as a fallback or as proof of publication.
 
 If the user requests direct launch, test the following URL separately before sharing it.
 
