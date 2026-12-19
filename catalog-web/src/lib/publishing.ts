@@ -1,5 +1,16 @@
 import { siteLinks } from './site-links'
 
+export function publishingPrompt(markdown: string) {
+  return (
+    `Follow ${markdown} to prepare a Haps package for my project. Check the existing publisher and release history. ` +
+    'Test the staged files, pack locally and report the result. Publish only if I ask, then verify the release. ' +
+    'For native apps, give me the install command. For browser games, open `https://games.iris.to/<npub>/<name>` ' +
+    'using the signing publisher and package name in a fresh browser profile. Check the version, press Play and verify that a real input changes gameplay. ' +
+    'A relay acknowledgement or visible listing is insufficient. Only then share the game page first and report the version, input and result. ' +
+    'Never share a `#/nhash` link. If the page fails, do not substitute `/play`. Fix failures and retest. If you cannot verify play, report the blocker without a link.'
+  )
+}
+
 export function enhanceGuide(root: HTMLElement) {
   const links = siteLinks(location)
   for (const link of root.querySelectorAll<HTMLAnchorElement>('a')) {
@@ -46,6 +57,6 @@ export function enhanceGuide(root: HTMLElement) {
   }
 
   copyButton('link', links.guide || url.href)
-  copyButton('prompt', `Follow ${markdown} to prepare a Haps package for my project. Check the existing publisher and release history. Test the staged files, pack locally and report the result. Publish only if I ask, then verify the release. For browser games, test the game page on Iris Games and give me that link first. For native apps, give me the install command.`)
+  copyButton('prompt', publishingPrompt(String(markdown)))
   return () => window.removeEventListener('hashchange', updateSection)
 }

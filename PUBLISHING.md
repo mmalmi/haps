@@ -77,7 +77,7 @@ haps publish catalog --name my-packages
 ```
 
 - **Native app** — Check `haps info PACKAGE_KEY/my-app` from a separate profile. Replace `PACKAGE_KEY` with the publisher’s public key. Share `haps install PACKAGE_KEY/my-app` after verification.
-- **Browser game** — Open the [game page](#browser-game-links) (`https://games.iris.to/<npub>/<name>`) in a fresh browser session, launch the game and test the controls. Give the user that game page link first. Offer a ZIP only on request.
+- **Browser game** — Open the [game page](#browser-game-links) (`https://games.iris.to/<npub>/<name>`) in a fresh browser profile. Confirm the published version, **press Play** and verify that a real input changes gameplay. A relay acknowledgement or visible listing alone cannot prove the game loads. Only then give the user the game page first and describe the input and result. **Never share a `#/nhash` link**, even if the page fails. If you cannot verify play, report the failed step and error without a link. Offer a ZIP only on request.
 - **Updates** — Keep the same publisher, package name and catalog. Increment the version, rebuild, test and repeat the pack and publish steps.
 
 ## Reference
@@ -324,26 +324,26 @@ failed publication acknowledgements can be retried with `haps sync`.
 
 ### Browser game links
 
-Share the publisher game page first. It shows the store listing, supports link
-previews, and stays on the publisher’s latest verified release when you publish
-updates. Both the package head (kind 32267, hashtag `iris-game`) and new
-release events (kind 30078) carry this URL in their `r` tag:
+Build the game page URL from the signing publisher’s npub and the package
+name in `haps.toml`. The catalog host and display title can differ. The page
+supports link previews and follows updates.
 
 ```text
 https://games.iris.to/<npub>/<name>
 ```
 
-Use `/play` only when you want a direct-launch URL to the latest verified
-release:
+Verify the game from that page on every release. If verification fails,
+fix the cause and repeat the test in a fresh profile before sending any link.
+
+- **“This game couldn’t be found” or an old version.** Check that the signed package head (kind 32267, `d` = package name, `t` = `iris-game`) points to the intended release and is readable on the Iris Games directory relays. A single relay accepting a release event (kind 30078) does not establish this. Check [publication and discovery](#publication-and-discovery) for queued announcements.
+- **The listing loads but Play fails.** Check the player error and public availability of the signed release, manifest, WASM and assets. A local catalog or cached copy can mask missing files.
+- **A pinned build works.** It bypasses publisher discovery and stays on one build. Ignore hash links from older tools or release tags. Never use one as a fallback.
+
+If the user requests direct launch, test the following URL separately before sharing it.
 
 ```text
 https://games.iris.to/<npub>/<name>/play
 ```
-
-Older versions of Haps emitted `https://games.iris.to/#/<nhash>` (or
-`#/<npub>/<name>/play`) in the release `r` tag. Avoid sharing `#/<nhash>` links
-as the main game URL: they freeze a single build and do not render link
-previews.
 
 ### Updates and other platforms
 

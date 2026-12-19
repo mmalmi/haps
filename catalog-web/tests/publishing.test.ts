@@ -3,6 +3,7 @@ import { Router, browserUrl, catalogUrl, parseRoute } from '../src/lib/router.sv
 import { siteLinks } from '../src/lib/site-links'
 import { describe, expect, it } from 'vitest'
 import { publishingFiles } from '../scripts/publishing'
+import { publishingPrompt } from '../src/lib/publishing'
 import guide from 'virtual:publishing-guide'
 
 describe('Haps publishing guide', () => {
@@ -46,6 +47,20 @@ describe('Haps publishing guide', () => {
     }
     for (const [, id] of html.matchAll(/href="#([^"]+)"/g)) expect(html).toContain('id="' + id + '"')
     for (const file of ['publish/', 'publish.md']) expect(files['llms.txt']).toContain('https://appstore.iris.to/' + file)
+  })
+
+  it('requires a working public game before sharing the publisher link', () => {
+    const files = publishingFiles()
+    const prompt = publishingPrompt('https://appstore.iris.to/publish.md')
+    expect(prompt).toContain('Publish only if I ask')
+    for (const text of [files['publish/index.html'], files['publish.md'], prompt]) {
+      const plain = text.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replace(/<\/?strong>|\*\*/g, '')
+      expect(plain).toContain('https://games.iris.to/<npub>/<name>')
+      expect(plain).not.toContain('https://games.iris.to/#/')
+      expect(plain).toMatch(/fresh browser profile[\s\S]*version[\s\S]*press Play[\s\S]*input/i)
+      expect(plain).toMatch(/never share[\s\S]*#\/nhash/i)
+      expect(plain).toContain('without a link')
+    }
   })
 
   it('regenerates both formats and the page title when the source changes', () => {
