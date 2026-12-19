@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-const MAX_BLOCK: usize = 4 * 1024 * 1024;
+pub(crate) const MAX_BLOCK: usize = 4 * 1024 * 1024;
 
 pub(crate) fn http_client() -> Result<&'static reqwest::Client> {
     static CLIENT: OnceLock<std::result::Result<reqwest::Client, String>> = OnceLock::new();
@@ -88,6 +88,10 @@ fn check(hash: &Hash, data: &[u8]) -> Result<(), StoreError> {
 
 pub async fn download(client: &reqwest::Client, url: reqwest::Url, max: usize) -> Result<Vec<u8>> {
     let response = client.get(url).send().await?.error_for_status()?;
+    bounded_body(response, max).await
+}
+
+pub(crate) async fn bounded_body(response: reqwest::Response, max: usize) -> Result<Vec<u8>> {
     ensure!(
         response.content_length().is_none_or(|n| n <= max as u64),
         "download exceeds size limit"

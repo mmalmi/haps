@@ -4,6 +4,7 @@ pub mod artwork;
 pub mod audit;
 pub mod bootstrap;
 pub mod build;
+mod cdn;
 pub mod comments;
 pub mod dependencies;
 pub mod desktop;

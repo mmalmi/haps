@@ -86,6 +86,7 @@ async fn publish_checks_catalog_before_using_existing_or_bundled_htree() -> anyh
 fn main() {
     let mut args: Vec<_> = std::env::args().skip(1).collect();
     if args == ["--version"] { println!("htree 0.2.151"); return; }
+    if args == ["add", "--help"] { println!("--unencrypted"); return; }
     if args[0] == "--data-dir" { args.drain(..2); }
     if args[0] == "nostr-index" {
         assert_eq!(&args[..3], ["nostr-index", "import", "--events"]);
@@ -102,6 +103,10 @@ fn main() {
     assert_eq!(args[0], "add");
     let directory = std::path::Path::new(&args[1]);
     assert!(directory.join("catalog.json").exists() || directory.join("index.json").exists());
+    if std::env::var_os("EXPECT_CHK").is_none() {
+        let flag = args.iter().position(|arg| arg == "--unencrypted").unwrap();
+        args.remove(flag);
+    }
     assert!(args[2..] == ["--local"] || args[2..] == ["--publish", "my-packages"]);
     std::fs::write(std::env::var_os("PUBLISH_MARKER").unwrap(), std::env::current_exe().unwrap().to_string_lossy().as_bytes()).unwrap();
     if std::env::var_os("PUBLISH_FAIL").is_some() { std::process::exit(1); }
@@ -131,7 +136,8 @@ fn main() {
     let publish = |binary: &std::path::Path,
                    path: &std::path::Path,
                    fail: bool,
-                   expected: Option<nostr::EventId>| {
+                   expected: Option<nostr::EventId>,
+                   options: &[&str]| {
         let mut command = Command::new(binary);
         command
             .env("PATH", path)
@@ -147,6 +153,17 @@ fn main() {
             .arg(&catalog)
             .args(["--name", "my-packages", "--key-file"])
             .arg(&key_file);
+        command.args(options);
+        if options.contains(&"--encrypted") {
+            command.env("EXPECT_CHK", "1").env(
+                "TEST_ROOT",
+                hashtree_core::nhash_encode_full(&hashtree_core::NHashData {
+                    hash: [1; 32],
+                    decrypt_key: Some([2; 32].into()),
+                })
+                .unwrap(),
+            );
+        }
         if let Some(head) = expected {
             command.arg("--expect-listing-head").arg(head.to_hex());
         }
@@ -155,10 +172,21 @@ fn main() {
         }
         command.output().unwrap()
     };
-    let run =
-        |binary: &std::path::Path, path: &std::path::Path, fail| publish(binary, path, fail, None);
+    let run = |binary: &std::path::Path, path: &std::path::Path, fail| {
+        publish(binary, path, fail, None, &[])
+    };
     let empty = temp.path().join("empty");
     fs::create_dir(&empty)?;
+    let invalid = publish(
+        &haps,
+        &empty,
+        false,
+        None,
+        &["--verify-cdn", "http://example.org"],
+    );
+    assert!(!invalid.status.success());
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("HTTPS origin"));
+    assert!(!marker.exists());
     let bundled = run(&haps, &empty, false);
     assert!(
         bundled.status.success(),
@@ -178,14 +206,14 @@ fn main() {
     let original = announcements[0].event.clone();
     fs::remove_file(&marker)?;
     let wrong = nostr::EventId::from_byte_array([0; 32]);
-    let mismatch = publish(&haps, &empty, false, Some(wrong));
+    let mismatch = publish(&haps, &empty, false, Some(wrong), &[]);
     assert!(!mismatch.status.success());
     assert!(String::from_utf8_lossy(&mismatch.stderr).contains("expected listing head"));
     assert!(
         !marker.exists(),
         "unexpected listing must fail before upload"
     );
-    let pinned = publish(&haps, &empty, false, Some(announcements[0].event.id));
+    let pinned = publish(&haps, &empty, false, Some(announcements[0].event.id), &[]);
     assert!(
         pinned.status.success(),
         "{}",
@@ -434,6 +462,13 @@ fn main() {
         .announcements(Some(keys.public_key()))
         .await?;
     assert_eq!(fresh[0].event.id, edited_id);
+    // Changing the wrapper changes the signed listing's payload, so do this after checking the original head.
+    let chk = publish(&haps, &empty, false, Some(edited_id), &["--encrypted"]);
+    assert!(
+        chk.status.success(),
+        "{}",
+        String::from_utf8_lossy(&chk.stderr)
+    );
     fs::remove_file(&marker)?;
     let file = catalog.join("catalog.json");
     let mut event: serde_json::Value = serde_json::from_slice(&fs::read(&file)?)?;

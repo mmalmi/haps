@@ -234,9 +234,18 @@ pub async fn add_package(home: &Path, name: &str, package: &str) -> Result<usize
 
 /// Confirm upload before using the immutable root in signed discovery events.
 pub fn upload(home: &Path, path: &Path, legacy_name: Option<&str>) -> Result<String> {
+    upload_catalog(home, path, legacy_name, false)
+}
+
+fn upload_catalog(
+    home: &Path,
+    path: &Path,
+    legacy_name: Option<&str>,
+    encrypted: bool,
+) -> Result<String> {
     let helper = crate::helpers::find("htree").context("Publishing needs htree. Install the Haps bundle or run `cargo install hashtree-cli --locked`.")?;
     let Some(name) = legacy_name else {
-        return crate::publication::upload_directory(home, &helper, path);
+        return crate::publication::upload_directory(home, &helper, path, encrypted);
     };
     ensure!(
         !name.is_empty() && !name.starts_with('-'),
@@ -246,7 +255,7 @@ pub fn upload(home: &Path, path: &Path, legacy_name: Option<&str>) -> Result<Str
     crate::model::cleanup_legacy_lock(&path.join("index.lock"));
     let mut command = std::process::Command::new(&helper);
     command.arg("add").arg(path);
-    if crate::publication::supports(&helper, "add", "--unencrypted") {
+    if !encrypted && crate::publication::supports(&helper, "add", "--unencrypted") {
         command.arg("--unencrypted");
     }
     let output = command.args(["--publish", name]).output()?;
@@ -349,6 +358,8 @@ pub async fn package_events_with_heads(
 pub struct PublishOptions<'a> {
     pub expected_heads: &'a [nostr::EventId],
     pub verify_source: bool,
+    pub encrypted: bool,
+    pub verify_cdn: Option<&'a reqwest::Url>,
 }
 
 pub async fn package_events_with_options(
@@ -360,6 +371,9 @@ pub async fn package_events_with_options(
     source_repository: &Path,
     options: PublishOptions<'_>,
 ) -> Result<Vec<Event>> {
+    if let Some(origin) = options.verify_cdn {
+        crate::cdn::validate_origin(origin)?;
+    }
     let repo = crate::repository::Repository::local(path.to_path_buf())?;
     let snapshot = repo.catalog(&keys.public_key().to_hex()).await?;
     let releases = repo.releases(&snapshot).await?;
@@ -412,7 +426,18 @@ pub async fn package_events_with_options(
             crate::source_publication::Mode::Catalog
         },
     )?;
-    let location = upload(home, path, legacy_name)?;
+    let location = upload_catalog(home, path, legacy_name, options.encrypted)?;
+    let root = decode_root(&location)?;
+    ensure!(
+        !options.encrypted || root.key.is_some(),
+        "htree returned a plaintext catalog for --encrypted"
+    );
+    if let Some(origin) = options.verify_cdn {
+        let count = crate::cdn::verify(origin, root)
+            .await
+            .context("CDN verification failed; Haps package announcements withheld")?;
+        eprintln!("Verified {count} catalog blocks on {origin}");
+    }
     for name in names {
         let listing = listings.iter().find(|a| a.name == name);
         let event = Announcement::sign_direct_with_listing(

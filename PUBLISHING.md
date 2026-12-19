@@ -76,6 +76,16 @@ Only publish with the owner's approval. Choose a unique hosting name for the cat
 haps publish catalog --name my-packages
 ```
 
+For **Iris Games**, check `haps publish --help` first. If it lists both options below, use this command **instead of** the basic command above when publishing to Iris storage, especially with a new hosting key. Keep the same catalog name and signer.
+
+```sh
+haps publish catalog --name my-packages --encrypted --verify-cdn https://cdn.iris.to
+```
+
+- Some upload servers can reject plaintext blocks with `415 Data not encrypted`. `--encrypted` wraps the catalog in Hashtree CHK. The public link includes the decryption key. Game files and signed releases stay the same.
+- `--verify-cdn` fetches every reachable catalog block from that origin, checks HTTP 200 and SHA-256, and decrypts CHK blocks. A failure stops Haps package announcements. The hosting name may already have been published by Hashtree. Fix the missing data and retry. A second write server can accept only part of a catalog, so a successful combined upload does not prove any single mirror has all the files.
+- If the flags are missing, use a build that supports them or verify the upload independently. Check the intended mirror for every block, including directory nodes, release, manifest and assets. For Iris, a block URL is `https://cdn.iris.to/<sha256>.bin`. Report unresolved upload errors and withhold the link. Always playtest the public version.
+
 - **Native app** — Check `haps info PACKAGE_KEY/my-app` from a separate profile. Replace `PACKAGE_KEY` with the publisher’s public key. Share `haps install PACKAGE_KEY/my-app` after verification.
 - **Browser game** — Open the [game page](#browser-game-links) (`https://games.iris.to/<npub>/<name>`) in a fresh browser profile. Confirm the published version, **press Play** and verify that a real input changes gameplay. A relay acknowledgement or visible listing alone cannot prove the game loads. Only then give the user the game page first and describe the input and result. If you cannot verify play, report the blocker and withhold the release link. A pinned build cannot replace this check. Offer a ZIP only on request.
 - **Updates** — Keep the same publisher, package name and catalog. Increment the version, rebuild, test and repeat the pack and publish steps.
@@ -395,7 +405,7 @@ to run and inspect installations.
 
 ### Existing release flows: build once, publish through Haps
 
-From Haps 0.1.37, new packages pack payloads as native public (unencrypted) Hashtree blocks and upload catalogs with `htree add --unencrypted`, so `haps`, `catalog-web`, and `hashtree-updater` (`haps://npub1.../<package>`) can fetch and peer-seed the exact same SHA-256 blocks without double-uploading. Optional `haps/release-meta-v1` tags on `kind 30078` release events carry display/calendar tags (`vYYYY.M.D.N`), channel, release notes, timestamp, and single-file OS installer asset CIDs (`installer_assets` in `haps-release.json`, or `--asset` / `--release-tag` / `--notes-file` / `--channel` on `haps add` and `haps pack`).
+From Haps 0.1.37, new packages pack payloads as native public (unencrypted) Hashtree blocks and by default upload catalogs with `htree add --unencrypted`, so `haps`, `catalog-web`, and `hashtree-updater` (`haps://npub1.../<package>`) can fetch and peer-seed the exact same SHA-256 blocks without double-uploading. Optional `haps/release-meta-v1` tags on `kind 30078` release events carry display/calendar tags (`vYYYY.M.D.N`), channel, release notes, timestamp, and single-file OS installer asset CIDs (`installer_assets` in `haps-release.json`, or `--asset` / `--release-tag` / `--notes-file` / `--channel` on `haps add` and `haps pack`).
 
 Iris Git and `htree release publish` still share the legacy release directory (`releases/<repo>/<tag>/release.json`, `notes.md`, and `assets/`) during transition for older app binaries and release pages. New publishers only need Haps (`haps add` / `haps pack` / `haps catalog publish`, or `haps import-release` with `installer_assets`). `haps.release.v1` events and `haps.files.v1` manifests remain the authoritative package format for installation.
 

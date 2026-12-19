@@ -142,12 +142,21 @@ pub(crate) fn print_blossom_push_summary(stdout: &[u8]) {
     }
 }
 
-pub(crate) fn upload_directory(home: &Path, helper: &Path, path: &Path) -> Result<String> {
+pub(crate) fn upload_directory(
+    home: &Path,
+    helper: &Path,
+    path: &Path,
+    encrypted: bool,
+) -> Result<String> {
     let catalog = path.canonicalize()?;
-    let scope = helper_scope(home, &catalog, helper)?;
+    let scope = if encrypted {
+        helper_scope(home, &(&catalog, "chk"), helper)?
+    } else {
+        helper_scope(home, &catalog, helper)?
+    };
     let mut command = Command::new(helper);
     command.arg("add").arg(path).arg("--local");
-    if supports(helper, "add", "--unencrypted") {
+    if !encrypted && supports(helper, "add", "--unencrypted") {
         command.arg("--unencrypted");
     }
     let _guard = if let Some(scope) = &scope {
