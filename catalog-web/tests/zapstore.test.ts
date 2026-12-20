@@ -66,6 +66,12 @@ describe('Zapstore signed catalog', () => {
     expect(preferredApkUrl(parsedAsset)).toBe('https://files.example.org/notes-2026.1.apk')
     expect(parseAsset(sign(3063, fileTags), release)).toBeUndefined()
   })
+  it('renders signed Android CHK icons and screenshots through the same artwork endpoint', () => {
+    const url = "htree://nhash1qqsyf9e9lzwa60evkuewc8rxygfcquv7uq2ye4ezdg8mpaq7wxff24q9yyq4u0fc9k6dmq74n2jhgfun444hjq6qn6r9eqauh32gx5zf7ppmc9gufux7q"
+    const parsed = parseApp(sign(32267, [...appTags, ['icon', url], ['image', url], ['image', url + '/path']]))!
+    expect(parsed.icon).toBe(url.replace('htree://', 'https://appstore.iris.to/artwork/'))
+    expect(parsed.images).toEqual([...app.images, parsed.icon])
+  })
   it('rejects altered signatures, future dates, ambiguous identifiers, and Haps heads', () => {
     expect(parseApp({ ...announcement, content: 'changed' })).toBeUndefined()
     expect(parseApp(sign(32267, appTags, signer, '', Math.floor(Date.now()/1000) + 3600))).toBeUndefined()

@@ -1,5 +1,5 @@
 //! Fetch and resize signed listing artwork or proxied publisher avatars.
-use crate::listing_artwork::{ZAPSTORE_CDN, supports};
+use crate::listing_artwork::{ZAPSTORE_CDN, encrypted_cid, supports};
 use crate::profile::https_url;
 use anyhow::{Context, Result, ensure};
 use hashtree_core::{Cid, EncryptionMode, decrypt_object, encrypt_object, sha256};
@@ -16,18 +16,6 @@ const DEFAULT_IMGPROXY_SALT: &str =
     "5e608e60945dcd2a787e8465d76ba34149894765061d39287609fb9d776caa0c";
 
 const MAX_ARTWORK: usize = 2 * 1024 * 1024;
-
-fn encrypted_cid(url: &str) -> Option<Cid> {
-    if !url.starts_with("htree://nhash1") || url.len() > 140 {
-        return None;
-    }
-    let cid = crate::event_catalog::decode_root(url).ok()?;
-    if cid.key?.mode() == EncryptionMode::RndV1 || crate::event_catalog::root_url(&cid).ok()? != url
-    {
-        return None;
-    }
-    Some(cid)
-}
 
 pub(crate) fn accepts(url: &str) -> bool {
     encrypted_cid(url).is_some()

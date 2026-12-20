@@ -68,6 +68,8 @@ internal class PublisherLookupLimit : IOException()
 internal object CatalogNative {
     init { System.loadLibrary("hapstore_catalog") }
     @JvmStatic external fun project(input: String): String
+    @JvmStatic external fun artworkHash(url: String): ByteArray?
+    @JvmStatic external fun openArtwork(url: String, data: ByteArray): ByteArray?
     @JvmStatic external fun loadSocialGraph(root: String, bytes: ByteArray): Boolean
     @JvmStatic external fun validateUpgrade(installedPublisher: String, installedVersion: Long, publisher: String, version: Long): String?
     @JvmStatic external fun initTransport(relaysJson: String, fipsSeedsJson: String, cacheDir: String): Boolean

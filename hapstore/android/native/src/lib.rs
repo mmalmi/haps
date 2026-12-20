@@ -11,7 +11,7 @@ mod update_policy;
 use jni::{
     JNIEnv,
     objects::{JByteArray, JClass, JString},
-    sys::{jboolean, jlong, jstring},
+    sys::{jboolean, jbyteArray, jlong, jstring},
 };
 use nostr::Event;
 use nostr_social_graph::SocialGraph;
@@ -114,6 +114,64 @@ fn project(input: &str) -> Result<Value, &'static str> {
 
 fn string(env: &mut JNIEnv, text: &JString) -> Option<String> {
     env.get_string(text).ok().map(Into::into)
+}
+
+// Keep the signed address (and its key) local. Only the ciphertext digest goes to the CDN.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_to_iris_hapstore_CatalogNative_artworkHash(
+    mut env: JNIEnv,
+    _: JClass,
+    url: JString,
+) -> jbyteArray {
+    string(&mut env, &url)
+        .and_then(|url| listing_artwork::encrypted_cid(&url))
+        .and_then(|cid| env.byte_array_from_slice(&cid.hash).ok())
+        .map(|bytes| bytes.into_raw())
+        .unwrap_or_default()
+}
+
+const MAX_ENCRYPTED_ARTWORK: usize = 2 * 1024 * 1024 + 16;
+
+fn open_artwork(url: &str, data: &[u8]) -> Option<Vec<u8>> {
+    let cid = listing_artwork::encrypted_cid(url)?;
+    if data.len() > MAX_ENCRYPTED_ARTWORK || hashtree_core::sha256(data) != cid.hash {
+        return None;
+    }
+    hashtree_core::decrypt_object(data, &cid.key?).ok()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_to_iris_hapstore_CatalogNative_openArtwork(
+    mut env: JNIEnv,
+    _: JClass,
+    url: JString,
+    data: JByteArray,
+) -> jbyteArray {
+    if !matches!(env.get_array_length(&data), Ok(len) if len as usize <= MAX_ENCRYPTED_ARTWORK) {
+        return std::ptr::null_mut();
+    }
+    string(&mut env, &url)
+        .and_then(|url| open_artwork(&url, &env.convert_byte_array(data).ok()?))
+        .and_then(|bytes| env.byte_array_from_slice(&bytes).ok())
+        .map(|bytes| bytes.into_raw())
+        .unwrap_or_default()
+}
+
+#[test]
+fn encrypted_android_artwork_is_verified_before_decode() {
+    use hashtree_core::{EncryptionMode, NHashData, encrypt_object, nhash_encode_full, sha256};
+    let (mut bytes, key) = encrypt_object(b"cover", EncryptionMode::ChkV1).unwrap();
+    let hash = nhash_encode_full(&NHashData {
+        hash: sha256(&bytes),
+        decrypt_key: Some(key),
+    })
+    .unwrap();
+    let url = format!("htree://{hash}");
+    assert!(listing_artwork::android_screenshot(&url));
+    assert_eq!(open_artwork(&url, &bytes).unwrap(), b"cover");
+    assert!(open_artwork(&format!("{url}/file"), &bytes).is_none());
+    bytes[0] ^= 1;
+    assert!(open_artwork(&url, &bytes).is_none());
 }
 
 #[unsafe(no_mangle)]

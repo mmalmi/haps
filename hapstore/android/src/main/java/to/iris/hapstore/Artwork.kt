@@ -113,13 +113,18 @@ private object Artwork {
 
     suspend fun load(url: String, edge: Int = 320): Bitmap? {
         val key = "$edge:$url"
-        val limit = (if (edge <= 320) 2L else 4L) * 1024 * 1024
+        val encrypted = url.startsWith("htree://")
+        val limit = if (encrypted) 2L * 1024 * 1024 + 16 else (if (edge <= 320) 2L else 4L) * 1024 * 1024
         cache.get(key)?.let { return it }
         return fetches.withPermit {
             runInterruptible(Dispatchers.IO) {
                 cache.get(key)?.let { return@runInterruptible it }
                 // Rust has already checked the signed URL's host and content-addressed path.
-                val first = http.newCall(Request.Builder().url(url).build()).execute()
+                val sourceUrl = if (encrypted) {
+                    val hash = CatalogNative.artworkHash(url) ?: return@runInterruptible null
+                    "https://cdn.iris.to/${hash.hexDigest()}.bin"
+                } else url
+                val first = http.newCall(Request.Builder().url(sourceUrl).build()).execute()
                 val image = if (first.isRedirect) first.use {
                     val destination = first.header("Location")?.let(first.request.url::resolve)
                     // The public catalog CDN currently delegates original files to this edge.
@@ -133,9 +138,14 @@ private object Artwork {
                     if (!response.isSuccessful || response.body.contentLength() > limit) return@use null
                     val source = response.body.source()
                     if (source.request(limit + 1)) return@use null
-                    val bytes = source.readByteArray()
-                    val digest = MessageDigest.getInstance("SHA-256").digest(bytes).hexDigest()
-                    if (digest != url.substringAfterLast('/').substringBefore('.')) return@use null
+                    val data = source.readByteArray()
+                    val bytes = if (encrypted) {
+                        CatalogNative.openArtwork(url, data) ?: return@use null
+                    } else {
+                        val digest = MessageDigest.getInstance("SHA-256").digest(data).hexDigest()
+                        if (digest != url.substringAfterLast('/').substringBefore('.')) return@use null
+                        data
+                    }
                     decodeBounded(bytes, edge, 8192)?.also { cache.put(key, it) }
                 }
             }

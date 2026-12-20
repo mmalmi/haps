@@ -5,6 +5,20 @@ use std::collections::BTreeSet;
 pub(crate) const ZAPSTORE_CDN: &str = "https://cdn.zapstore.dev/";
 const IRIS_CDN: &str = "https://cdn.iris.to/";
 
+pub(crate) fn encrypted_cid(url: &str) -> Option<hashtree_core::Cid> {
+    use hashtree_core::{Cid, EncryptionMode, nhash_decode, nhash_encode_full};
+    let value = url.strip_prefix("htree://")?;
+    if !value.starts_with("nhash1") || value.len() > 132 {
+        return None;
+    }
+    let decoded = nhash_decode(value).ok()?;
+    let key = decoded.decrypt_key?;
+    if key.mode() == EncryptionMode::RndV1 || nhash_encode_full(&decoded).ok()? != value {
+        return None;
+    }
+    Some(Cid::encrypted(decoded.hash, key))
+}
+
 pub(crate) fn supports(url: &str, cdns: &[&str]) -> bool {
     let Some(path) = cdns.iter().find_map(|cdn| url.strip_prefix(*cdn)) else {
         return false;
@@ -35,9 +49,11 @@ pub(crate) fn screenshots(event: &Event, accepted: impl Fn(&str) -> bool) -> Vec
 }
 
 pub(crate) fn android_icon(url: &str) -> bool {
-    supports(url, &[ZAPSTORE_CDN, IRIS_CDN])
+    encrypted_cid(url).is_some() || supports(url, &[ZAPSTORE_CDN, IRIS_CDN])
 }
 
 pub(crate) fn android_screenshot(url: &str) -> bool {
-    supports(url, &[ZAPSTORE_CDN]) || (url.ends_with(".png") && supports(url, &[IRIS_CDN]))
+    encrypted_cid(url).is_some()
+        || supports(url, &[ZAPSTORE_CDN])
+        || (url.ends_with(".png") && supports(url, &[IRIS_CDN]))
 }

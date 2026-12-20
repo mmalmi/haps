@@ -60,8 +60,8 @@ test('verified media is optional, ordered and content-addressed', async () => {
       assert.deepEqual(gallery.tags,[...signed.tags,['image',iris.url]])
       assert.equal(gallery.content,signed.content)
     }
-    {
-      const {source,previous}=input('haps')
+    for (const channel of ['haps','zapstore']) {
+      const {source,previous}=input(channel)
       const file = {file:'image.png'}
       const draft = await prepareListing({...source,icon:file,images:[file]},previous,previous.id,dir,20)
       const url = 'htree://nhash1qqsyf9e9lzwa60evkuewc8rxygfcquv7uq2ye4ezdg8mpaq7wxff24q9yyq4u0fc9k6dmq74n2jhgfun444hjq6qn6r9eqauh32gx5zf7ppmc9gufux7q'
@@ -74,7 +74,6 @@ test('verified media is optional, ordered and content-addressed', async () => {
       await assert.rejects(prepareListing({...source,icon:{file:'other.png',url}},previous,previous.id,dir,20), /CHK differs/)
     }
     const {source,previous}=input('zapstore')
-    await assert.rejects(prepareListing({...source,icon:{file:'image.png'}},previous,previous.id,dir,20))
     assert.ok(await prepareListing({...source,icon:iris},previous,previous.id,dir,20))
     await assert.rejects(()=>prepareListing({...source,icon:{...iris,url:iris.url.replace('/cdn.','/upload.')}},previous,previous.id,dir,20))
     for (const url of [iris.url.replace('/cdn.', '/upload.'), iris.url+'?track=1', iris.url.slice(0,-4), iris.url+'\n']) {

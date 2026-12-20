@@ -2,15 +2,14 @@ import type { Event } from 'nostr-tools/pure'
 import { npubEncode } from 'nostr-tools/nip19'
 import { isDeletedSoftwareEvent, newerEvent, SOFTWARE_KIND, verifySigned } from './haps/model'
 import { isCanonicalEventId } from './haps/validate'
-import { isIrisIcon, isIrisScreenshot } from './listing-metadata'
+import { artworkSource } from './artwork'
+import { listingImage } from './listing-metadata'
 import { routeHref } from './router.svelte'
 
 export const RELEASE_KIND = 30063
 export const ASSET_KIND = 3063
 // The catalog operator's NIP-11 key at https://relay.zapstore.dev.
 export const INDEXER = '44dc0ab0606436c14454d7ecf3581b7b4f1b48857fd9851896a07dcf2b72b2bb'
-
-const CDN_IMAGE = /^https:\/\/cdn\.zapstore\.dev\/[a-f0-9]{64}(?:\.[a-z0-9]+)?$/
 
 const values = (event: Event, name: string) => event.tags.filter(t => t[0] === name && typeof t[1] === 'string').map(t => t[1])
 function field(event: Event, name: string) {
@@ -42,7 +41,7 @@ export function parseApp(event: Event) {
   if (!/^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,254}$/.test(id) || !name.trim() || name.length > 200) return
   if (!values(event, 'f').some(f => f?.startsWith('android-'))) return
   const icon = field(event, 'icon')
-  const images = [...new Set(values(event, 'image').filter(u => CDN_IMAGE.test(u) || isIrisScreenshot(u)))].slice(0, 8)
+  const images = [...new Set(values(event, 'image').filter(u => listingImage(u, 'image')))].slice(0, 8).map(artworkSource)
   const license = field(event, 'license').trim().slice(0, 100) || undefined
   const tags = [...new Set(values(event, 't').map(t => t.trim()).filter(t => t && t.length <= 40))].slice(0, 8)
   return {
@@ -51,7 +50,7 @@ export function parseApp(event: Event) {
     name,
     summary: (field(event, 'summary') || event.content).slice(0, 360),
     description: event.content.trim().slice(0, 16384),
-    icon: CDN_IMAGE.test(icon) || isIrisIcon(icon) ? icon : undefined,
+    icon: listingImage(icon, 'icon') ? artworkSource(icon) : undefined,
     images,
     license,
     url: safeHttps(field(event, 'url')),

@@ -9,6 +9,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 async-trait = "0.1"
+hashtree-core = "=0.3.6"
 jni = "=0.21.1"
 nostr = "=0.44.8"
 nostr-pubsub = { version = "=0.1.26", features = ["file-store"] }

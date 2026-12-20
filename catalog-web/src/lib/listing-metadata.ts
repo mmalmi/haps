@@ -10,7 +10,7 @@ export function isIrisIcon(url: string): boolean {
 }
 
 export function listingImage(url: string, androidField?: 'icon' | 'image'): boolean {
-  if (!androidField && artworkCid(url)) return true
+  if (artworkCid(url)) return true
   const match = /^https:\/\/(cdn\.zapstore\.dev|cdn\.iris\.to|upload\.iris\.to)\/[a-f0-9]{64}(?:\.(?:png|webp|jpg|jpeg))?$/.exec(url)
   return !!match && match[0] === url &&
     (!androidField || match[1] === 'cdn.zapstore.dev' ||

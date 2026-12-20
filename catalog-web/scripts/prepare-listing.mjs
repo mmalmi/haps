@@ -1,6 +1,6 @@
 // Build one unsigned software-listing update from a verified predecessor. No network or signing.
 import { createHash } from 'node:crypto'
-import { readFileSync, realpathSync } from 'node:fs'
+import { readFileSync, realpathSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { parseArgs } from 'node:util'
 import { pathToFileURL } from 'node:url'
@@ -23,20 +23,24 @@ function text(value, max, label) {
 async function media(asset, dir, androidField) {
   fields(asset, ['file', 'url'], 'artwork')
   requireThat(typeof asset.file === 'string' && !isAbsolute(asset.file) &&
-    ((!androidField && asset.url === undefined) || (typeof asset.url === 'string' && listingImage(asset.url, androidField))), 'Expected a relative artwork file and immutable raster image URL')
+    (asset.url === undefined || (typeof asset.url === 'string' && listingImage(asset.url, androidField))), 'Expected a relative artwork file and immutable raster image URL')
   const root = realpathSync(dir)
   const file = realpathSync(resolve(root, asset.file))
   const rel = relative(root, file)
   requireThat(rel && rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel), 'Artwork must be inside the listing source directory')
+  const stat = statSync(file)
+  requireThat(stat.isFile(), 'Expected a regular image file')
+  const cid = asset.url && artworkCid(asset.url)
+  if (asset.url === undefined || cid) requireThat(stat.size <= maxArtworkBytes, 'Artwork exceeds 2 MiB')
   const bytes = readFileSync(file)
   const isPng = bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))
   if (androidField === 'image' && isIrisScreenshot(asset.url)) requireThat(isPng, 'Expected PNG screenshot bytes')
   const isJpeg = bytes.subarray(0, 3).equals(Buffer.from('ffd8ff', 'hex'))
   const isWebp = bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP'
   requireThat(isPng || isJpeg || isWebp, 'Artwork must be PNG, JPEG or WebP')
-  if (asset.url === undefined || artworkCid(asset.url)) {
+  if (asset.url === undefined || cid) {
     requireThat(bytes.length <= maxArtworkBytes, 'Artwork exceeds 2 MiB')
-    const mode = asset.url && artworkCid(asset.url).key.length === 32 ? 'legacy-chk' : 'chk-v1'
+    const mode = cid?.key.length === 32 ? 'legacy-chk' : 'chk-v1'
     const { ciphertext, key } = await encryptObject(bytes, mode)
     const url = 'htree://' + nhashEncode({ hash: await sha256(ciphertext), key })
     requireThat(asset.url === undefined || asset.url === url, 'Artwork CHK differs from URL')

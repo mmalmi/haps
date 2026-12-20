@@ -25,15 +25,14 @@
       "icon": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/androidArtwork"}]},
       "images": {"items": {"anyOf": [
         {"$ref": "#/$defs/androidArtwork"},
-        {"required": ["url"], "properties": {"url": {"pattern": "^https://cdn[.]iris[.]to/[a-f0-9]{64}[.]png$"}}}
+        {"properties": {"url": {"pattern": "^https://cdn[.]iris[.]to/[a-f0-9]{64}[.]png$"}}}
       ]}}
     }}
   }],
   "$defs": {
     "androidArtwork": {
       "type": "object",
-      "required": ["url"],
-      "properties": {"url": {"type": "string", "pattern": "^https://cdn[.]zapstore[.]dev/"}}
+      "properties": {"url": {"type": "string", "pattern": "^(htree://nhash1|https://cdn[.]zapstore[.]dev/)"}}
     },
     "artwork": {
       "type": "object",
@@ -41,7 +40,7 @@
       "required": ["file"],
       "properties": {
         "file": {"type": "string", "minLength": 1, "description": "Path below this listing source file's directory"},
-        "url": {"type": "string", "description": "Omit for Haps CHK artwork", "pattern": "^(htree://nhash1[ac-hj-np-z02-9]{115,117}|https://(cdn\\.zapstore\\.dev|cdn\\.iris\\.to|upload\\.iris\\.to)/[0-9a-f]{64}(\\.(png|webp|jpg|jpeg))?)$"}
+        "url": {"type": "string", "description": "Omit to derive CHK artwork from the file", "pattern": "^(htree://nhash1[ac-hj-np-z02-9]{115,117}|https://(cdn\\.zapstore\\.dev|cdn\\.iris\\.to|upload\\.iris\\.to)/[0-9a-f]{64}(\\.(png|webp|jpg|jpeg))?)$"}
       }
     }
   }

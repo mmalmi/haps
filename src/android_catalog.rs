@@ -487,6 +487,8 @@ mod tests {
         let keys = Keys::generate();
         let hash = "ab".repeat(32);
         for (url, allowed) in [
+            ("htree://nhash1qqsyf9e9lzwa60evkuewc8rxygfcquv7uq2ye4ezdg8mpaq7wxff24q9yyq4u0fc9k6dmq74n2jhgfun444hjq6qn6r9eqauh32gx5zf7ppmc9gufux7q".to_owned(), true),
+            ("htree://nhash1invalid".to_owned(), false),
             (format!("https://cdn.zapstore.dev/{hash}"), true),
             (format!("https://cdn.zapstore.dev/{hash}.webp"), true),
             (format!("https://cdn.zapstore.dev/{hash}.jpeg"), true),

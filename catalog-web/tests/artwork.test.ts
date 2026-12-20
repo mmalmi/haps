@@ -18,7 +18,7 @@ describe('encrypted listing artwork', () => {
     it('serves verified ' + mode + ' rasters to image clients', async () => {
       const { id, url, request, ciphertext, hash } = await fixture(png, mode)
       expect(listingImage(url)).toBe(true)
-      expect(listingImage(url, 'image')).toBe(false)
+      expect(listingImage(url, 'image')).toBe(true)
       expect(nativeListingMetadata([['image',url],['image',url]]).images).toEqual([endpoint + id])
       const get = vi.fn(async () => new Response(new Uint8Array(ciphertext)))
       const response = await serveArtwork(request, get)

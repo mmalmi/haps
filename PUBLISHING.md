@@ -496,7 +496,7 @@ Supply only the fields you intend to change. An icon-only edit needs the four co
 The native package name and Android identifier still determine URLs, installs and release selection.
 For desktop-specific instructions within one coordinate, use labelled paragraphs in the description.
 
-Haps defaults to Hashtree artwork. Give each icon and screenshot a relative file, for example
+Haps defaults to Hashtree artwork for both native and Android listings. Give each icon and screenshot a relative file, for example
 `{"file":"media/cover.png"}`. Keep each PNG, JPEG or WebP within 2 MiB and 4096 × 4096 pixels.
 For Iris Games use PNG or WebP within 2048 × 2048 pixels. With Haps 0.1.43 or later, run this once
 per reviewed image before signing, using the intended upload identity from `htree user`.
@@ -512,8 +512,8 @@ reveals the image**. Clients without Hashtree support may omit it. No plaintext 
 You may pin the same address in the source's optional `url` field. Keep paths and server hints out of it.
 
 Existing HTTPS entries still work. Supply an explicit immutable `url` on an approved CDN with the
-lowercase SHA-256 of the file as its filename. Android Zapstore listings require an explicit URL.
-Use the Zapstore CDN for those icons and screenshots or an existing Iris CDN PNG for a screenshot.
+lowercase SHA-256 of the file as its filename. For Android compatibility with clients that only
+display HTTPS artwork, supply explicit Zapstore CDN URLs or existing Iris CDN PNG screenshots.
 Omit an artwork field to retain it. Set `icon` to `null` or `images` to `[]` to clear it.
 
 With the catalog's frozen dependencies installed, prepare a draft from a **fresh signed** kind-32267 event.
@@ -541,7 +541,8 @@ Read back the exact new head from a fresh connection, check the website and curr
 and compare every pinned release and file ID before handing the slot back. For an artwork change, open
 the public catalog in a fresh browser. Check the icon on its search card and detail page and confirm the
 gallery displays the reviewed screenshots. For Android check both Haps and Zapstore. When a catalog
-uses an image proxy, compare its source URL with the signed URL and confirm the browser decoded the image.
+uses an image proxy, check the source and confirm the browser decoded the image. A Hashtree tag maps to
+`https://appstore.iris.to/artwork/<nhash>` with the same immutable address.
 A partial relay write can
 be retried with the identical signed event. Keep the reviewed source for later edits.
 
