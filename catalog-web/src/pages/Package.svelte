@@ -753,7 +753,8 @@
   onConfirm={confirmAndLikeApp}
 />
 
-{#if lightboxIndex !== null && lightboxUrl}
+{#if lightboxIndex !== null && shots[lightboxIndex] && lightboxUrl}
+  {@const shot = shots[lightboxIndex]}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <div class="lightbox" role="dialog" aria-modal="true" tabindex="-1" aria-label={`${displayTitle} screenshot preview`} onclick={() => (lightboxIndex = null)}>
@@ -762,6 +763,7 @@
     </button>
     <img
       class="lightbox-img"
+      style:--shot-ratio={shot.width / shot.height}
       src={lightboxUrl}
       alt={`${displayTitle} screenshot ${lightboxIndex + 1}`}
       referrerpolicy="no-referrer"
@@ -905,7 +907,6 @@
     background: rgb(0 0 0 / 0.86);
     display: grid;
     place-items: center;
-    padding: 24px;
   }
   .lightbox-close {
     position: fixed;
@@ -921,10 +922,10 @@
     place-items: center;
   }
   .lightbox-img {
-    max-width: min(92vw, 1280px);
-    max-height: 88vh;
-    width: auto;
-    height: auto;
+    /* Keep the same frame when the full-resolution image replaces the thumbnail. */
+    width: min(92vw, 1280px, 88vh * var(--shot-ratio));
+    aspect-ratio: var(--shot-ratio);
+    object-fit: contain;
     border-radius: 12px;
     border: 1px solid var(--line);
     background: var(--surface);
