@@ -22,7 +22,7 @@ describe('encrypted listing artwork', () => {
       expect(nativeListingMetadata([['image',url],['image',url]]).images).toEqual([endpoint + id])
       const get = vi.fn(async () => new Response(new Uint8Array(ciphertext)))
       const response = await serveArtwork(request, get)
-      expect(get).toHaveBeenCalledWith('https://cdn.iris.to/' + Array.from(hash, b => b.toString(16).padStart(2, '0')).join('') + '.bin', expect.objectContaining({ redirect: 'error' }))
+      expect(get).toHaveBeenCalledWith('https://cdn.iris.to/' + Array.from(hash, b => b.toString(16).padStart(2, '0')).join('') + '.bin', expect.objectContaining({ redirect: 'manual' }))
       expect(response.headers.get('Content-Type')).toBe('image/png')
       expect(new Uint8Array(await response.arrayBuffer())).toEqual(png)
       const head = await serveArtwork(new Request(request, {method:'HEAD'}), get)

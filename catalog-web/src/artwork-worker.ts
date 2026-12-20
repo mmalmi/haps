@@ -46,7 +46,7 @@ export async function serveArtwork(request: Request, get = fetch) {
   try {
     const hex = Array.from(cid.hash, b => b.toString(16).padStart(2, '0')).join('')
     const data = await readObject(await get('https://cdn.iris.to/' + hex + '.bin', {
-      redirect: 'error', signal: AbortSignal.timeout(8000),
+      redirect: 'manual', signal: AbortSignal.timeout(8000),
     }))
     if (!(await sha256(data)).every((b, i) => b === cid.hash[i])) throw new Error('Digest mismatch')
     const bytes = await decryptObject(data, cid.key)
