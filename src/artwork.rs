@@ -2,6 +2,7 @@
 use crate::listing_artwork::{ZAPSTORE_CDN, supports};
 use crate::profile::https_url;
 use anyhow::{Context, Result, ensure};
+use hashtree_core::{Cid, EncryptionMode, decrypt_object, encrypt_object, sha256};
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, RgbaImage};
 use sha2::{Digest, Sha256};
 use std::{io::Cursor, time::Duration};
@@ -14,26 +15,115 @@ const DEFAULT_IMGPROXY_KEY: &str =
 const DEFAULT_IMGPROXY_SALT: &str =
     "5e608e60945dcd2a787e8465d76ba34149894765061d39287609fb9d776caa0c";
 
-pub async fn download(url: &str, edge: u32) -> Result<Vec<u8>> {
-    ensure!((1..=1280).contains(&edge), "invalid artwork size");
-    ensure!(
-        supports(
+const MAX_ARTWORK: usize = 2 * 1024 * 1024;
+
+fn encrypted_cid(url: &str) -> Option<Cid> {
+    if !url.starts_with("htree://nhash1") || url.len() > 140 {
+        return None;
+    }
+    let cid = crate::event_catalog::decode_root(url).ok()?;
+    if cid.key?.mode() == EncryptionMode::RndV1 || crate::event_catalog::root_url(&cid).ok()? != url
+    {
+        return None;
+    }
+    Some(cid)
+}
+
+pub(crate) fn accepts(url: &str) -> bool {
+    encrypted_cid(url).is_some()
+        || supports(
             url,
             &[
                 "https://cdn.iris.to/",
                 "https://upload.iris.to/",
-                ZAPSTORE_CDN
-            ]
-        ),
-        "invalid artwork URL"
+                ZAPSTORE_CDN,
+            ],
+        )
+}
+
+/// Upload one reviewed raster object. Only the encrypted bytes go to Blossom.
+/// A public listing includes the key, so anyone can read its artwork.
+pub async fn upload(path: &std::path::Path, server: &str) -> Result<String> {
+    use std::{io::Read, process::Command};
+    let origin = reqwest::Url::parse(server)?;
+    ensure!(
+        origin.scheme() == "https"
+            && origin.username().is_empty()
+            && origin.password().is_none()
+            && origin.path() == "/"
+            && origin.query().is_none()
+            && origin.fragment().is_none(),
+        "expected an HTTPS upload origin"
     );
-    let hash = &url.rsplit('/').next().context("missing artwork digest")?[..64];
+    let file = std::fs::File::open(path)?;
+    ensure!(file.metadata()?.is_file(), "expected a regular image file");
+    let mut input = Vec::new();
+    file.take(MAX_ARTWORK as u64 + 1).read_to_end(&mut input)?;
+    ensure!(input.len() <= MAX_ARTWORK, "artwork exceeds 2 MiB");
+    resize(&input, 1)?;
+    let (ciphertext, key) = encrypt_object(&input, EncryptionMode::ChkV1)?;
+    let cid = Cid::encrypted(sha256(&ciphertext), key);
+    let hash = crate::event_catalog::root_hash(&cid)?;
+    let helper = crate::helpers::find("htree").context("install htree to upload artwork")?;
+    let staging = tempfile::tempdir()?;
+    let snapshot = staging.path().join("artwork");
+    std::fs::write(&snapshot, &input)?;
+    let command = || {
+        let mut cmd = Command::new(&helper);
+        cmd.arg("--data-dir").arg(staging.path().join("data"));
+        cmd
+    };
+    let added = command()
+        .args(["add", "--local", "--chunk-size", &MAX_ARTWORK.to_string()])
+        .arg(snapshot)
+        .output()?;
+    ensure!(
+        added.status.success(),
+        "htree could not stage artwork: {}",
+        String::from_utf8_lossy(&added.stderr)
+    );
+    // Push only the exact encrypted object calculated above, even if the helper's defaults differ.
+    let pushed = command()
+        .args(["push", &hash, "--server", origin.as_str()])
+        .output()?;
+    ensure!(
+        pushed.status.success(),
+        "htree could not upload artwork: {}",
+        String::from_utf8_lossy(&pushed.stderr)
+    );
+    let url = crate::event_catalog::root_url(&cid)?;
+    ensure!(read(&url).await? == input, "artwork CDN readback differs");
+    Ok(url)
+}
+
+pub async fn download(url: &str, edge: u32) -> Result<Vec<u8>> {
+    ensure!((1..=1280).contains(&edge), "invalid artwork size");
+    resize(&read(url).await?, edge)
+}
+
+async fn read(url: &str) -> Result<Vec<u8>> {
+    ensure!(accepts(url), "invalid artwork URL");
+    let (url, hash, key) = if let Some(cid) = encrypted_cid(url) {
+        let hash = hex::encode(cid.hash);
+        (format!("https://cdn.iris.to/{hash}.bin"), hash, cid.key)
+    } else {
+        (
+            url.to_owned(),
+            url.rsplit('/').next().context("missing artwork digest")?[..64].to_owned(),
+            None,
+        )
+    };
+    let limit = if key.is_some() {
+        MAX_ARTWORK + 16
+    } else {
+        MAX_BYTES
+    };
     let client = reqwest::Client::builder()
         .no_proxy()
         .timeout(Duration::from_secs(8))
         .redirect(reqwest::redirect::Policy::none())
         .build()?;
-    let mut response = client.get(url).send().await?;
+    let mut response = client.get(&url).send().await?;
     if response.status().is_redirection() && url.starts_with(ZAPSTORE_CDN) {
         let destination = response.url().join(
             response
@@ -56,27 +146,15 @@ pub async fn download(url: &str, edge: u32) -> Result<Vec<u8>> {
         response.status() == reqwest::StatusCode::OK,
         "artwork is unavailable"
     );
+    let bytes = crate::store::bounded_body(response, limit).await?;
     ensure!(
-        response
-            .content_length()
-            .is_none_or(|size| size <= MAX_BYTES as u64),
-        "artwork exceeds the download limit"
-    );
-    let mut input = Vec::new();
-    let mut digest = Sha256::new();
-    while let Some(chunk) = response.chunk().await? {
-        ensure!(
-            input.len() + chunk.len() <= MAX_BYTES,
-            "artwork exceeds the download limit"
-        );
-        digest.update(&chunk);
-        input.extend_from_slice(&chunk);
-    }
-    ensure!(
-        hex::encode(digest.finalize()) == hash,
+        hex::encode(sha256(&bytes)) == hash,
         "artwork digest mismatch"
     );
-    resize(&input, edge)
+    match key {
+        Some(key) => Ok(decrypt_object(&bytes, &key)?),
+        None => Ok(bytes),
+    }
 }
 
 fn resize(input: &[u8], edge: u32) -> Result<Vec<u8>> {
@@ -235,6 +313,28 @@ fn circle_crop_png(input: &[u8], edge: u32) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_canonical_single_object_chk_urls_are_accepted() -> Result<()> {
+        for mode in [
+            EncryptionMode::LegacyChk,
+            EncryptionMode::ChkV1,
+            EncryptionMode::RndV1,
+        ] {
+            let (bytes, key) = encrypt_object(b"test", mode)?;
+            let cid = Cid::encrypted(sha256(&bytes), key);
+            let url = crate::event_catalog::root_url(&cid)?;
+            assert_eq!(accepts(&url), mode != EncryptionMode::RndV1);
+            for extra in ["/cover", "?host=example.com", "#x", " "] {
+                assert!(!accepts(&format!("{url}{extra}")));
+            }
+            assert!(!accepts(&crate::event_catalog::root_url(&Cid {
+                key: None,
+                ..cid
+            })?));
+        }
+        Ok(())
+    }
 
     #[test]
     fn desktop_artwork_formats_render_as_bounded_pngs() {

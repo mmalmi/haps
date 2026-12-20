@@ -691,6 +691,12 @@ enum Command {
     Gui,
     #[command(hide = true)]
     Artwork(ArtworkArgs),
+    /// Encrypt a listing image, upload it and verify it through the public Iris CDN.
+    UploadArtwork {
+        file: PathBuf,
+        #[arg(long, default_value = "https://upload.iris.to")]
+        server: String,
+    },
     /// Update an installed package while retaining its publisher and attestation policy.
     Update(UpdateArgs),
     /// Link installed commands into a directory; links follow updates and rollback.
@@ -3325,7 +3331,11 @@ fn dispatch_command<'a>(
             cli_audit::run(home, config, trust, installation, *action, non_interactive).await?;
             Ok(0)
         }),
-        Command::Target | Command::Gui | Command::Artwork(_) | Command::Init(_) => {
+        Command::Target
+        | Command::Gui
+        | Command::Artwork(_)
+        | Command::UploadArtwork { .. }
+        | Command::Init(_) => {
             unreachable!()
         }
         Command::Add(args) => Box::pin(async move {
@@ -3660,6 +3670,10 @@ async fn execute(mut cli: Cli) -> Result<u8> {
     }
     if matches!(cli.command, Command::Target) {
         println!("{}", target());
+        return Ok(0);
+    }
+    if let Command::UploadArtwork { file, server } = cli.command {
+        println!("{}", Box::pin(haps::artwork::upload(&file, &server)).await?);
         return Ok(0);
     }
     if let Command::Artwork(args) = cli.command {

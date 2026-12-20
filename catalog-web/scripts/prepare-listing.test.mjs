@@ -19,29 +19,29 @@ function input(channel) {
   return {source,previous}
 }
 
-for (const channel of ['haps','zapstore']) test(channel+' metadata round trip preserves identity and release references', () => {
+for (const channel of ['haps','zapstore']) test(channel+' metadata round trip preserves identity and release references', async () => {
   const {source,previous} = input(channel)
-  const draft = prepareListing(source,previous,previous.id,'.',20)
+  const draft = await prepareListing(source,previous,previous.id,'.',20)
   assert.equal(draft.kind,32267)
   assert.equal(draft.pubkey,previous.pubkey)
   assert.deepEqual(draft.tags.filter(t=>['vendor','f','d','haps_head','t'].includes(t[0])),previous.tags.filter(t=>t[0]!=='name'))
   assert.equal(draft.content,channel==='haps'?previous.content:source.description)
   if(channel==='haps') assert.equal(nativeListingMetadata(draft.tags).description,source.description)
   const replacement=finalizeEvent(draft,secret)
-  assert.equal(prepareListing(source,replacement,replacement.id,'.',25),null)
+  assert.equal(await prepareListing(source,replacement,replacement.id,'.',25),null)
   for(const change of [{publisher:'e'.repeat(64)},{id:'other'},{release:'0.1.54'},{channel:channel==='haps'?'zapstore':'haps'}])
-    assert.throws(()=>prepareListing({...source,...change},previous,previous.id,'.',20))
-  assert.throws(()=>prepareListing(source,previous,'0'.repeat(64),'.',20))
-  assert.throws(()=>prepareListing(source,{...previous,content:'changed'},previous.id,'.',20))
-  assert.throws(()=>prepareListing(source,previous,previous.id,'.',9))
+    await assert.rejects(()=>prepareListing({...source,...change},previous,previous.id,'.',20))
+  await assert.rejects(()=>prepareListing(source,previous,'0'.repeat(64),'.',20))
+  await assert.rejects(()=>prepareListing(source,{...previous,content:'changed'},previous.id,'.',20))
+  await assert.rejects(()=>prepareListing(source,previous,previous.id,'.',9))
   const release=finalizeEvent({...draft,kind:channel==='haps'?30078:30063},secret)
-  assert.throws(()=>prepareListing(source,release,release.id,'.',30))
+  await assert.rejects(()=>prepareListing(source,release,release.id,'.',30))
 })
 
-test('verified media is optional, ordered and content-addressed', () => {
+test('verified media is optional, ordered and content-addressed', async () => {
   const dir=mkdtempSync(join(tmpdir(),'haps-listing-test-'))
   try {
-    const bytes=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0uUAAAAASUVORK5CYII=','base64')
+    const bytes=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=','base64')
     writeFileSync(join(dir,'image.png'),bytes)
     const hash=createHash('sha256').update(bytes).digest('hex')
     const asset={file:'image.png',url:'https://cdn.zapstore.dev/'+hash+'.png'}
@@ -49,28 +49,42 @@ test('verified media is optional, ordered and content-addressed', () => {
     for (const channel of ['haps','zapstore']) {
       const {source,previous} = input(channel)
       const {name,summary,description,...coordinate} = source
-      assert.throws(() => prepareListing(coordinate,previous,previous.id,dir,20), /at least one/)
+      await assert.rejects(() => prepareListing(coordinate,previous,previous.id,dir,20), /at least one/)
       const icon = channel === 'haps' ? iris : asset
-      const draft = prepareListing({...coordinate,icon},previous,previous.id,dir,20)
+      const draft = await prepareListing({...coordinate,icon},previous,previous.id,dir,20)
       assert.deepEqual(draft.tags,[...previous.tags,['icon',icon.url]])
       assert.equal(draft.content,previous.content)
       const signed = finalizeEvent(draft,secret)
-      assert.equal(prepareListing({...coordinate,icon},signed,signed.id,dir,22),null)
-      const gallery = prepareListing({...coordinate,images:[iris]},signed,signed.id,dir,22)
+      assert.equal(await prepareListing({...coordinate,icon},signed,signed.id,dir,22),null)
+      const gallery = await prepareListing({...coordinate,images:[iris]},signed,signed.id,dir,22)
       assert.deepEqual(gallery.tags,[...signed.tags,['image',iris.url]])
       assert.equal(gallery.content,signed.content)
     }
-    const {source,previous}=input('zapstore')
-    assert.ok(prepareListing({...source,icon:iris},previous,previous.id,dir,20))
-    assert.throws(()=>prepareListing({...source,icon:{...iris,url:iris.url.replace('/cdn.','/upload.')}},previous,previous.id,dir,20))
-    for (const url of [iris.url.replace('/cdn.', '/upload.'), iris.url+'?track=1', iris.url.slice(0,-4), iris.url+'\n']) {
-      assert.throws(()=>prepareListing({...source,images:[{...iris,url}]},previous,previous.id,dir,20))
+    {
+      const {source,previous}=input('haps')
+      const file = {file:'image.png'}
+      const draft = await prepareListing({...source,icon:file,images:[file]},previous,previous.id,dir,20)
+      const url = 'htree://nhash1qqsyf9e9lzwa60evkuewc8rxygfcquv7uq2ye4ezdg8mpaq7wxff24q9yyq4u0fc9k6dmq74n2jhgfun444hjq6qn6r9eqauh32gx5zf7ppmc9gufux7q'
+      assert.deepEqual(draft.tags.slice(-2), [['icon',url],['image',url]])
+      assert.equal(nativeListingMetadata(draft.tags).icon, url.replace('htree://','https://appstore.iris.to/artwork/'))
+      const signed = finalizeEvent(draft,secret)
+      assert.equal(await prepareListing({...source,icon:{...file,url}},signed,signed.id,dir,22),null)
+      await assert.rejects(prepareListing({...source,images:[file,file]},previous,previous.id,dir,20), /Duplicate/)
+      writeFileSync(join(dir,'other.png'), Buffer.concat([bytes, Buffer.from([1])]))
+      await assert.rejects(prepareListing({...source,icon:{file:'other.png',url}},previous,previous.id,dir,20), /CHK differs/)
     }
-    const updated=finalizeEvent(prepareListing({...source,icon:asset,images:[asset]},previous,previous.id,dir,20),secret)
-    assert.equal(prepareListing(source,updated,updated.id,dir,22),null)
-    const clear=prepareListing({...source,icon:null,images:[]},updated,updated.id,dir,22)
+    const {source,previous}=input('zapstore')
+    await assert.rejects(prepareListing({...source,icon:{file:'image.png'}},previous,previous.id,dir,20))
+    assert.ok(await prepareListing({...source,icon:iris},previous,previous.id,dir,20))
+    await assert.rejects(()=>prepareListing({...source,icon:{...iris,url:iris.url.replace('/cdn.','/upload.')}},previous,previous.id,dir,20))
+    for (const url of [iris.url.replace('/cdn.', '/upload.'), iris.url+'?track=1', iris.url.slice(0,-4), iris.url+'\n']) {
+      await assert.rejects(()=>prepareListing({...source,images:[{...iris,url}]},previous,previous.id,dir,20))
+    }
+    const updated=finalizeEvent(await prepareListing({...source,icon:asset,images:[asset]},previous,previous.id,dir,20),secret)
+    assert.equal(await prepareListing(source,updated,updated.id,dir,22),null)
+    const clear=await prepareListing({...source,icon:null,images:[]},updated,updated.id,dir,22)
     assert.equal(clear.tags.some(t=>t[0]==='icon'||t[0]==='image'),false)
     for(const url of ['https://cdn.zapstore.dev/'+'0'.repeat(64),asset.url+'?id=1',asset.url.replace('cdn.zapstore.dev','other.test')])
-      assert.throws(()=>prepareListing({...source,icon:{...asset,url}},previous,previous.id,dir,20))
+      await assert.rejects(()=>prepareListing({...source,icon:{...asset,url}},previous,previous.id,dir,20))
   } finally { rmSync(dir,{recursive:true}) }
 })

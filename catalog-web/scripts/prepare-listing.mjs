@@ -4,6 +4,8 @@ import { readFileSync, realpathSync } from 'node:fs'
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { parseArgs } from 'node:util'
 import { pathToFileURL } from 'node:url'
+import { encryptObject, nhashEncode, sha256 } from '@hashtree/core'
+import { artworkCid, maxArtworkBytes } from '../src/lib/artwork.ts'
 import { verifyEvent } from 'nostr-tools/pure'
 import { isIrisScreenshot, listingImage } from '../src/lib/listing-metadata.ts'
 
@@ -18,26 +20,34 @@ function text(value, max, label) {
   requireThat(typeof value === 'string' && value.trim() && value.length <= max, 'Invalid ' + label)
   return value
 }
-function media(asset, dir, androidField) {
+async function media(asset, dir, androidField) {
   fields(asset, ['file', 'url'], 'artwork')
   requireThat(typeof asset.file === 'string' && !isAbsolute(asset.file) &&
-    typeof asset.url === 'string' && listingImage(asset.url, androidField), 'Expected a relative artwork file and immutable raster image URL')
+    ((!androidField && asset.url === undefined) || (typeof asset.url === 'string' && listingImage(asset.url, androidField))), 'Expected a relative artwork file and immutable raster image URL')
   const root = realpathSync(dir)
   const file = realpathSync(resolve(root, asset.file))
   const rel = relative(root, file)
   requireThat(rel && rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel), 'Artwork must be inside the listing source directory')
   const bytes = readFileSync(file)
-  const hash = createHash('sha256').update(bytes).digest('hex')
-  requireThat(new URL(asset.url).pathname.split('/')[1].split('.')[0] === hash, 'Artwork SHA-256 differs from URL')
   const isPng = bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))
   if (androidField === 'image' && isIrisScreenshot(asset.url)) requireThat(isPng, 'Expected PNG screenshot bytes')
   const isJpeg = bytes.subarray(0, 3).equals(Buffer.from('ffd8ff', 'hex'))
   const isWebp = bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP'
   requireThat(isPng || isJpeg || isWebp, 'Artwork must be PNG, JPEG or WebP')
+  if (asset.url === undefined || artworkCid(asset.url)) {
+    requireThat(bytes.length <= maxArtworkBytes, 'Artwork exceeds 2 MiB')
+    const mode = asset.url && artworkCid(asset.url).key.length === 32 ? 'legacy-chk' : 'chk-v1'
+    const { ciphertext, key } = await encryptObject(bytes, mode)
+    const url = 'htree://' + nhashEncode({ hash: await sha256(ciphertext), key })
+    requireThat(asset.url === undefined || asset.url === url, 'Artwork CHK differs from URL')
+    return url
+  }
+  const hash = createHash('sha256').update(bytes).digest('hex')
+  requireThat(new URL(asset.url).pathname.split('/')[1].split('.')[0] === hash, 'Artwork SHA-256 differs from URL')
   return asset.url
 }
 
-export function prepareListing(source, previous, expectedHead, dir, now = Math.floor(Date.now() / 1000)) {
+export async function prepareListing(source, previous, expectedHead, dir, now = Math.floor(Date.now() / 1000)) {
   fields(source, ['schema', 'channel', 'publisher', 'id', 'name', 'summary', 'description', 'icon', 'images'], 'listing')
   requireThat(source.schema === 'haps.listing.v1' && ['haps', 'zapstore'].includes(source.channel), 'Unknown listing schema or channel')
   const android = source.channel === 'zapstore'
@@ -60,10 +70,11 @@ export function prepareListing(source, previous, expectedHead, dir, now = Math.f
     if (android && key === 'description') content = value
     else replacements.set(key, [value])
   }
-  if ('icon' in source) replacements.set('icon', source.icon === null ? [] : [media(source.icon, dir, android ? 'icon' : undefined)])
+  if ('icon' in source) replacements.set('icon', source.icon === null ? [] : [await media(source.icon, dir, android ? 'icon' : undefined)])
   if ('images' in source) {
     requireThat(Array.isArray(source.images) && source.images.length <= 8, 'Expected up to eight screenshots')
-    const urls = source.images.map(asset => media(asset, dir, android ? 'image' : undefined))
+    const urls = []
+    for (const asset of source.images) urls.push(await media(asset, dir, android ? 'image' : undefined))
     requireThat(new Set(urls).size === urls.length, 'Duplicate screenshot')
     replacements.set('image', urls)
   }
@@ -83,7 +94,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     const { values } = parseArgs({ options: { source: {type: 'string'}, head: {type: 'string'}, 'expect-head': {type: 'string'} } })
     requireThat(values.source && values.head && values['expect-head'], 'Usage: prepare-listing.mjs --source LISTING.json --head SIGNED.json --expect-head EVENT_ID')
     const read = path => JSON.parse(readFileSync(path, 'utf8'))
-    const draft = prepareListing(read(values.source), read(values.head), values['expect-head'], dirname(resolve(values.source)))
+    const draft = await prepareListing(read(values.source), read(values.head), values['expect-head'], dirname(resolve(values.source)))
     if (draft) console.log(JSON.stringify(draft))
     else console.error('Listing already matches. No draft emitted.')
   } catch (error) { console.error(error.message); process.exitCode = 1 }

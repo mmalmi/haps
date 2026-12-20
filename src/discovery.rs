@@ -126,16 +126,7 @@ impl Announcement {
         })
     }
     pub fn listing_artwork(&self) -> (Option<&str>, Vec<String>) {
-        let accepts = |url: &str| {
-            crate::listing_artwork::supports(
-                url,
-                &[
-                    "https://cdn.iris.to/",
-                    "https://upload.iris.to/",
-                    crate::listing_artwork::ZAPSTORE_CDN,
-                ],
-            )
-        };
+        let accepts = crate::artwork::accepts;
         let icon = tag_value(&self.event, "icon")
             .ok()
             .filter(|url| accepts(url));

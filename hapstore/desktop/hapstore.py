@@ -274,7 +274,7 @@ def rounded(canvas, x, y, width, height, radius, color):
                           smooth=True, splinesteps=16, fill=color, outline='')
 
 
-ARTWORK_URL = re.compile(r'https://(cdn\.iris\.to|upload\.iris\.to|cdn\.zapstore\.dev)/([a-f0-9]{64})(?:\.(?:png|webp|jpg|jpeg))?')
+ARTWORK_URL = re.compile(r'htree://nhash1[ac-hj-np-z02-9]{115,117}|https://(cdn\.iris\.to|upload\.iris\.to|cdn\.zapstore\.dev)/([a-f0-9]{64})(?:\.(?:png|webp|jpg|jpeg))?')
 
 
 def download_artwork(binary, url, edge, avatar=False):

@@ -496,11 +496,25 @@ Supply only the fields you intend to change. An icon-only edit needs the four co
 The native package name and Android identifier still determine URLs, installs and release selection.
 For desktop-specific instructions within one coordinate, use labelled paragraphs in the description.
 
-Each artwork entry supplies a relative `file` and an immutable `url` whose filename starts with the
-SHA-256 of those exact reviewed PNG, JPEG or WebP bytes. Android icons use the Zapstore CDN. Android
-screenshots can also use `https://cdn.iris.to/<sha256>.png` for publicly served PNGs. Native listings
-accept the established Iris upload and CDN origins. Omit an artwork field to retain it. Set `icon` to
-`null` or `images` to `[]` to clear it. Upload and check the approved images separately before signing.
+Haps defaults to Hashtree artwork. Give each icon and screenshot a relative file, for example
+`{"file":"media/cover.png"}`. Keep each PNG, JPEG or WebP within 2 MiB and 4096 × 4096 pixels.
+For Iris Games use PNG or WebP within 2048 × 2048 pixels. With Haps 0.1.43 or later, run this once
+per reviewed image before signing, using the intended upload identity from `htree user`.
+
+```sh
+haps upload-artwork listings/media/cover.png
+```
+
+This uploads one CHK-encrypted object to `https://upload.iris.to`, checks the exact bytes through
+`cdn.iris.to` and prints the immutable `htree://nhash1…` that belongs in the signed tag.
+Compare the printed address with the offline draft below. The address includes the key and **publicly
+reveals the image**. Clients without Hashtree support may omit it. No plaintext copy is required.
+You may pin the same address in the source's optional `url` field. Keep paths and server hints out of it.
+
+Existing HTTPS entries still work. Supply an explicit immutable `url` on an approved CDN with the
+lowercase SHA-256 of the file as its filename. Android Zapstore listings require an explicit URL.
+Use the Zapstore CDN for those icons and screenshots or an existing Iris CDN PNG for a screenshot.
+Omit an artwork field to retain it. Set `icon` to `null` or `images` to `[]` to clear it.
 
 With the catalog's frozen dependencies installed, prepare a draft from a **fresh signed** kind-32267 event.
 Supply its independently checked full ID as the expected predecessor.
