@@ -38,6 +38,22 @@ for (const channel of ['haps','zapstore']) test(channel+' metadata round trip pr
   await assert.rejects(()=>prepareListing(source,release,release.id,'.',30))
 })
 
+for (const channel of ['haps','zapstore']) test(channel+' repository tag can be added alone, replaced and cleared', async () => {
+  const {source,previous} = input(channel)
+  const {name,summary,description,...coordinate} = source
+  const repository = 'htree://npub1'+'q'.repeat(58)+'/app'
+  const draft = await prepareListing({...coordinate,repository},previous,previous.id,'.',20)
+  assert.deepEqual(draft.tags,[...previous.tags,['repository',repository]])
+  assert.equal(draft.content,previous.content)
+  const signed = finalizeEvent(draft,secret)
+  assert.equal(await prepareListing({...coordinate,repository},signed,signed.id,'.',22),null)
+  const moved = await prepareListing({...coordinate,repository:'https://example.com/app.git'},signed,signed.id,'.',22)
+  assert.deepEqual(moved.tags,[...previous.tags,['repository','https://example.com/app.git']])
+  assert.deepEqual((await prepareListing({...coordinate,repository:null},signed,signed.id,'.',22)).tags,previous.tags)
+  for (const bad of ['', 'htree://self/app', repository+'#k=secret', repository+'/../x', 'http://example.com/app', 'https://user@example.com/app', 'javascript:alert(1)'])
+    await assert.rejects(prepareListing({...coordinate,repository:bad},previous,previous.id,'.',20), /public/)
+})
+
 test('verified media is optional, ordered and content-addressed', async () => {
   const dir=mkdtempSync(join(tmpdir(),'haps-listing-test-'))
   try {

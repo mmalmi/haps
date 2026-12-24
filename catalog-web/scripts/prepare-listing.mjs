@@ -20,6 +20,13 @@ function text(value, max, label) {
   requireThat(typeof value === 'string' && value.trim() && value.length <= max, 'Invalid ' + label)
   return value
 }
+// Public source only: a named Hashtree publisher (never `self` or a link key) or a plain HTTPS repository.
+function repository(value) {
+  requireThat(typeof value === 'string' && value.length <= 2048 &&
+    (/^htree:\/\/npub1[ac-hj-np-z02-9]{58}(\/[A-Za-z0-9_-][A-Za-z0-9._-]*){1,5}$/.test(value) ||
+      /^https:\/\/[a-z0-9.-]+\/[^\s?#@]+$/i.test(value)), 'Expected a public htree://npub1…/repo or https:// repository')
+  return value
+}
 async function media(asset, dir, androidField) {
   fields(asset, ['file', 'url'], 'artwork')
   requireThat(typeof asset.file === 'string' && !isAbsolute(asset.file) &&
@@ -52,7 +59,7 @@ async function media(asset, dir, androidField) {
 }
 
 export async function prepareListing(source, previous, expectedHead, dir, now = Math.floor(Date.now() / 1000)) {
-  fields(source, ['schema', 'channel', 'publisher', 'id', 'name', 'summary', 'description', 'icon', 'images'], 'listing')
+  fields(source, ['schema', 'channel', 'publisher', 'id', 'name', 'summary', 'description', 'repository', 'icon', 'images'], 'listing')
   requireThat(source.schema === 'haps.listing.v1' && ['haps', 'zapstore'].includes(source.channel), 'Unknown listing schema or channel')
   const android = source.channel === 'zapstore'
   requireThat(verifyEvent(structuredClone(previous)) && previous.id === expectedHead && previous.kind === 32267 &&
@@ -65,7 +72,7 @@ export async function prepareListing(source, previous, expectedHead, dir, now = 
   } else {
     requireThat(marker.length === 1 && marker[0][1] === '1' && JSON.parse(previous.content).schema === 'haps.package-head.v1', 'Expected a Haps v1 package head')
   }
-  requireThat(['name', 'summary', 'description', 'icon', 'images'].some(key => Object.hasOwn(source, key)), 'Expected at least one listing change')
+  requireThat(['name', 'summary', 'description', 'repository', 'icon', 'images'].some(key => Object.hasOwn(source, key)), 'Expected at least one listing change')
   const replacements = new Map()
   let content = previous.content
   for (const [key, limit] of [['name', 200], ['summary', 360], ['description', 4096]]) {
@@ -74,6 +81,7 @@ export async function prepareListing(source, previous, expectedHead, dir, now = 
     if (android && key === 'description') content = value
     else replacements.set(key, [value])
   }
+  if ('repository' in source) replacements.set('repository', source.repository === null ? [] : [repository(source.repository)])
   if ('icon' in source) replacements.set('icon', source.icon === null ? [] : [await media(source.icon, dir, android ? 'icon' : undefined)])
   if ('images' in source) {
     requireThat(Array.isArray(source.images) && source.images.length <= 8, 'Expected up to eight screenshots')

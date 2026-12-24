@@ -6,7 +6,7 @@
   "required": ["schema", "channel", "publisher", "id"],
   "anyOf": [
     {"required": ["name"]}, {"required": ["summary"]}, {"required": ["description"]},
-    {"required": ["icon"]}, {"required": ["images"]}
+    {"required": ["repository"]}, {"required": ["icon"]}, {"required": ["images"]}
   ],
   "properties": {
     "schema": {"const": "haps.listing.v1"},
@@ -16,6 +16,10 @@
     "name": {"type": "string", "minLength": 1, "maxLength": 200},
     "summary": {"type": "string", "minLength": 1, "maxLength": 360},
     "description": {"type": "string", "minLength": 1, "maxLength": 4096},
+    "repository": {"anyOf": [{"type": "null"}, {
+      "type": "string", "maxLength": 2048, "description": "Public source repository",
+      "pattern": "^(htree://npub1[ac-hj-np-z02-9]{58}(/[A-Za-z0-9_-][A-Za-z0-9._-]*){1,5}|https://[A-Za-z0-9.-]+/[^\\s?#@]+)$"
+    }]},
     "icon": {"anyOf": [{"$ref": "#/$defs/artwork"}, {"type": "null"}]},
     "images": {"type": "array", "maxItems": 8, "items": {"$ref": "#/$defs/artwork"}}
   },

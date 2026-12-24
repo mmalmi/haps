@@ -493,6 +493,8 @@ Keep one reviewed JSON file per publisher and app identifier in the product repo
 Use `channel: "haps"` for a native package and `channel: "zapstore"` for its Android app identifier.
 Each coordinate can have its own display name, summary, full description, official icon and ordered screenshots.
 Supply only the fields you intend to change. An icon-only edit needs the four coordinate fields and `icon`.
+Set `repository` to the public source, for example `htree://<npub>/<repo>`, so people can find the code and make their own version.
+Set it to `null` to clear the tag.
 The native package name and Android identifier still determine URLs, installs and release selection.
 For desktop-specific instructions within one coordinate, use labelled paragraphs in the description.
 
