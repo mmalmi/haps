@@ -6,14 +6,14 @@ pub(crate) const ZAPSTORE_CDN: &str = "https://cdn.zapstore.dev/";
 const IRIS_CDN: &str = "https://cdn.iris.to/";
 
 pub(crate) fn encrypted_cid(url: &str) -> Option<hashtree_core::Cid> {
-    use hashtree_core::{Cid, EncryptionMode, nhash_decode, nhash_encode_full};
+    use hashtree_core::{Cid, nhash_decode, nhash_encode_full};
     let value = url.strip_prefix("htree://")?;
     if !value.starts_with("nhash1") || value.len() > 132 {
         return None;
     }
     let decoded = nhash_decode(value).ok()?;
     let key = decoded.decrypt_key?;
-    if key.mode() == EncryptionMode::RndV1 || nhash_encode_full(&decoded).ok()? != value {
+    if key.mode().is_randomized() || nhash_encode_full(&decoded).ok()? != value {
         return None;
     }
     Some(Cid::encrypted(decoded.hash, key))

@@ -1071,13 +1071,14 @@ dependencies = [
 
 [[package]]
 name = "hashtree-core"
-version = "0.3.6"
+version = "0.3.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dd6ef1d5475c7632b980da21377de466ec1ad9663b28685de4ed9120ee2f6730"
+checksum = "cb26393abe175a36650322a48bb4d4d9a02299a6e341559b1573cbd05c8e879a"
 dependencies = [
  "aes-gcm",
  "async-trait",
  "bech32",
+ "flate2",
  "futures",
  "hex",
  "hkdf",
@@ -1107,9 +1108,9 @@ dependencies = [
 
 [[package]]
 name = "hashtree-index"
-version = "0.3.8"
+version = "0.3.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4d90b37dcea67b8f04f5f9d743433d10431fcc480ca923fdc6ba3f8e43d06716"
+checksum = "2ba7c8e2d01f0f613526102e625f99a7602f60ed62211d89b1105d014b0b82a9"
 dependencies = [
  "async-trait",
  "futures",

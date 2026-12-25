@@ -308,11 +308,13 @@ mod tests {
             EncryptionMode::LegacyChk,
             EncryptionMode::ChkV1,
             EncryptionMode::RndV1,
+            EncryptionMode::ChkDeflateV1,
+            EncryptionMode::RndDeflateV1,
         ] {
             let (bytes, key) = encrypt_object(b"test", mode)?;
             let cid = Cid::encrypted(sha256(&bytes), key);
             let url = crate::event_catalog::root_url(&cid)?;
-            assert_eq!(accepts(&url), mode != EncryptionMode::RndV1);
+            assert_eq!(accepts(&url), !mode.is_randomized());
             for extra in ["/cover", "?host=example.com", "#x", " "] {
                 assert!(!accepts(&format!("{url}{extra}")));
             }
