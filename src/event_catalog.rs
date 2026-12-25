@@ -234,7 +234,7 @@ pub async fn add_package(home: &Path, name: &str, package: &str) -> Result<usize
 
 /// Confirm upload before using the immutable root in signed discovery events.
 pub fn upload(home: &Path, path: &Path, legacy_name: Option<&str>) -> Result<String> {
-    upload_catalog(home, path, legacy_name, true, false)
+    upload_catalog(home, path, legacy_name, true, true, false)
 }
 
 fn upload_catalog(
@@ -243,11 +243,19 @@ fn upload_catalog(
     legacy_name: Option<&str>,
     encrypted: bool,
     compress: bool,
+    require_compress: bool,
 ) -> Result<String> {
     ensure!(!compress || encrypted, "--compress requires encrypted upload");
     let helper = crate::helpers::find("htree").context("Publishing needs htree. Install the Haps bundle or run `cargo install hashtree-cli --locked`.")?;
     let Some(name) = legacy_name else {
-        return crate::publication::upload_directory(home, &helper, path, encrypted, compress);
+        return crate::publication::upload_directory(
+            home,
+            &helper,
+            path,
+            encrypted,
+            compress,
+            require_compress,
+        );
     };
     ensure!(
         !name.is_empty() && !name.starts_with('-'),
@@ -261,11 +269,17 @@ fn upload_catalog(
         command.arg("--unencrypted");
     }
     if encrypted && compress {
-        ensure!(
-            crate::publication::supports(&helper, "add", "--compress"),
-            "This htree helper does not support --compress; update hashtree-cli."
-        );
-        command.arg("--compress");
+        if crate::publication::supports(&helper, "add", "--compress") {
+            command.arg("--compress");
+        } else {
+            ensure!(
+                !require_compress,
+                "This htree helper does not support --compress; update hashtree-cli."
+            );
+            eprintln!(
+                "This htree helper does not support leaf compression; uploading uncompressed CHK blocks. Update htree to enable --compress."
+            );
+        }
     }
     let output = command.args(["--publish", name]).output()?;
     eprint!("{}", String::from_utf8_lossy(&output.stderr));
@@ -368,6 +382,7 @@ pub struct PublishOptions<'a> {
     pub verify_source: bool,
     pub encrypted: bool,
     pub compress: bool,
+    pub require_compress: bool,
     pub verify_cdn: Option<&'a reqwest::Url>,
 }
 
@@ -377,7 +392,8 @@ impl Default for PublishOptions<'_> {
             expected_heads: &[],
             verify_source: false,
             encrypted: true,
-            compress: false,
+            compress: true,
+            require_compress: false,
             verify_cdn: None,
         }
     }
@@ -457,6 +473,7 @@ pub async fn package_events_with_options(
         legacy_name,
         options.encrypted,
         options.compress,
+        options.require_compress,
     )?;
     let root = decode_root(&location)?;
     ensure!(

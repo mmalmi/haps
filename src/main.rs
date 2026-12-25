@@ -378,9 +378,12 @@ struct PublishArgs {
     /// Upload the catalog as raw plaintext blocks instead of default CHK encryption.
     #[arg(long, conflicts_with_all = ["encrypted", "compress"])]
     unencrypted: bool,
-    /// Compress compressible encrypted leaf chunks with raw DEFLATE (suite 03; requires updated readers).
-    #[arg(long, conflicts_with = "unencrypted")]
+    /// Compress compressible encrypted leaf chunks with raw DEFLATE (suite 03; default when encrypted).
+    #[arg(long, conflicts_with_all = ["unencrypted", "no_compress"])]
     compress: bool,
+    /// Upload encrypted CHK blocks without raw DEFLATE leaf compression (suite 01).
+    #[arg(long, conflicts_with = "compress")]
+    no_compress: bool,
     /// Fetch and hash every catalog block from this HTTPS origin before announcing packages.
     #[arg(long, value_name = "HTTPS_ORIGIN")]
     verify_cdn: Option<reqwest::Url>,
@@ -796,9 +799,12 @@ enum CatalogAction {
         /// Upload the catalog as raw plaintext blocks instead of default CHK encryption.
         #[arg(long, conflicts_with_all = ["encrypted", "compress"])]
         unencrypted: bool,
-        /// Compress compressible encrypted leaf chunks with raw DEFLATE (suite 03; requires updated readers).
-        #[arg(long, conflicts_with = "unencrypted")]
+        /// Compress compressible encrypted leaf chunks with raw DEFLATE (suite 03; default when encrypted).
+        #[arg(long, conflicts_with_all = ["unencrypted", "no_compress"])]
         compress: bool,
+        /// Upload encrypted CHK blocks without raw DEFLATE leaf compression (suite 01).
+        #[arg(long, conflicts_with = "compress")]
+        no_compress: bool,
         /// Fetch and hash every catalog block from this HTTPS origin before announcing packages.
         #[arg(long, value_name = "HTTPS_ORIGIN")]
         verify_cdn: Option<reqwest::Url>,
@@ -2665,6 +2671,7 @@ async fn run_publish(home: &Path, config: &Config, args: PublishArgs) -> Result<
         encrypted: _,
         unencrypted,
         compress,
+        no_compress,
         verify_cdn,
         verify_source,
         expect_listing_head,
@@ -2689,7 +2696,8 @@ async fn run_publish(home: &Path, config: &Config, args: PublishArgs) -> Result<
             expected_heads: &expect_listing_head,
             verify_source,
             encrypted: !unencrypted,
-            compress,
+            compress: !unencrypted && !no_compress,
+            require_compress: compress,
             verify_cdn: verify_cdn.as_ref(),
         },
     )

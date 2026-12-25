@@ -82,6 +82,7 @@ pub(super) async fn run(
             encrypted: _,
             unencrypted,
             compress,
+            no_compress,
             verify_cdn,
             name,
             key_file,
@@ -133,7 +134,8 @@ pub(super) async fn run(
                     haps::event_catalog::PublishOptions {
                         verify_source,
                         encrypted: !unencrypted,
-                        compress,
+                        compress: !unencrypted && !no_compress,
+                        require_compress: compress,
                         verify_cdn: verify_cdn.as_ref(),
                         ..Default::default()
                     },

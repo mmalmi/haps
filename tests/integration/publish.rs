@@ -106,14 +106,15 @@ fn main() {
     if std::env::var_os("EXPECT_UNENCRYPTED").is_some() {
         let flag = args.iter().position(|arg| arg == "--unencrypted").unwrap();
         args.remove(flag);
+        assert!(!args.iter().any(|arg| arg == "--compress"));
     } else {
         assert!(!args.iter().any(|arg| arg == "--unencrypted"));
-    }
-    if std::env::var_os("EXPECT_COMPRESS").is_some() {
-        let flag = args.iter().position(|arg| arg == "--compress").unwrap();
-        args.remove(flag);
-    } else {
-        assert!(!args.iter().any(|arg| arg == "--compress"));
+        if std::env::var_os("EXPECT_NO_COMPRESS").is_some() {
+            assert!(!args.iter().any(|arg| arg == "--compress"));
+        } else {
+            let flag = args.iter().position(|arg| arg == "--compress").unwrap();
+            args.remove(flag);
+        }
     }
     assert!(args[2..] == ["--local"] || args[2..] == ["--publish", "my-packages"]);
     std::fs::write(std::env::var_os("PUBLISH_MARKER").unwrap(), std::env::current_exe().unwrap().to_string_lossy().as_bytes()).unwrap();
@@ -173,8 +174,8 @@ fn main() {
                 .env("EXPECT_UNENCRYPTED", "1")
                 .env("TEST_ROOT", &plain_root);
         }
-        if options.contains(&"--compress") {
-            command.env("EXPECT_COMPRESS", "1");
+        if options.contains(&"--no-compress") {
+            command.env("EXPECT_NO_COMPRESS", "1");
         }
         if let Some(head) = expected {
             command.arg("--expect-listing-head").arg(head.to_hex());
@@ -474,7 +475,7 @@ fn main() {
         .announcements(Some(keys.public_key()))
         .await?;
     assert_eq!(fresh[0].event.id, edited_id);
-    // Explicit --encrypted (now default), --compress, and --unencrypted opt-out all work.
+    // Explicit --encrypted/--compress (now default), --no-compress, and --unencrypted opt-outs all work.
     let chk = publish(&haps, &empty, false, Some(edited_id), &["--encrypted"]);
     assert!(
         chk.status.success(),
@@ -486,6 +487,12 @@ fn main() {
         compressed.status.success(),
         "{}",
         String::from_utf8_lossy(&compressed.stderr)
+    );
+    let uncompressed = publish(&haps, &empty, false, Some(edited_id), &["--no-compress"]);
+    assert!(
+        uncompressed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&uncompressed.stderr)
     );
     let unencrypted = publish(&haps, &empty, false, Some(edited_id), &["--unencrypted"]);
     assert!(

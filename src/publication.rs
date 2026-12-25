@@ -148,10 +148,21 @@ pub(crate) fn upload_directory(
     path: &Path,
     encrypted: bool,
     compress: bool,
+    require_compress: bool,
 ) -> Result<String> {
     ensure!(!compress || encrypted, "--compress requires encrypted upload");
     let catalog = path.canonicalize()?;
-    let scope = match (encrypted, compress) {
+    let helper_supports_compress = encrypted && compress && supports(helper, "add", "--compress");
+    if encrypted && compress && !helper_supports_compress {
+        ensure!(
+            !require_compress,
+            "This htree helper does not support --compress; update hashtree-cli."
+        );
+        eprintln!(
+            "This htree helper does not support leaf compression; uploading uncompressed CHK blocks. Update htree to enable --compress."
+        );
+    }
+    let scope = match (encrypted, helper_supports_compress) {
         (true, true) => helper_scope(home, &(&catalog, "chk-deflate"), helper)?,
         (true, false) => helper_scope(home, &(&catalog, "chk"), helper)?,
         (false, _) => helper_scope(home, &catalog, helper)?,
@@ -161,11 +172,7 @@ pub(crate) fn upload_directory(
     if !encrypted && supports(helper, "add", "--unencrypted") {
         command.arg("--unencrypted");
     }
-    if encrypted && compress {
-        ensure!(
-            supports(helper, "add", "--compress"),
-            "This htree helper does not support --compress; update hashtree-cli."
-        );
+    if helper_supports_compress {
         command.arg("--compress");
     }
     let _guard = if let Some(scope) = &scope {
