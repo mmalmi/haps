@@ -147,17 +147,26 @@ pub(crate) fn upload_directory(
     helper: &Path,
     path: &Path,
     encrypted: bool,
+    compress: bool,
 ) -> Result<String> {
+    ensure!(!compress || encrypted, "--compress requires encrypted upload");
     let catalog = path.canonicalize()?;
-    let scope = if encrypted {
-        helper_scope(home, &(&catalog, "chk"), helper)?
-    } else {
-        helper_scope(home, &catalog, helper)?
+    let scope = match (encrypted, compress) {
+        (true, true) => helper_scope(home, &(&catalog, "chk-deflate"), helper)?,
+        (true, false) => helper_scope(home, &(&catalog, "chk"), helper)?,
+        (false, _) => helper_scope(home, &catalog, helper)?,
     };
     let mut command = Command::new(helper);
     command.arg("add").arg(path).arg("--local");
     if !encrypted && supports(helper, "add", "--unencrypted") {
         command.arg("--unencrypted");
+    }
+    if encrypted && compress {
+        ensure!(
+            supports(helper, "add", "--compress"),
+            "This htree helper does not support --compress; update hashtree-cli."
+        );
+        command.arg("--compress");
     }
     let _guard = if let Some(scope) = &scope {
         ensure!(

@@ -234,7 +234,7 @@ pub async fn add_package(home: &Path, name: &str, package: &str) -> Result<usize
 
 /// Confirm upload before using the immutable root in signed discovery events.
 pub fn upload(home: &Path, path: &Path, legacy_name: Option<&str>) -> Result<String> {
-    upload_catalog(home, path, legacy_name, false)
+    upload_catalog(home, path, legacy_name, true, false)
 }
 
 fn upload_catalog(
@@ -242,10 +242,12 @@ fn upload_catalog(
     path: &Path,
     legacy_name: Option<&str>,
     encrypted: bool,
+    compress: bool,
 ) -> Result<String> {
+    ensure!(!compress || encrypted, "--compress requires encrypted upload");
     let helper = crate::helpers::find("htree").context("Publishing needs htree. Install the Haps bundle or run `cargo install hashtree-cli --locked`.")?;
     let Some(name) = legacy_name else {
-        return crate::publication::upload_directory(home, &helper, path, encrypted);
+        return crate::publication::upload_directory(home, &helper, path, encrypted, compress);
     };
     ensure!(
         !name.is_empty() && !name.starts_with('-'),
@@ -257,6 +259,13 @@ fn upload_catalog(
     command.arg("add").arg(path);
     if !encrypted && crate::publication::supports(&helper, "add", "--unencrypted") {
         command.arg("--unencrypted");
+    }
+    if encrypted && compress {
+        ensure!(
+            crate::publication::supports(&helper, "add", "--compress"),
+            "This htree helper does not support --compress; update hashtree-cli."
+        );
+        command.arg("--compress");
     }
     let output = command.args(["--publish", name]).output()?;
     eprint!("{}", String::from_utf8_lossy(&output.stderr));
@@ -354,12 +363,24 @@ pub async fn package_events_with_heads(
     .await
 }
 
-#[derive(Default)]
 pub struct PublishOptions<'a> {
     pub expected_heads: &'a [nostr::EventId],
     pub verify_source: bool,
     pub encrypted: bool,
+    pub compress: bool,
     pub verify_cdn: Option<&'a reqwest::Url>,
+}
+
+impl Default for PublishOptions<'_> {
+    fn default() -> Self {
+        Self {
+            expected_heads: &[],
+            verify_source: false,
+            encrypted: true,
+            compress: false,
+            verify_cdn: None,
+        }
+    }
 }
 
 pub async fn package_events_with_options(
@@ -426,11 +447,21 @@ pub async fn package_events_with_options(
             crate::source_publication::Mode::Catalog
         },
     )?;
-    let location = upload_catalog(home, path, legacy_name, options.encrypted)?;
+    ensure!(
+        !options.compress || options.encrypted,
+        "--compress cannot be combined with --unencrypted"
+    );
+    let location = upload_catalog(
+        home,
+        path,
+        legacy_name,
+        options.encrypted,
+        options.compress,
+    )?;
     let root = decode_root(&location)?;
     ensure!(
         !options.encrypted || root.key.is_some(),
-        "htree returned a plaintext catalog for --encrypted"
+        "htree returned a plaintext catalog for encrypted upload"
     );
     if let Some(origin) = options.verify_cdn {
         let count = crate::cdn::verify(origin, root)

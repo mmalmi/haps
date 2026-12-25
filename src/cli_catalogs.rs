@@ -79,6 +79,10 @@ pub(super) async fn run(
             author,
         } => add_index(home, config, name, location, author, true).await?,
         CatalogAction::Publish {
+            encrypted: _,
+            unencrypted,
+            compress,
+            verify_cdn,
             name,
             key_file,
             verify_source,
@@ -128,6 +132,9 @@ pub(super) async fn run(
                     &std::env::current_dir()?,
                     haps::event_catalog::PublishOptions {
                         verify_source,
+                        encrypted: !unencrypted,
+                        compress,
+                        verify_cdn: verify_cdn.as_ref(),
                         ..Default::default()
                     },
                 )

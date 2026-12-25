@@ -8,7 +8,7 @@ export function artworkCid(url: string) {
   const hash = url.slice('htree://'.length)
   try {
     const cid = nhashDecode(hash)
-    if (cid.key && encryptionMode(cid.key) !== 'rnd-v1' && nhashEncode(cid) === hash) {
+    if (cid.key && !encryptionMode(cid.key)?.startsWith('rnd-') && nhashEncode(cid) === hash) {
       return { hash: cid.hash, key: cid.key }
     }
   } catch { /* malformed listing */ }

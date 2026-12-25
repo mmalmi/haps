@@ -121,7 +121,13 @@ print('url: ' + os.environ['UPLOAD_ROOT'])
             .env("HTREE_PREFER_LOCAL_DAEMON", "false")
             .env("EXPECTED_CATALOG", &catalog)
             .env("UPLOAD_MARKER", &marker)
-            .env("UPLOAD_ROOT", hashtree_core::nhash_encode(&[9; 32])?)
+            .env(
+                "UPLOAD_ROOT",
+                hashtree_core::nhash_encode_full(&hashtree_core::NHashData {
+                    hash: [9; 32],
+                    decrypt_key: Some([2; 32].into()),
+                })?,
+            )
             .output()?)
     };
     let identity = Command::new(env!("CARGO_BIN_EXE_haps"))

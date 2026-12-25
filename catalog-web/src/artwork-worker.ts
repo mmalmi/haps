@@ -49,7 +49,7 @@ export async function serveArtwork(request: Request, get = fetch) {
       redirect: 'manual', signal: AbortSignal.timeout(8000),
     }))
     if (!(await sha256(data)).every((b, i) => b === cid.hash[i])) throw new Error('Digest mismatch')
-    const bytes = await decryptObject(data, cid.key)
+    const bytes = await decryptObject(data, cid.key, { maxSize: maxArtworkBytes })
     const type = rasterType(bytes)
     if (!type) return new Response(null, { status: 415 })
     return new Response(request.method === 'HEAD' ? null : new Uint8Array(bytes), { headers: {

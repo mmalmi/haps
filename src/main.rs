@@ -372,9 +372,15 @@ struct ManifestArgs {
 
 #[derive(Args)]
 struct PublishArgs {
-    /// Wrap the public catalog in CHK encryption for hosts that reject plaintext blocks.
-    #[arg(long)]
+    /// Wrap the public catalog in CHK encryption (default; kept for compatibility).
+    #[arg(long, conflicts_with = "unencrypted")]
     encrypted: bool,
+    /// Upload the catalog as raw plaintext blocks instead of default CHK encryption.
+    #[arg(long, conflicts_with_all = ["encrypted", "compress"])]
+    unencrypted: bool,
+    /// Compress compressible encrypted leaf chunks with raw DEFLATE (suite 03; requires updated readers).
+    #[arg(long, conflicts_with = "unencrypted")]
+    compress: bool,
     /// Fetch and hash every catalog block from this HTTPS origin before announcing packages.
     #[arg(long, value_name = "HTTPS_ORIGIN")]
     verify_cdn: Option<reqwest::Url>,
@@ -784,6 +790,18 @@ enum CatalogAction {
     Discover,
     /// Upload your catalog and announce its immutable index on Nostr.
     Publish {
+        /// Wrap the public catalog in CHK encryption (default; kept for compatibility).
+        #[arg(long, conflicts_with = "unencrypted")]
+        encrypted: bool,
+        /// Upload the catalog as raw plaintext blocks instead of default CHK encryption.
+        #[arg(long, conflicts_with_all = ["encrypted", "compress"])]
+        unencrypted: bool,
+        /// Compress compressible encrypted leaf chunks with raw DEFLATE (suite 03; requires updated readers).
+        #[arg(long, conflicts_with = "unencrypted")]
+        compress: bool,
+        /// Fetch and hash every catalog block from this HTTPS origin before announcing packages.
+        #[arg(long, value_name = "HTTPS_ORIGIN")]
+        verify_cdn: Option<reqwest::Url>,
         /// Verify the full Git history of locally packaged Hashtree sources before upload.
         #[arg(long)]
         verify_source: bool,
@@ -2644,7 +2662,9 @@ async fn run_import_release(
 
 async fn run_publish(home: &Path, config: &Config, args: PublishArgs) -> Result<()> {
     let PublishArgs {
-        encrypted,
+        encrypted: _,
+        unencrypted,
+        compress,
         verify_cdn,
         verify_source,
         expect_listing_head,
@@ -2668,7 +2688,8 @@ async fn run_publish(home: &Path, config: &Config, args: PublishArgs) -> Result<
         haps::event_catalog::PublishOptions {
             expected_heads: &expect_listing_head,
             verify_source,
-            encrypted,
+            encrypted: !unencrypted,
+            compress,
             verify_cdn: verify_cdn.as_ref(),
         },
     )

@@ -2,7 +2,9 @@
 use crate::store::{MAX_BLOCK, bounded_body, http_client};
 use anyhow::{Context, Result, ensure};
 use futures::{StreamExt, stream};
-use hashtree_core::{Cid, Link, LinkType, decode_tree_node, decrypt_object, sha256};
+use hashtree_core::{
+    Cid, Link, LinkType, decode_tree_node, decrypt_object, decrypt_object_with_expected_size, sha256,
+};
 use reqwest::Url;
 use std::collections::HashSet;
 
@@ -32,9 +34,14 @@ async fn read(origin: &Url, link: Link) -> Result<Vec<Link>> {
         .with_context(|| format!("reading {url}"))?;
     ensure!(sha256(&bytes) == link.hash, "SHA-256 mismatch at {url}");
     let plain = match link.key {
+        Some(key) if !link.link_type.is_tree() && link.size > 0 => {
+            decrypt_object_with_expected_size(&bytes, &key, Some(link.size))
+                .with_context(|| format!("decrypting {url}"))?
+        }
         Some(key) => decrypt_object(&bytes, &key).with_context(|| format!("decrypting {url}"))?,
         None => bytes,
     };
+    ensure!(plain.len() <= MAX_BLOCK, "{url} exceeds maximum block size");
     // A catalog blob may itself contain a package tree node. Only the outer links
     // describe the hashes that should exist at this origin.
     if !link.link_type.is_tree() {

@@ -86,7 +86,7 @@ async fn publish_checks_catalog_before_using_existing_or_bundled_htree() -> anyh
 fn main() {
     let mut args: Vec<_> = std::env::args().skip(1).collect();
     if args == ["--version"] { println!("htree 0.2.151"); return; }
-    if args == ["add", "--help"] { println!("--unencrypted"); return; }
+    if args == ["add", "--help"] { println!("--unencrypted --compress"); return; }
     if args[0] == "--data-dir" { args.drain(..2); }
     if args[0] == "nostr-index" {
         assert_eq!(&args[..3], ["nostr-index", "import", "--events"]);
@@ -103,9 +103,17 @@ fn main() {
     assert_eq!(args[0], "add");
     let directory = std::path::Path::new(&args[1]);
     assert!(directory.join("catalog.json").exists() || directory.join("index.json").exists());
-    if std::env::var_os("EXPECT_CHK").is_none() {
+    if std::env::var_os("EXPECT_UNENCRYPTED").is_some() {
         let flag = args.iter().position(|arg| arg == "--unencrypted").unwrap();
         args.remove(flag);
+    } else {
+        assert!(!args.iter().any(|arg| arg == "--unencrypted"));
+    }
+    if std::env::var_os("EXPECT_COMPRESS").is_some() {
+        let flag = args.iter().position(|arg| arg == "--compress").unwrap();
+        args.remove(flag);
+    } else {
+        assert!(!args.iter().any(|arg| arg == "--compress"));
     }
     assert!(args[2..] == ["--local"] || args[2..] == ["--publish", "my-packages"]);
     std::fs::write(std::env::var_os("PUBLISH_MARKER").unwrap(), std::env::current_exe().unwrap().to_string_lossy().as_bytes()).unwrap();
@@ -133,6 +141,12 @@ fn main() {
     let haps = bundle.join(format!("haps{suffix}"));
     fs::copy(env!("CARGO_BIN_EXE_haps"), &haps)?;
     let marker = temp.path().join("marker");
+    let encrypted_root = hashtree_core::nhash_encode_full(&hashtree_core::NHashData {
+        hash: [1; 32],
+        decrypt_key: Some([2; 32].into()),
+    })
+    .unwrap();
+    let plain_root = hashtree_core::nhash_encode(&[1; 32]).unwrap();
     let publish = |binary: &std::path::Path,
                    path: &std::path::Path,
                    fail: bool,
@@ -143,7 +157,7 @@ fn main() {
             .env("PATH", path)
             .env("PUBLISH_MARKER", &marker)
             .env("TEST_HOST", keys.public_key().to_bech32().unwrap())
-            .env("TEST_ROOT", hashtree_core::nhash_encode(&[1; 32]).unwrap())
+            .env("TEST_ROOT", &encrypted_root)
             .env("NOSTR_RELAYS", &relay)
             .env("HTREE_PREFER_LOCAL_DAEMON", "false")
             .env("HTREE_CONFIG_DIR", temp.path().join("hashtree"))
@@ -154,15 +168,13 @@ fn main() {
             .args(["--name", "my-packages", "--key-file"])
             .arg(&key_file);
         command.args(options);
-        if options.contains(&"--encrypted") {
-            command.env("EXPECT_CHK", "1").env(
-                "TEST_ROOT",
-                hashtree_core::nhash_encode_full(&hashtree_core::NHashData {
-                    hash: [1; 32],
-                    decrypt_key: Some([2; 32].into()),
-                })
-                .unwrap(),
-            );
+        if options.contains(&"--unencrypted") {
+            command
+                .env("EXPECT_UNENCRYPTED", "1")
+                .env("TEST_ROOT", &plain_root);
+        }
+        if options.contains(&"--compress") {
+            command.env("EXPECT_COMPRESS", "1");
         }
         if let Some(head) = expected {
             command.arg("--expect-listing-head").arg(head.to_hex());
@@ -257,7 +269,7 @@ fn main() {
             .env("PATH", &empty)
             .env("PUBLISH_MARKER", &marker)
             .env("TEST_HOST", keys.public_key().to_bech32().unwrap())
-            .env("TEST_ROOT", hashtree_core::nhash_encode(&[1; 32]).unwrap())
+            .env("TEST_ROOT", &encrypted_root)
             .env("NOSTR_RELAYS", &relay)
             .env("HTREE_PREFER_LOCAL_DAEMON", "false")
             .env("HTREE_CONFIG_DIR", temp.path().join("hashtree"))
@@ -394,7 +406,7 @@ fn main() {
         .env("PATH", &empty)
         .env("PUBLISH_MARKER", &marker)
         .env("TEST_HOST", keys.public_key().to_bech32()?)
-        .env("TEST_ROOT", hashtree_core::nhash_encode(&[1; 32])?)
+        .env("TEST_ROOT", &encrypted_root)
         .env("NOSTR_RELAYS", &relay)
         .env("HTREE_PREFER_LOCAL_DAEMON", "false")
         .env("HTREE_CONFIG_DIR", temp.path().join("hashtree"))
@@ -442,7 +454,7 @@ fn main() {
         .env("PATH", &empty)
         .env("PUBLISH_MARKER", &marker)
         .env("TEST_HOST", keys.public_key().to_bech32()?)
-        .env("TEST_ROOT", hashtree_core::nhash_encode(&[1; 32])?)
+        .env("TEST_ROOT", &encrypted_root)
         .env_remove("NOSTR_RELAYS")
         .env("HTREE_PREFER_LOCAL_DAEMON", "false")
         .env("HTREE_CONFIG_DIR", temp.path().join("hashtree"))
@@ -462,12 +474,24 @@ fn main() {
         .announcements(Some(keys.public_key()))
         .await?;
     assert_eq!(fresh[0].event.id, edited_id);
-    // Changing the wrapper changes the signed listing's payload, so do this after checking the original head.
+    // Explicit --encrypted (now default), --compress, and --unencrypted opt-out all work.
     let chk = publish(&haps, &empty, false, Some(edited_id), &["--encrypted"]);
     assert!(
         chk.status.success(),
         "{}",
         String::from_utf8_lossy(&chk.stderr)
+    );
+    let compressed = publish(&haps, &empty, false, Some(edited_id), &["--compress"]);
+    assert!(
+        compressed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compressed.stderr)
+    );
+    let unencrypted = publish(&haps, &empty, false, Some(edited_id), &["--unencrypted"]);
+    assert!(
+        unencrypted.status.success(),
+        "{}",
+        String::from_utf8_lossy(&unencrypted.stderr)
     );
     fs::remove_file(&marker)?;
     let file = catalog.join("catalog.json");

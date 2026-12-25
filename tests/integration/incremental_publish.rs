@@ -108,8 +108,14 @@ fn main() {
         config.join("config.toml"),
         "[blossom]\nwrite_servers=['https://first.example']\n",
     )?;
-    let root_a = hashtree_core::nhash_encode(&[1; 32])?;
-    let root_b = hashtree_core::nhash_encode(&[2; 32])?;
+    let root_a = hashtree_core::nhash_encode_full(&hashtree_core::NHashData {
+        hash: [1; 32],
+        decrypt_key: Some([3; 32].into()),
+    })?;
+    let root_b = hashtree_core::nhash_encode_full(&hashtree_core::NHashData {
+        hash: [2; 32],
+        decrypt_key: Some([4; 32].into()),
+    })?;
     let run = |root: &str, fail: bool, data: &str| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_haps"));
         command

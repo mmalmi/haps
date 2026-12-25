@@ -302,7 +302,14 @@ with tarfile.open(archive,'w:gz') as output:
             .env("HTREE_CONFIG_DIR", temp.path().join("htree"))
             .env("HTREE_PREFER_LOCAL_DAEMON", "false")
             .env("INDEX_EVENTS", &events_file)
-            .env("TEST_ROOT", hashtree_core::nhash_encode(&[7; 32]).unwrap())
+            .env(
+                "TEST_ROOT",
+                hashtree_core::nhash_encode_full(&hashtree_core::NHashData {
+                    hash: [7; 32],
+                    decrypt_key: Some([2; 32].into()),
+                })
+                .unwrap(),
+            )
             .args(["--no-defaults", "--non-interactive", "--home"])
             .arg(&home)
             .arg("import-release")

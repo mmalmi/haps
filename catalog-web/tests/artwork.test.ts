@@ -6,7 +6,7 @@ import { listingImage, nativeListingMetadata } from '../src/lib/listing-metadata
 const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII='), c => c.charCodeAt(0))
 const endpoint = 'https://appstore.iris.to/artwork/'
 
-async function fixture(bytes: Uint8Array, mode: 'legacy-chk' | 'chk-v1' = 'chk-v1') {
+async function fixture(bytes: Uint8Array, mode: 'legacy-chk' | 'chk-v1' | 'rnd-v1' | 'rnd-deflate-v1' = 'chk-v1') {
   const { ciphertext, key } = await encryptObject(bytes, mode)
   const hash = await sha256(ciphertext)
   const id = nhashEncode({ hash, key })
@@ -32,8 +32,10 @@ describe('encrypted listing artwork', () => {
   }
   it('rejects invalid addresses before fetching', async () => {
     const { id, hash } = await fixture(png)
+    const rnd = await fixture(png, 'rnd-v1')
+    const rndDeflate = await fixture(png, 'rnd-deflate-v1')
     const get = vi.fn()
-    for (const invalid of [nhashEncode(hash), id + '/file', id + '?server=evil', id.toUpperCase(), id.slice(1)]) {
+    for (const invalid of [nhashEncode(hash), id + '/file', id + '?server=evil', id.toUpperCase(), id.slice(1), rnd.id, rndDeflate.id]) {
       expect(listingImage('htree://' + invalid)).toBe(false)
       expect((await serveArtwork(new Request(endpoint + invalid), get)).status).toBe(404)
     }
