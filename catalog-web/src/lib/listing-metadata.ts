@@ -30,7 +30,7 @@ export function nativeListingMetadata(tags: string[][]) {
     summary: one('summary', 360),
     description: one('description', 4096),
     icon: icon && listingImage(icon) ? artworkSource(icon) : undefined,
-    images: [...new Set(tags.filter(t => t[0] === 'image' && listingImage(t[1])).map(t => t[1]))].slice(0, 8).map(artworkSource),
+    images: [...new Set(tags.filter(t => t[0] === 'image' && listingImage(t[1])).map(t => t[1]))].slice(0, 16).map(artworkSource),
   }
 }
 

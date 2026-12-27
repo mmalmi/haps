@@ -84,7 +84,7 @@ export async function prepareListing(source, previous, expectedHead, dir, now = 
   if ('repository' in source) replacements.set('repository', source.repository === null ? [] : [repository(source.repository)])
   if ('icon' in source) replacements.set('icon', source.icon === null ? [] : [await media(source.icon, dir, android ? 'icon' : undefined)])
   if ('images' in source) {
-    requireThat(Array.isArray(source.images) && source.images.length <= 8, 'Expected up to eight screenshots')
+    requireThat(Array.isArray(source.images) && source.images.length <= 16, 'Expected up to 16 screenshots')
     const urls = []
     for (const asset of source.images) urls.push(await media(asset, dir, android ? 'image' : undefined))
     requireThat(new Set(urls).size === urls.length, 'Duplicate screenshot')
