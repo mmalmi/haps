@@ -245,7 +245,10 @@ fn upload_catalog(
     compress: bool,
     require_compress: bool,
 ) -> Result<String> {
-    ensure!(!compress || encrypted, "--compress requires encrypted upload");
+    ensure!(
+        !compress || encrypted,
+        "--compress requires encrypted upload"
+    );
     let helper = crate::helpers::find("htree").context("Publishing needs htree. Install the Haps bundle or run `cargo install hashtree-cli --locked`.")?;
     let Some(name) = legacy_name else {
         return crate::publication::upload_directory(

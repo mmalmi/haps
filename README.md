@@ -85,8 +85,9 @@ curl -fsSL https://appstore.iris.to/install.sh | sh
 The installer downloads the published archive from Hashtree, checks SHA-256 and
 checks all three executables before activation. The bundle includes `haps`, `htree`,
 and `git-remote-htree`. It keeps versioned files under `~/.local/bin/.haps` and adds
-command links in `~/.local/bin`; separately installed helpers are preserved. Add
-that directory to your `PATH` if needed. It does not use sudo or edit shell startup
+command links in `~/.local/bin`; separately installed helpers are preserved. On Linux
+it also registers the Iris App Store launcher and icon under `~/.local/share`
+(pass `--no-desktop` to skip). Add `~/.local/bin` to your `PATH` if needed. It does not use sudo or edit shell startup
 files. The checksum verifies the download against the release manifest; it is
 served by the same publisher, not a separate trust authority.
 

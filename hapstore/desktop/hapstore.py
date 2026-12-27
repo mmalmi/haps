@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 import sys
@@ -18,7 +19,7 @@ try:
     import tkinter as tk
     from tkinter import font as tkfont, ttk
 except ImportError:
-    raise SystemExit("Iris App Store requires Python with Tk. Set HAPS_PYTHON to a Tk-enabled Python 3 executable.")
+    tk = tkfont = ttk = None
 
 
 class Haps:
@@ -460,7 +461,7 @@ def brand(canvas):
     canvas.create_image(18, 18, image=canvas.brand_image)
 
 
-class ReleaseList(tk.Canvas):
+class ReleaseList(tk.Canvas if tk is not None else object):
     """Draw only visible rows; a large catalog has the same number of widgets as a small one."""
     row_height = 82
 
@@ -684,6 +685,13 @@ class Hapstore:
                                   command=self.switch_view, style='Nav.TRadiobutton')
             tab.pack(fill='x', padx=12, pady=2)
             self.tabs.append(tab)
+        if can_install_linux_standalone():
+            self.install_app_button = ttk.Button(
+                rail, text='Install to Apps', command=self.install_to_apps
+            )
+            self.install_app_button.pack(side='bottom', fill='x', padx=12, pady=16)
+        else:
+            self.install_app_button = None
         tk.Frame(root, bg=c['line'], width=1).pack(side='left', fill='y')
         self.area = area = tk.Frame(root, bg=c['bg'])
         area.pack(side='left', fill='both', expand=True, padx=24, pady=24)
@@ -1569,12 +1577,131 @@ class Hapstore:
         self.cancel_button.focus_set()
         self.controls()
 
+    def install_to_apps(self):
+        try:
+            entry = install_linux_standalone()
+        except (OSError, ValueError) as error:
+            self.status.set(f'Could not install launcher: {error}')
+            return
+        if self.install_app_button is not None:
+            self.install_app_button.pack_forget()
+            self.install_app_button = None
+        self.status.set(f'Added Iris App Store to your applications menu ({entry.name}).')
+
+
+def linux_data_dir():
+    raw = os.environ.get('XDG_DATA_HOME')
+    if raw and os.path.isabs(raw):
+        return Path(raw)
+    return Path.home() / '.local/share'
+
+
+def desktop_exec_arg(text):
+    quoted = ''.join(('\\' if c in '\\"`$' else '') + ('%%' if c == '%' else c) for c in text)
+    return '"' + quoted.replace('\\', '\\\\') + '"'
+
+
+def standalone_bundle_dir():
+    root = Path(__file__).resolve().parent
+    launcher = root / 'iris-app-store'
+    if launcher.is_file() and (root / 'runtime').is_dir():
+        return root
+    return None
+
+
+def can_install_linux_standalone():
+    if not sys.platform.startswith('linux'):
+        return False
+    bundle = standalone_bundle_dir()
+    if bundle is None:
+        return False
+    entry = linux_data_dir() / 'applications' / 'haps-iris-app-store.desktop'
+    return not entry.exists() and not entry.is_symlink()
+
+
+def install_linux_standalone(bundle=None, data_dir=None):
+    bundle = Path(bundle).resolve() if bundle is not None else standalone_bundle_dir()
+    if bundle is None or not (bundle / 'iris-app-store').is_file():
+        raise ValueError('Standalone Iris App Store directory not found.')
+    data_dir = Path(data_dir) if data_dir is not None else linux_data_dir()
+    if not data_dir.is_absolute():
+        raise ValueError('XDG_DATA_HOME must be an absolute path.')
+    apps_dir = data_dir / 'applications'
+    entry = apps_dir / 'haps-iris-app-store.desktop'
+    if entry.is_symlink():
+        raise ValueError('Existing desktop entry is a symlink.')
+    if entry.exists():
+        lines = entry.read_text(encoding='utf-8', errors='replace').splitlines()
+        if len(lines) < 2 or lines[1] != '# Managed by Haps installer':
+            raise ValueError('Existing desktop entry was modified outside Haps.')
+    target_dir = data_dir / 'iris-app-store'
+    data_dir.mkdir(parents=True, exist_ok=True)
+    if bundle != target_dir.resolve():
+        staged = Path(tempfile.mkdtemp(prefix='.iris-app-store-', dir=data_dir))
+        backup = None
+        try:
+            shutil.copytree(bundle, staged / 'app', symlinks=True)
+            new_app = staged / 'app'
+            if target_dir.exists() or target_dir.is_symlink():
+                backup = Path(tempfile.mkdtemp(prefix='.iris-app-store-old-', dir=data_dir))
+                target_dir.rename(backup / 'app')
+            new_app.rename(target_dir)
+        except Exception:
+            if backup is not None and (backup / 'app').exists() and not target_dir.exists():
+                (backup / 'app').rename(target_dir)
+            raise
+        finally:
+            shutil.rmtree(staged, ignore_errors=True)
+            if backup is not None:
+                shutil.rmtree(backup, ignore_errors=True)
+    icon_value = 'system-software-install'
+    icon_src = target_dir / 'iris-app-store.png'
+    if icon_src.is_file() and not icon_src.is_symlink():
+        icons_dir = data_dir / 'icons/hicolor/256x256/apps'
+        icons_dir.mkdir(parents=True, exist_ok=True)
+        icon_dest = icons_dir / 'iris-app-store.png'
+        if not icon_dest.is_symlink():
+            fd, tmp_icon = tempfile.mkstemp(prefix='.iris-app-store-', dir=icons_dir)
+            os.close(fd)
+            try:
+                shutil.copyfile(icon_src, tmp_icon)
+                os.chmod(tmp_icon, 0o644)
+                os.replace(tmp_icon, icon_dest)
+                icon_value = str(icon_dest).replace('\\', '\\\\')
+            finally:
+                if os.path.exists(tmp_icon):
+                    os.unlink(tmp_icon)
+    apps_dir.mkdir(parents=True, exist_ok=True)
+    content = (
+        '[Desktop Entry]\n'
+        '# Managed by Haps installer\n'
+        'Type=Application\n'
+        'Name=Iris App Store\n'
+        'Comment=Find, install, and update apps with Haps\n'
+        f'Exec={desktop_exec_arg(str(target_dir / "iris-app-store"))}\n'
+        f'Icon={icon_value}\n'
+        'Terminal=false\n'
+        'Categories=System;PackageManager;\n'
+    )
+    fd, tmp_entry = tempfile.mkstemp(prefix='.haps-iris-app-store-', dir=apps_dir)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8', newline='\n') as file:
+            file.write(content)
+        os.chmod(tmp_entry, 0o644)
+        os.replace(tmp_entry, entry)
+    finally:
+        if os.path.exists(tmp_entry):
+            os.unlink(tmp_entry)
+    return entry
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--haps', default='haps', help='Haps CLI executable')
     parser.add_argument('--home', default=os.environ.get('HAPS_HOME'))
     args = parser.parse_args()
+    if tk is None:
+        parser.exit(1, "Iris App Store requires Python with Tk. Set HAPS_PYTHON to a Tk-enabled Python 3 executable.\n")
     if sys.platform == 'darwin' and tk.TkVersion < 8.6:
         parser.exit(1, "Iris App Store requires Tk 8.6 or newer on macOS. Set HAPS_PYTHON to a Tk-enabled Python 3 executable.\n")
     try:

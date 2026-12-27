@@ -42,6 +42,9 @@ struct Cli {
     /// Never prompt; require publisher/name when installing a package.
     #[arg(long, global = true, env = "HAPS_NON_INTERACTIVE")]
     non_interactive: bool,
+    /// Show detailed transport and source diagnostics on stderr.
+    #[arg(long, global = true, env = "HAPS_VERBOSE")]
+    verbose: bool,
     #[command(subcommand)]
     command: Command,
 }
@@ -1715,6 +1718,7 @@ async fn direct_candidates(
         .buffer_unordered(8);
     let mut found = Vec::new();
     let mut available = false;
+    let mut warned_unavailable = false;
     while let Ok(Some((identity, result))) =
         tokio::time::timeout_at(deadline, responses.next()).await
     {
@@ -1724,9 +1728,16 @@ async fn direct_candidates(
                 available = true;
                 found.extend(releases);
             }
-            Err(error) => eprintln!(
-                "Package {identity} unavailable or invalid; results may be incomplete: {error:#}"
-            ),
+            Err(error) => {
+                if haps::verbose_diagnostics() {
+                    eprintln!(
+                        "Package {identity} unavailable or invalid; results may be incomplete: {error:#}"
+                    );
+                } else if !warned_unavailable {
+                    warned_unavailable = true;
+                    eprintln!("Some package sources were unavailable; results may be incomplete.");
+                }
+            }
         }
     }
     Ok((found, available))
@@ -1829,7 +1840,11 @@ async fn candidates_matching(
         let (repo, snapshot, releases) = match result {
             Ok(response) => response,
             Err(error) => {
-                eprintln!("Package source {name} unavailable or invalid: {error:#}");
+                if haps::verbose_diagnostics() {
+                    eprintln!("Package source {name} unavailable or invalid: {error:#}");
+                } else {
+                    eprintln!("Package source {name} unavailable; results may be incomplete.");
+                }
                 continue;
             }
         };
@@ -3644,6 +3659,7 @@ fn dispatch_command<'a>(
 }
 
 async fn execute(mut cli: Cli) -> Result<u8> {
+    haps::set_verbose_diagnostics(cli.verbose);
     let non_interactive = cli.non_interactive || cli.command.json();
     haps::progress::Progress::plain_output(non_interactive);
     let bootstrap = if matches!(&cli.command, Command::Update(args) if args.package == "haps") {
@@ -3886,7 +3902,11 @@ async fn optional_relay_bus(
     match haps::discovery::relay_bus(home).await {
         Ok(bus) => bus.map(Arc::new),
         Err(error) => {
-            eprintln!("Relay {purpose} unavailable; using indexes: {error:#}");
+            if haps::verbose_diagnostics() {
+                eprintln!("Relay {purpose} unavailable; using indexes: {error:#}");
+            } else {
+                eprintln!("Relay {purpose} unavailable; using indexes.");
+            }
             None
         }
     }
@@ -3954,7 +3974,13 @@ async fn refresh_feedback(
     let events = match result {
         Ok(events) => events,
         Err(error) => {
-            eprintln!("Feedback refresh unavailable; cached findings may be incomplete: {error:#}");
+            if haps::verbose_diagnostics() {
+                eprintln!(
+                    "Feedback refresh unavailable; cached findings may be incomplete: {error:#}"
+                );
+            } else {
+                eprintln!("Feedback refresh unavailable; cached findings may be incomplete.");
+            }
             return Ok(());
         }
     };

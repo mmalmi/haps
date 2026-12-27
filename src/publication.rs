@@ -150,7 +150,10 @@ pub(crate) fn upload_directory(
     compress: bool,
     require_compress: bool,
 ) -> Result<String> {
-    ensure!(!compress || encrypted, "--compress requires encrypted upload");
+    ensure!(
+        !compress || encrypted,
+        "--compress requires encrypted upload"
+    );
     let catalog = path.canonicalize()?;
     let helper_supports_compress = encrypted && compress && supports(helper, "add", "--compress");
     if encrypted && compress && !helper_supports_compress {

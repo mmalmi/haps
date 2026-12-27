@@ -3,7 +3,8 @@ use crate::store::{MAX_BLOCK, bounded_body, http_client};
 use anyhow::{Context, Result, ensure};
 use futures::{StreamExt, stream};
 use hashtree_core::{
-    Cid, Link, LinkType, decode_tree_node, decrypt_object, decrypt_object_with_expected_size, sha256,
+    Cid, Link, LinkType, decode_tree_node, decrypt_object, decrypt_object_with_expected_size,
+    sha256,
 };
 use reqwest::Url;
 use std::collections::HashSet;

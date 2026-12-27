@@ -112,6 +112,9 @@ exec "$root/haps" gui
         script = 'case "$1" in /*) exec "$(dirname -- "$1")/haps" gui;; esac; exit 1'
         command = '/bin/sh -c ' + desktop_arg(script) + ' Hapstore %k --'
         linux_entry(output, command, 'system-software-install')
+        icon = output / 'iris-app-store.png'
+        shutil.copyfile(ICON, icon)
+        icon.chmod(0o644)
     elif target.endswith('-pc-windows-msvc'):
         script = """@echo off
 setlocal DisableDelayedExpansion

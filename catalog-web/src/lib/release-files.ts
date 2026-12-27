@@ -73,7 +73,7 @@ export function totalManifestBytes(files: readonly ManifestFile[]): number {
 /** Read one verified file from a Haps payload repository. */
 export async function readVerifiedFile(payload: string, file: ManifestFile, signal?: AbortSignal): Promise<Uint8Array> {
   if (signal?.aborted) throw new DOMException('Download cancelled', 'AbortError')
-  const bytes = await payloadRepository(payload).readFile(toCid(file.cid), { maxBytes: file.size })
+  const bytes = await payloadRepository(payload, signal).readFile(toCid(file.cid), { maxBytes: file.size })
   if (signal?.aborted) throw new DOMException('Download cancelled', 'AbortError')
   if (!bytes || bytes.byteLength !== file.size) {
     throw new Error(`Could not verify ${file.path} (${bytes ? `${bytes.byteLength} of ${file.size} bytes` : 'missing'})`)

@@ -34,3 +34,17 @@ pub mod update_policy;
 pub mod release;
 
 pub mod links;
+
+static VERBOSE_DIAGNOSTICS: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_verbose_diagnostics(enabled: bool) {
+    VERBOSE_DIAGNOSTICS.store(enabled, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn verbose_diagnostics() -> bool {
+    VERBOSE_DIAGNOSTICS.load(std::sync::atomic::Ordering::Relaxed)
+        || std::env::var("HAPS_VERBOSE").is_ok_and(|value| {
+            !value.is_empty() && value != "0" && !value.eq_ignore_ascii_case("false")
+        })
+}

@@ -7,13 +7,18 @@ main() {
     bin_dir=${HAPS_INSTALL_DIR:-"$HOME/.local/bin"}
     explicit_dir=${HAPS_INSTALL_DIR:+true}
     force=false
+    desktop=true
+    if [ "${HAPS_NO_DESKTOP:-}" = true ] || [ "${HAPS_NO_DESKTOP:-}" = 1 ]; then
+        desktop=false
+    fi
     base=${HAPS_RELEASE_BASE_URL:-https://upload.iris.to/npub1xdhnr9mrv47kkrn95k6cwecearydeh8e895990n3acntwvmgk2dsdeeycm/releases%2Fhaps}
     while [ "$#" -gt 0 ]; do
         case "$1" in
             --version) [ "$#" -ge 2 ] || die 'Missing version'; version=$2; shift 2 ;;
             --bin-dir) [ "$#" -ge 2 ] || die 'Missing directory'; bin_dir=$2; explicit_dir=true; shift 2 ;;
             --force) force=true; shift ;;
-            --help|-h) printf 'Usage: install.sh [--version vX.Y.Z] [--bin-dir DIR] [--force]\n\nReuse an existing script-managed installation, or install to ~/.local/bin.\nOther installations are preserved unless --force explicitly replaces the destination.\nUse --force to reinstall the same version.\n'; return ;;
+            --no-desktop) desktop=false; shift ;;
+            --help|-h) printf 'Usage: install.sh [--version vX.Y.Z] [--bin-dir DIR] [--force] [--no-desktop]\n\nReuse an existing script-managed installation, or install to ~/.local/bin.\nOn Linux, also registers the Iris App Store desktop launcher unless --no-desktop is set.\nOther installations are preserved unless --force explicitly replaces the destination.\nUse --force to reinstall the same version.\n'; return ;;
             *) die "Unknown option: $1" ;;
         esac
     done
@@ -118,16 +123,24 @@ main() {
     [ "$actual" = "$expected" ] || die 'Checksum mismatch; existing Haps was not changed'
     entries=$(tar -tzf "$tmp/archive.tar.gz" | LC_ALL=C sort)
     expected_entries=$(printf '%s\n' bundle.json haps libexec/git-remote-htree libexec/hashtree-LICENSE libexec/htree)
+    expected_desktop_icon=
     case "$platform" in
         apple-darwin)
             launcher=Hapstore.command; desktop_entries=$launcher
             ;;
-        unknown-linux-gnu) launcher=Hapstore.desktop; desktop_entries=$launcher ;;
+        unknown-linux-gnu)
+            launcher=Hapstore.desktop; desktop_entries=$launcher
+            expected_desktop_icon=$(printf '%s\n' "$expected_entries" "$launcher" iris-app-store.png | LC_ALL=C sort)
+            ;;
     esac
     expected_desktop=$(printf '%s\n' "$expected_entries" "$desktop_entries" | LC_ALL=C sort)
     bundled=false
-    if [ "$entries" = "$expected_entries" ] || [ "$entries" = "$expected_desktop" ]; then
+    has_desktop=false
+    if [ "$entries" = "$expected_entries" ]; then
         bundled=true
+    elif [ "$entries" = "$expected_desktop" ] || { [ -n "$expected_desktop_icon" ] && [ "$entries" = "$expected_desktop_icon" ]; }; then
+        bundled=true
+        has_desktop=true
     elif [ "$entries" != haps ]; then
         die 'Unexpected archive contents'
     fi
@@ -137,8 +150,11 @@ main() {
         mkdir -p "$(dirname "$tmp/payload/$entry")"
         tar -xOzf "$tmp/archive.tar.gz" "$entry" > "$tmp/payload/$entry"
     done
-    if [ "$entries" = "$expected_desktop" ]; then
+    if [ "$has_desktop" = true ]; then
         chmod 755 "$tmp/payload/$launcher"
+        if [ -f "$tmp/payload/iris-app-store.png" ]; then
+            chmod 644 "$tmp/payload/iris-app-store.png"
+        fi
     fi
     cp "$tmp/payload/haps" "$tmp/haps"
     [ -f "$tmp/haps" ] && [ ! -L "$tmp/haps" ] || die 'Archive does not contain a regular binary'
@@ -173,7 +189,89 @@ main() {
         printf 'Included htree and git-remote-htree; existing tools were preserved.\n'
     fi
     printf 'Installed %s to %s/haps\n' "$reported" "$bin_dir"
+    if [ "$platform" = unknown-linux-gnu ] && [ "$desktop" = true ]; then
+        install_linux_desktop "$bin_dir/haps" "$bin_dir/.haps/$bundle_name/iris-app-store.png"
+    fi
     path_notice
+}
+
+desktop_escape_exec() {
+    awk 'BEGIN {
+        s = ARGV[1]
+        out = "\""
+        for (i = 1; i <= length(s); i++) {
+            c = substr(s, i, 1)
+            if (c == "\\") out = out "\\\\\\\\"
+            else if (c == "\"" || c == "`" || c == "$") out = out "\\\\" c
+            else if (c == "%") out = out "%%"
+            else out = out c
+        }
+        printf "%s\"", out
+    }' "$1"
+}
+
+desktop_escape_value() {
+    awk 'BEGIN {
+        s = ARGV[1]
+        out = ""
+        for (i = 1; i <= length(s); i++) {
+            c = substr(s, i, 1)
+            if (c == "\\") out = out "\\\\"
+            else out = out c
+        }
+        printf "%s", out
+    }' "$1"
+}
+
+install_linux_desktop() {
+    haps_cmd=$1
+    bundle_icon=$2
+    data_dir=${XDG_DATA_HOME:-"$HOME/.local/share"}
+    case "$data_dir" in /*) ;; *) return 0 ;; esac
+    apps_dir="$data_dir/applications"
+    entry="$apps_dir/haps-iris-app-store.desktop"
+    if [ -L "$entry" ]; then
+        printf 'Existing desktop entry %s is a symlink; skipping launcher registration.\n' "$entry"
+        return 0
+    fi
+    if [ -e "$entry" ]; then
+        if [ ! -f "$entry" ] || ! awk 'NR == 2 {exit ($0 != "# Managed by Haps installer")} END {if (NR < 2) exit 1}' "$entry"; then
+            printf 'Existing desktop entry %s was modified outside this installer; keeping it.\n' "$entry"
+            return 0
+        fi
+    fi
+    if ! mkdir -p "$apps_dir" 2>/dev/null; then
+        return 0
+    fi
+    icon_value=system-software-install
+    if [ -f "$bundle_icon" ] && [ ! -L "$bundle_icon" ]; then
+        icons_dir="$data_dir/icons/hicolor/256x256/apps"
+        icon_dest="$icons_dir/iris-app-store.png"
+        if [ ! -L "$icon_dest" ] && mkdir -p "$icons_dir" 2>/dev/null; then
+            icon_tmp=$(mktemp "$icons_dir/.iris-app-store.XXXXXXXX" 2>/dev/null || true)
+            if [ -n "$icon_tmp" ]; then
+                if cp "$bundle_icon" "$icon_tmp" && chmod 644 "$icon_tmp" && mv -f "$icon_tmp" "$icon_dest"; then
+                    icon_value=$(desktop_escape_value "$icon_dest")
+                else
+                    rm -f "$icon_tmp"
+                fi
+            fi
+        fi
+    fi
+    exec_cmd=$(desktop_escape_exec "$haps_cmd")
+    entry_tmp=$(mktemp "$apps_dir/.haps-iris-app-store.XXXXXXXX" 2>/dev/null || true)
+    [ -n "$entry_tmp" ] || return 0
+    if printf '[Desktop Entry]\n# Managed by Haps installer\nType=Application\nName=Iris App Store\nComment=Find, install, and update apps with Haps\nExec=%s gui\nIcon=%s\nTerminal=false\nCategories=System;PackageManager;\n' "$exec_cmd" "$icon_value" > "$entry_tmp" \
+        && chmod 644 "$entry_tmp" \
+        && mv -f "$entry_tmp" "$entry"; then
+        printf 'Installed Iris App Store launcher to %s\n' "$entry"
+    else
+        rm -f "$entry_tmp"
+        return 0
+    fi
+    if ! python3 -I -c 'import tkinter, sys; sys.exit(tkinter.TkVersion < 8.6)' >/dev/null 2>&1; then
+        printf 'Iris App Store GUI needs Python Tk (e.g. sudo pacman -S tk or sudo apt install python3-tk).\n'
+    fi
 }
 
 swap_link() {

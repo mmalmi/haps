@@ -1150,6 +1150,7 @@ mod tests {
             read_servers: Vec::new(),
             resolve_window: Duration::from_secs(1),
             request_timeout: Duration::from_secs(1),
+            discover_author_servers: false,
         };
         let bus = relay_bus_from_config(tmp.path(), config, true).await?;
         assert!(bus.is_none());

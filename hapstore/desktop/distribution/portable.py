@@ -117,6 +117,9 @@ def linux_launcher(stage):
     launcher = stage / 'iris-app-store'
     launcher.write_text(LINUX_LAUNCHER, encoding='utf-8')
     launcher.chmod(0o755)
+    icon = stage / 'iris-app-store.png'
+    shutil.copyfile(HERE.parent / 'iris-app-store.png', icon)
+    icon.chmod(0o644)
     script = 'case "$1" in /*) exec "$(dirname -- "$1")/iris-app-store";; esac; exit 1'
     linux_entry(stage, '/bin/sh -c ' + desktop_arg(script) + ' Hapstore %k --', 'system-software-install')
 

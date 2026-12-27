@@ -2,7 +2,7 @@
 // immutable Hashtree directory; Haps stores its content-addressed metadata blocks
 // at blobs/aa/bb/rest inside it (src/store.rs). Every block is checked against
 // its SHA-256 hash, and release events are verified again after decoding.
-import { HashTree, fromHex, nhashDecode, objectKeyFromHex, sha256, toHex, type CID, type Store } from '@hashtree/core'
+import { HashTree, decryptObject, fromHex, nhashDecode, objectKeyFromHex, sha256, toHex, type CID, type Store } from '@hashtree/core'
 import type { Event } from 'nostr-tools/pure'
 import { BLOB_SERVERS } from '../config'
 import { parseCid } from '../haps/validate'
@@ -192,9 +192,20 @@ export function payloadRepository(
         }
         const entry = await outer.resolvePath(root, `blobs/${hex.slice(0, 2)}/${hex.slice(2, 4)}/${hex.slice(4)}`, signal)
         if (!entry) return null
-        // An unencrypted outer blob with the desired hash is already the
-        // exact inner block, even when those bytes encode a tree node.
-        if (!entry.cid.key && toHex(entry.cid.hash) === hex) return await cdn.get(hash)
+        // Public multi-chunk payloads store plaintext TreeNode blocks inside
+        // `blobs/aa/bb/rest` (which may itself be CHK-encrypted or compressed in
+        // the outer catalog). Reading via `outer.readFile` would parse that inner
+        // TreeNode as an outer chunk tree instead of returning the raw block.
+        // Decrypt and hash-check the resolved single block directly first, and
+        // fall back to `outer.readFile` only when the outer catalog itself
+        // chunked the block (e.g. a >2 MiB ciphertext block).
+        const raw = await cdn.get(entry.cid.hash)
+        if (raw) {
+          const block = entry.cid.key
+            ? await decryptObject(raw, entry.cid.key, { maxSize: MAX_BLOCK })
+            : raw
+          if (block.byteLength <= MAX_BLOCK && toHex(await sha256(block)) === hex) return block
+        }
         const data = await outer.readFile(entry.cid, { maxBytes: MAX_BLOCK })
         return data && toHex(await sha256(data)) === hex ? data : null
       } catch {

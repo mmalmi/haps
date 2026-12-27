@@ -190,6 +190,7 @@ async fn signed_catalog_search_and_install_through_daemon_and_standalone() -> an
             read_servers: if daemon { vec![] } else { vec![url.clone()] },
             resolve_window: Duration::from_secs(5),
             request_timeout: Duration::from_secs(3),
+            discover_author_servers: false,
         };
         let repository = Repository::hashtree(&location, &cache, config)?;
         let snapshot = tokio::time::timeout(
@@ -543,6 +544,7 @@ async fn large_multi_chunk_payloads_install_across_encrypted_and_public_catalogs
             read_servers: vec![url.clone()],
             resolve_window: Duration::from_secs(5),
             request_timeout: Duration::from_secs(5),
+            discover_author_servers: false,
         };
         let repository = Repository::hashtree(&location, &cache, config)?;
         let install_home = temp.path().join(format!("install-{label}"));

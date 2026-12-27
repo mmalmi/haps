@@ -57,7 +57,7 @@ class ReleaseRecipeTest(unittest.TestCase):
                 bundle.stage_desktop(target, audit)
                 bundle.stage_desktop(target, audit)
                 expected = ({'Hapstore.cmd'} if 'windows' in target else
-                            {'Hapstore.desktop'} if 'linux' in target else
+                            {'Hapstore.desktop', 'iris-app-store.png'} if 'linux' in target else
                             {'Hapstore.command'})
                 self.assertEqual({p.relative_to(archive).as_posix() for p in archive.rglob('*') if p.is_file()}, expected)
                 for name in expected:

@@ -1,31 +1,31 @@
 {
-  "tag": "v0.4.5",
+  "tag": "v0.5.36",
   "minimum_version": "0.2.114",
   "assets": {
     "aarch64-apple-darwin": {
       "name": "hashtree-aarch64-apple-darwin.tar.gz",
-      "sha256": "218e10439fe134a72f3971d37c5415fb8feb0317fa15425803e8f311401c1499",
-      "git_remote_htree_sha256": "5994554a50c6a6b05ce536910fc8ed8cbf2eed834d13233a8792d4a28e83ef32"
+      "sha256": "2fcd11b81aa0493c53dc9080fe77b87137c1536ab136a0dd3e51e733fb8a9148",
+      "git_remote_htree_sha256": "1cd7077197cec1f2955d4e119d58e5df204dc98de9e16362aace656ec4bc830b"
     },
     "x86_64-apple-darwin": {
       "name": "hashtree-x86_64-apple-darwin.tar.gz",
-      "sha256": "6748bd1342636164e66e7d10ec916085cacaa9bef32033347d890d831cfb7097",
-      "git_remote_htree_sha256": "eee570778d3c345539d11cb2b175df8a20d87276c5cbca23decf4dfd48ecb1c2"
+      "sha256": "c97717697715b173a58207e0bc0e543e27e42d56b07cff5cae9766b959bf9258",
+      "git_remote_htree_sha256": "125f1fcb31ab172c4b711d6372ffe7bcc6d042b2b900bf819aeb354e3cc40614"
     },
     "aarch64-unknown-linux-gnu": {
       "name": "hashtree-aarch64-unknown-linux-musl.tar.gz",
-      "sha256": "fad4d265455458dc0e11b3d1cc660bcdb619f2224a670a4a3b75e654e8031f68",
-      "git_remote_htree_sha256": "6d4aa8533a87349cb468ea01a972843c86fe33e7686a8d77423a174752b83276"
+      "sha256": "770b5a356e9e1c4299cdc8b6d8492127d41c0d93e5ca1c4d68c99cda3256f0d1",
+      "git_remote_htree_sha256": "4dc645201c1242d27521bcc6edb0ac040a28f87f36253597e565a1577100b623"
     },
     "x86_64-unknown-linux-gnu": {
       "name": "hashtree-x86_64-unknown-linux-musl.tar.gz",
-      "sha256": "405ffbf9ac145b7548f0ae5767d689d362b9923efdd6690613f9c383be535bf8",
-      "git_remote_htree_sha256": "23e54834078797e0315e495cd72e7e84616761846559bcee083961d096b6df9a"
+      "sha256": "677a765c7b6dbef3b90942b6d327b96a5513f537aac421b2593e06e6abcf0eec",
+      "git_remote_htree_sha256": "21f17a14bd7a65f87b0f4b14a280b22a1c232158029d36886b730ffa295cc853"
     },
     "x86_64-pc-windows-msvc": {
       "name": "hashtree-x86_64-pc-windows-msvc.zip",
-      "sha256": "d995dd64c1e398f86a08c3e0f0f3989e00e8e5664b2119a29c0c8a4146b91bb5",
-      "git_remote_htree_sha256": "92a00b34b0f10ae7c0220f07d33544fdf85e1018caee31a5a60819372e5608c6"
+      "sha256": "947a56d527f850834d1a8b67419390ae78c8341a8523bc0bd119991474249d2f",
+      "git_remote_htree_sha256": "48c4a57f6bed688f04819a688b99f27dced9a4c9e3e69b977aed2fb7852ea2b1"
     }
   }
 }

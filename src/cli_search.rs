@@ -126,10 +126,16 @@ impl Results {
             let mut rejected = BTreeSet::new();
             match trust.ingest_valid(trust_events, |id, error| {
                 rejected.insert(id);
-                eprintln!("Invalid social event: {error:#}");
+                if haps::verbose_diagnostics() {
+                    eprintln!("Invalid social event: {error:#}");
+                }
             }) {
                 Ok(changed) => trust_changed = changed,
-                Err(error) => eprintln!("Invalid social event: {error:#}"),
+                Err(error) => {
+                    if haps::verbose_diagnostics() {
+                        eprintln!("Invalid social event: {error:#}");
+                    }
+                }
             }
             for id in ids {
                 if !rejected.contains(&id) && self.seen.len() < 10_000 {
@@ -615,6 +621,7 @@ pub(super) async fn run(
     pending.plan(home, config, trust, &results, query, &permits)?;
     let mut pending_discovery = Vec::new();
     let mut trust_dirty = false;
+    let mut warned_unavailable = false;
     let mut last_persisted = tokio::time::Instant::now();
     loop {
         let update = if streaming && wait_seconds.is_none() {
@@ -664,7 +671,16 @@ pub(super) async fn run(
                 }
                 Ok(Update::Relay(None)) => {}
                 Err(error) => {
-                    eprintln!("Search source unavailable; results may be incomplete: {error:#}")
+                    if haps::verbose_diagnostics() {
+                        eprintln!(
+                            "Search source unavailable; results may be incomplete: {error:#}"
+                        );
+                    } else if !warned_unavailable {
+                        warned_unavailable = true;
+                        eprintln!(
+                            "Some search sources were unavailable; results may be incomplete."
+                        );
+                    }
                 }
             }
         }

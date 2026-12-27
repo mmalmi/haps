@@ -21,6 +21,7 @@ class InstallerTests(unittest.TestCase):
         self.managed(self.bin)
         self.env = dict(os.environ, PATH=os.pathsep.join([str(self.stub), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin']),
                         HOME=str(self.root), CARGO_HOME=str(self.root / '.cargo'),
+                        XDG_DATA_HOME=str(self.root / '.local/share'),
                         HAPS_INSTALL_DIR=str(self.bin),
                         HAPS_RELEASE_BASE_URL='https://releases.example/haps',
                         FIXTURES=str(self.root), HAPS_TEST_OS='Linux', HAPS_TEST_ARCH='x86_64')
@@ -143,9 +144,10 @@ shutil.copyfile(source, output)
     def test_installs_exact_desktop_bundle_for_each_unix_platform(self):
         for system, arch, target, launcher, metadata in (
             ('Linux', 'x86_64', 'x86_64-unknown-linux-gnu', 'Hapstore.desktop', {}),
+            ('Linux', 'x86_64', 'x86_64-unknown-linux-gnu', 'Hapstore.desktop', {'iris-app-store.png': b'\x89PNG\r\n\x1a\nicon'}),
             ('Darwin', 'arm64', 'aarch64-apple-darwin', 'Hapstore.command', {}),
         ):
-            with self.subTest(target=target):
+            with self.subTest(target=target, icon='iris-app-store.png' in metadata):
                 self.env.update(HAPS_TEST_OS=system, HAPS_TEST_ARCH=arch)
                 files = {**metadata, launcher: b'launcher'}
                 self.archive(target, bundled=True, extra=files)
@@ -154,9 +156,34 @@ shutil.copyfile(source, output)
                 payload = (self.bin / 'haps').resolve().parent
                 self.assertEqual((payload / launcher).read_bytes(), b'launcher')
                 self.assertTrue(os.access(payload / launcher, os.X_OK))
+                if system == 'Linux':
+                    entry = self.root / '.local/share/applications/haps-iris-app-store.desktop'
+                    self.assertTrue(entry.is_file())
+                    text = entry.read_text()
+                    self.assertIn('# Managed by Haps installer', text)
+                    self.assertIn(f'Exec="{self.bin.resolve()}/haps" gui', text)
+                    icon_dest = self.root / '.local/share/icons/hicolor/256x256/apps/iris-app-store.png'
+                    if 'iris-app-store.png' in metadata:
+                        self.assertEqual(icon_dest.read_bytes(), metadata['iris-app-store.png'])
+                        self.assertIn(f'Icon={icon_dest}', text)
+                    else:
+                        self.assertIn('Icon=system-software-install', text)
                 self.archive(target, bundled=True, extra={**files, 'unexpected': b''})
                 self.assertNotEqual(self.run_installer('--force').returncode, 0)
                 self.assertEqual((self.bin / 'haps').resolve().parent, payload)
+
+    def test_linux_desktop_preserves_user_edits_and_honors_no_desktop(self):
+        self.archive(bundled=True, extra={'Hapstore.desktop': b'launcher', 'iris-app-store.png': b'png'})
+        entry = self.root / '.local/share/applications/haps-iris-app-store.desktop'
+        result = self.run_installer('--force', '--no-desktop')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(entry.exists())
+        entry.parent.mkdir(parents=True, exist_ok=True)
+        entry.write_text('[Desktop Entry]\nName=Custom\n')
+        result = self.run_installer('--force')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(entry.read_text(), '[Desktop Entry]\nName=Custom\n')
+        self.assertIn('keeping it', result.stdout)
 
     def test_current_managed_version_skips_download_and_explains_force(self):
         self.managed(self.bin, '0.1.3')

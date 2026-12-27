@@ -117,6 +117,27 @@ class DistributionInputs(unittest.TestCase):
         self.assertEqual(set(cli_members('x86_64-unknown-linux-gnu')), {'haps'})
         self.assertEqual(set(cli_members('x86_64-pc-windows-msvc')), {'haps.exe'})
 
+    def test_linux_standalone_self_install_registers_launcher_and_icon(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'hapstore' / 'desktop'))
+        import hapstore
+
+        bundle = self.temp / 'Iris App Store'
+        (bundle / 'runtime').mkdir(parents=True)
+        (bundle / 'iris-app-store').write_text('#!/bin/sh\necho ok\n', encoding='utf-8')
+        (bundle / 'iris-app-store').chmod(0o755)
+        (bundle / 'iris-app-store.png').write_bytes(b'\x89PNG\r\n\x1a\nicon')
+        data = self.temp / 'xdg-data'
+
+        entry = hapstore.install_linux_standalone(bundle=bundle, data_dir=data)
+        self.assertEqual(entry, data / 'applications/haps-iris-app-store.desktop')
+        text = entry.read_text(encoding='utf-8')
+        self.assertIn('# Managed by Haps installer', text)
+        self.assertIn(f'Exec="{data / "iris-app-store" / "iris-app-store"}"', text)
+        icon_dest = data / 'icons/hicolor/256x256/apps/iris-app-store.png'
+        self.assertEqual(icon_dest.read_bytes(), b'\x89PNG\r\n\x1a\nicon')
+        self.assertIn(f'Icon={icon_dest}', text)
+        self.assertTrue((data / 'iris-app-store/iris-app-store').is_file())
+
 
 if __name__ == '__main__':
     unittest.main()

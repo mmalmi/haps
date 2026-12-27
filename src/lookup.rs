@@ -257,6 +257,7 @@ impl Lookup {
     pub async fn query(&self, filters: Vec<Filter>) -> Result<Vec<Event>> {
         let mut updates = self.query_updates(filters);
         let mut events = BTreeMap::new();
+        let mut warned_unavailable = false;
         while let Some(batch) = updates.next().await {
             match batch {
                 Ok(batch) => {
@@ -265,7 +266,14 @@ impl Lookup {
                     }
                 }
                 Err(error) => {
-                    eprintln!("Event source unavailable; results may be incomplete: {error}")
+                    if crate::verbose_diagnostics() {
+                        eprintln!("Event source unavailable; results may be incomplete: {error}");
+                    } else if !warned_unavailable {
+                        warned_unavailable = true;
+                        eprintln!(
+                            "Some event sources were unavailable; results may be incomplete."
+                        );
+                    }
                 }
             }
         }
