@@ -21,7 +21,7 @@
       "pattern": "^(htree://npub1[ac-hj-np-z02-9]{58}(/[A-Za-z0-9_-][A-Za-z0-9._-]*){1,5}|https://[A-Za-z0-9.-]+/[^\\s?#@]+)$"
     }]},
     "icon": {"anyOf": [{"$ref": "#/$defs/artwork"}, {"type": "null"}]},
-    "images": {"type": "array", "maxItems": 8, "items": {"$ref": "#/$defs/artwork"}}
+    "images": {"type": "array", "maxItems": 16, "items": {"$ref": "#/$defs/artwork"}}
   },
   "allOf": [{
     "if": {"properties": {"channel": {"const": "zapstore"}}},

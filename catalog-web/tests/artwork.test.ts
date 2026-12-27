@@ -14,6 +14,11 @@ async function fixture(bytes: Uint8Array, mode: 'legacy-chk' | 'chk-v1' | 'rnd-v
 }
 
 describe('encrypted listing artwork', () => {
+  it('shows up to sixteen screenshots in the order of the listing', () => {
+    const urls = Array.from({ length: 20 }, (_, i) => `https://cdn.iris.to/${i.toString(16).padStart(64, '0')}.png`)
+    expect(nativeListingMetadata(urls.map(url => ['image', url])).images).toEqual(urls.slice(0, 16))
+  })
+
   for (const mode of ['legacy-chk', 'chk-v1'] as const) {
     it('serves verified ' + mode + ' rasters to image clients', async () => {
       const { id, url, request, ciphertext, hash } = await fixture(png, mode)

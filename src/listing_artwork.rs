@@ -43,7 +43,7 @@ pub(crate) fn screenshots(event: &Event, accepted: impl Fn(&str) -> bool) -> Vec
         .filter(|tag| tag.first().is_some_and(|key| key == "image"))
         .filter_map(|tag| tag.get(1))
         .filter(|url| accepted(url) && seen.insert(url.as_str()))
-        .take(8)
+        .take(16)
         .cloned()
         .collect()
 }

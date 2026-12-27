@@ -86,6 +86,7 @@ test('verified media is optional, ordered and content-addressed', async () => {
       const signed = finalizeEvent(draft,secret)
       assert.equal(await prepareListing({...source,icon:{...file,url}},signed,signed.id,dir,22),null)
       await assert.rejects(prepareListing({...source,images:[file,file]},previous,previous.id,dir,20), /Duplicate/)
+      await assert.rejects(prepareListing({...source,images:Array(17).fill(file)},previous,previous.id,dir,20), /up to 16/)
       writeFileSync(join(dir,'other.png'), Buffer.concat([bytes, Buffer.from([1])]))
       await assert.rejects(prepareListing({...source,icon:{file:'other.png',url}},previous,previous.id,dir,20), /CHK differs/)
     }
