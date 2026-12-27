@@ -24,6 +24,7 @@
   const verifiedRelease = $derived(releaseState.status === 'verified' ? releaseState.release : undefined)
 
   let files = $state.raw<ManifestFile[] | null>(null)
+  let manifestLoading = $state(false)
   let busyFile = $state<string | null>(null)
   let fileError = $state('')
   let controller: AbortController | null = null
@@ -47,15 +48,23 @@
     fileError = ''
     if (!rel) {
       files = null
+      manifestLoading = false
       return
     }
     let cancelled = false
+    manifestLoading = true
     void loadReleaseManifest(payload, rel.manifest)
       .then((list) => {
-        if (!cancelled) files = list
+        if (!cancelled) {
+          files = list
+          manifestLoading = false
+        }
       })
       .catch(() => {
-        if (!cancelled) files = null
+        if (!cancelled) {
+          files = null
+          manifestLoading = false
+        }
       })
     return () => {
       cancelled = true
@@ -149,6 +158,22 @@
       </dd>
     </div>
     <div><dt>Platform</dt><dd><code>{pointer.target}</code></dd></div>
+    <div><dt>Package head</dt><dd>Signed {formatDate(announcement.event.created_at)} · <code title={noteId(announcement.event.id)}>{shortNoteId(announcement.event.id)}</code></dd></div>
+    {#if snapshotNhash}
+      <div>
+        <dt>Snapshot</dt>
+        <dd>
+          <a
+            href={nhashPath(snapshotNhash, {
+              package: announcement.name,
+              version: pointer.version,
+              platform: pointer.target,
+            })}
+            title={snapshotNhash}
+          ><code>{shortId(snapshotNhash)}</code></a>
+        </dd>
+      </div>
+    {/if}
     {#if releaseState.status === 'verified'}
       {@const pkg = releaseState.release.package}
       <div><dt>Signed</dt><dd>{formatDate(releaseState.release.event.created_at)}</dd></div>
@@ -197,47 +222,45 @@
             {/if}
             <code title={releaseState.release.manifest}>{shortId(releaseState.release.manifest)}</code>
           </div>
-          {#if files?.length}
-            <details class="file-browser">
-              <summary>Browse &amp; download individual files</summary>
-              {#if fileError}<p class="file-err" role="alert">{fileError}</p>{/if}
-              <ul class="file-list">
-                {#each files as file (file.path)}
-                  <li>
-                    <span class="file-path mono" title={file.path}>{file.path}</span>
-                    <span class="file-meta">
-                      {#if file.executable}<span class="chip">exec</span>{/if}
-                      <span class="muted">{formatBytes(file.size)}</span>
-                      <button
-                        type="button"
-                        class="mini-dl"
-                        disabled={busyFile !== null}
-                        onclick={() => void saveOne(file)}
-                      >
-                        <Icon name="download" size={12} />{busyFile === file.path ? 'Saving…' : 'Save'}
-                      </button>
-                    </span>
-                  </li>
-                {/each}
-              </ul>
-            </details>
-          {/if}
+          <div class="file-browser-slot">
+            {#if files?.length}
+              <details class="file-browser">
+                <summary>Browse &amp; download individual files</summary>
+                {#if fileError}<p class="file-err" role="alert">{fileError}</p>{/if}
+                <ul class="file-list">
+                  {#each files as file (file.path)}
+                    <li>
+                      <span class="file-path mono" title={file.path}>{file.path}</span>
+                      <span class="file-meta">
+                        {#if file.executable}<span class="chip">exec</span>{/if}
+                        <span class="muted">{formatBytes(file.size)}</span>
+                        <button
+                          type="button"
+                          class="mini-dl"
+                          disabled={busyFile !== null}
+                          onclick={() => void saveOne(file)}
+                        >
+                          <Icon name="download" size={12} />{busyFile === file.path ? 'Saving…' : 'Save'}
+                        </button>
+                      </span>
+                    </li>
+                  {/each}
+                </ul>
+              </details>
+            {:else if manifestLoading}
+              <span class="muted file-browser-status">Loading file list…</span>
+            {/if}
+          </div>
         </dd>
       </div>
-    {/if}
-    <div><dt>Package head</dt><dd>Signed {formatDate(announcement.event.created_at)} · <code title={noteId(announcement.event.id)}>{shortNoteId(announcement.event.id)}</code></dd></div>
-    {#if snapshotNhash}
+    {:else if releaseState.status === 'loading'}
+      <div><dt>Signed</dt><dd class="muted">–</dd></div>
+      <div><dt>Source</dt><dd class="muted">Loading…<br /><span aria-hidden="true">&nbsp;</span></dd></div>
       <div>
-        <dt>Snapshot</dt>
-        <dd>
-          <a
-            href={nhashPath(snapshotNhash, {
-              package: announcement.name,
-              version: pointer.version,
-              platform: pointer.target,
-            })}
-            title={snapshotNhash}
-          ><code>{shortId(snapshotNhash)}</code></a>
+        <dt>Files</dt>
+        <dd class="files-cell">
+          <div class="muted">Loading…</div>
+          <div class="file-browser-slot"><span class="muted file-browser-status">Loading file list…</span></div>
         </dd>
       </div>
     {/if}
@@ -268,7 +291,9 @@
   dl {
     margin: 0;
     display: grid;
+    align-content: start;
     gap: 8px;
+    min-height: 222px;
     font-size: 13px;
   }
   dl > div {
@@ -324,6 +349,12 @@
   .files-cell {
     display: grid;
     gap: 8px;
+  }
+  .file-browser-slot {
+    min-height: 18px;
+  }
+  .file-browser-status {
+    font-size: 12px;
   }
   .file-browser summary {
     cursor: pointer;

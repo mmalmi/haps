@@ -37,12 +37,13 @@
 </script>
 
 <script lang="ts">
+  import { untrack } from 'svelte'
   import CopyButton from '@iris/svelte-ui/CopyButton.svelte'
   import ClaimCard from '../components/ClaimCard.svelte'
   import Comments from '../components/Comments.svelte'
   import Icon from '../components/Icon.svelte'
   import Identity from '../components/Identity.svelte'
-  import MarkdownContent from '../components/MarkdownContent.svelte'
+  import MarkdownContent, { isMarkdownSettled, preloadMarkdown } from '../components/MarkdownContent.svelte'
   import PackageTile from '../components/PackageTile.svelte'
   import Platforms from '../components/Platforms.svelte'
   import PublicLikeConfirmDialog from '../components/PublicLikeConfirmDialog.svelte'
@@ -60,19 +61,25 @@
   import { imgproxy } from '../lib/imgproxy.svelte'
   import { displayName, formatBytes, formatDate, plainSummary, shortId } from '../lib/names.svelte'
   import { countPointerClaims, selectReleasePointer, sortedPointers } from '../lib/release-install'
+  import { social } from '../lib/social.svelte'
   import { INDEXER, preferredApkUrl, type ZapAsset } from '../lib/zapstore'
   import { zapAppKey, zapstore } from '../lib/zapstore-list.svelte'
 
   const INITIAL_VERSIONS = 5
   const SHOT_HEIGHT = 280
+  const DIRECT_SETTLE_GRACE_MS = 450
 
   let { publisher, name }: { publisher: string; name: string } = $props()
 
+  const hadInitialData = untrack(() =>
+    Boolean(catalog.packages.get(packageKey(publisher, name)) || zapstore.byKey.get(zapAppKey(publisher, name))),
+  )
+  let settleExpired = $state(false)
   let selectedZapReleaseId = $state('')
   let selectedZapAssetId = $state('')
   let showFullNotes = $state(false)
   let showAllVersions = $state(false)
-  let shotsState = $state<'idle' | 'loading' | 'ready'>('idle')
+  let shotsForKey = $state('')
   let shots = $state.raw<ReadyShot[]>([])
   let lightboxIndex = $state<number | null>(null)
   let lightboxUrl = $state('')
@@ -80,8 +87,11 @@
   let confirmPublicLike = $state(false)
 
   $effect(() => {
+    void preloadMarkdown()
     void catalog.loadPackage(publisher, name)
     void catalog.loadNameCollisions(name)
+    void catalog.loadProfiles([publisher], { immediate: true })
+    void social.observeProfile(publisher)
     void zapstore.loadApp(publisher, name)
     packageLikes.observe([{ publisher, appId: name }])
     likeError = ''
@@ -180,7 +190,8 @@
     })
   })
   $effect(() => {
-    void catalog.loadProfiles([publisher, ...others.map((a) => a.author)])
+    const otherAuthors = others.map((a) => a.author)
+    if (otherAuthors.length) void catalog.loadProfiles(otherAuthors)
   })
 
   async function resolveAndDecodeShot(src: string, proxyKey: string): Promise<ShotResult> {
@@ -201,29 +212,40 @@
     return result
   }
 
+  const shotsKey = $derived(`${imgproxy.cacheKey}|${listingImages.join('|')}`)
+  const cachedShots = $derived.by(() => {
+    const urls = listingImages
+    const proxyKey = imgproxy.cacheKey
+    if (!urls.length) return [] as ReadyShot[]
+    if (!urls.every((u) => shotCache.has(`${proxyKey}|${u}`))) return null
+    return urls
+      .map((u) => shotCache.get(`${proxyKey}|${u}`))
+      .filter((r): r is ReadyShot => r?.status === 'ready')
+  })
+  const visibleShots = $derived(cachedShots ?? (shotsForKey === shotsKey ? shots : []))
+  const shotsLoading = $derived(listingImages.length > 0 && cachedShots === null && shotsForKey !== shotsKey)
+  const portraitShots = $derived(Boolean(zapApp && !announcement))
+
   $effect(() => {
     const urls = listingImages
     const proxyKey = imgproxy.cacheKey
+    const currentKey = shotsKey
     if (!urls.length) {
       shots = []
-      shotsState = 'ready'
+      shotsForKey = currentKey
       return
     }
-    // If every screenshot is already decoded in cache, render immediately with zero skeleton.
-    if (urls.every((u) => shotCache.has(`${proxyKey}|${u}`))) {
-      shots = urls
-        .map((u) => shotCache.get(`${proxyKey}|${u}`))
-        .filter((r): r is ReadyShot => r?.status === 'ready')
-      shotsState = 'ready'
+    if (cachedShots !== null) {
+      shots = cachedShots
+      shotsForKey = currentKey
       return
     }
     let cancelled = false
     shots = []
-    shotsState = 'loading'
     void Promise.all(urls.map((u) => resolveAndDecodeShot(u, proxyKey))).then((results) => {
       if (cancelled) return
       shots = results.filter((r): r is ReadyShot => r.status === 'ready')
-      shotsState = 'ready'
+      shotsForKey = currentKey
     })
     return () => {
       cancelled = true
@@ -232,11 +254,11 @@
 
   $effect(() => {
     const idx = lightboxIndex
-    if (idx === null || !shots[idx]) {
+    if (idx === null || !visibleShots[idx]) {
       lightboxUrl = ''
       return
     }
-    const shot = shots[idx]
+    const shot = visibleShots[idx]
     lightboxUrl = shot.url
     let cancelled = false
     void imgproxy.resolve(shot.src, { width: 1600, height: 1200, dpr: 2 }).then(async (hiUrl) => {
@@ -253,10 +275,10 @@
     if (lightboxIndex === null) return
     if (event.key === 'Escape') {
       lightboxIndex = null
-    } else if (event.key === 'ArrowRight' && shots.length > 1) {
-      lightboxIndex = (lightboxIndex + 1) % shots.length
-    } else if (event.key === 'ArrowLeft' && shots.length > 1) {
-      lightboxIndex = (lightboxIndex - 1 + shots.length) % shots.length
+    } else if (event.key === 'ArrowRight' && visibleShots.length > 1) {
+      lightboxIndex = (lightboxIndex + 1) % visibleShots.length
+    } else if (event.key === 'ArrowLeft' && visibleShots.length > 1) {
+      lightboxIndex = (lightboxIndex - 1 + visibleShots.length) % visibleShots.length
     }
   }
 
@@ -285,6 +307,25 @@
   )
   const allLoaded = $derived(hapsLoaded && zapStatus !== 'loading')
   const notFound = $derived(allLoaded && !announcement && !zapApp)
+
+  $effect(() => {
+    if (hadInitialData || (!announcement && !zapApp)) return
+    const timer = setTimeout(() => {
+      settleExpired = true
+    }, DIRECT_SETTLE_GRACE_MS)
+    return () => clearTimeout(timer)
+  })
+  const needsMarkdown = $derived(Boolean((longDescription && longDescription !== summaryText) || selectedZapRelease?.notes))
+  const markdownReady = $derived(!needsMarkdown || isMarkdownSettled())
+  const publisherProfileReady = $derived(
+    catalog.profiles.has(publisher) || catalog.profileStatus.get(publisher) === 'ready',
+  )
+  const hapsSettled = $derived(!announcement || hapsLoaded)
+  const showContent = $derived(
+    Boolean(announcement || zapApp) &&
+      (hadInitialData || (markdownReady && (settleExpired || (hapsSettled && publisherProfileReady)))),
+  )
+  const zapDetailsLoading = $derived(zapReleaseStatus === 'loading' || zapAssetStatus === 'loading')
   const signerLabel = $derived(
     announcement && zapApp
       ? 'Publisher & listing signer'
@@ -371,12 +412,15 @@
 <svelte:window onkeydown={onWindowKeydown} />
 
 <nav class="crumbs" aria-label="Breadcrumb">
-  <a href={routeHref('/')}>Apps</a><span>/</span>
-  <a href={publisherPath(publisher)}>{displayName(publisher)}</a><span>/</span>
-  <span aria-current="page">{displayTitle}</span>
+  <a href={routeHref('/')}>Apps</a>
+  {#if showContent || notFound}
+    <span>/</span>
+    <a href={publisherPath(publisher)}>{displayName(publisher)}</a><span>/</span>
+    <span aria-current="page">{displayTitle}</span>
+  {/if}
 </nav>
 
-{#if !announcement && !zapApp}
+{#if !showContent}
   <section class="state">
     {#if notFound}
       <h1>App not found</h1>
@@ -428,23 +472,25 @@
       </div>
       {#if summaryText}<p class="description">{summaryText}</p>{/if}
       {#if likeError}<p class="like-error" role="alert">{likeError}</p>{/if}
-      <div class="title-chips">
-        {#if zapApp && zapApp.name !== zapApp.id}<span class="chip mono">{zapApp.id}</span>{/if}
-        {#if zapApp?.license}<span class="chip positive">{zapApp.license}</span>{/if}
-        {#if zapApp && !announcement}<span class="chip">Android</span>{/if}
-      </div>
+      {#if zapApp && (zapApp.name !== zapApp.id || zapApp.license || !announcement)}
+        <div class="title-chips">
+          {#if zapApp.name !== zapApp.id}<span class="chip mono">{zapApp.id}</span>{/if}
+          {#if zapApp.license}<span class="chip positive">{zapApp.license}</span>{/if}
+          {#if !announcement}<span class="chip">Android</span>{/if}
+        </div>
+      {/if}
     </div>
   </header>
 
-  {#if shotsState === 'loading' && listingImages.length}
+  {#if shotsLoading}
     <section class="shots" aria-label="Loading screenshots">
       {#each listingImages.slice(0, 4) as placeholder (placeholder)}
-        <div class="shot-skeleton" aria-hidden="true"></div>
+        <div class="shot-skeleton" class:portrait={portraitShots} aria-hidden="true"></div>
       {/each}
     </section>
-  {:else if shots.length}
+  {:else if visibleShots.length}
     <section class="shots shots-ready" aria-label="Screenshots">
-      {#each shots as shot, i (shot.src)}
+      {#each visibleShots as shot, i (shot.src)}
         <button
           type="button"
           class="shot-btn"
@@ -552,7 +598,7 @@
     <section class="block">
       <div class="release-card">
         <div class="release-card-head">
-          <div>
+          <div class="release-card-title">
             <p class="section-label">Android release</p>
             {#if selectedZapRelease}
               <div class="release-meta">
@@ -578,8 +624,10 @@
             >
               <Icon name="download" size={15} />Download APK{#if primaryAsset?.size} · {formatBytes(primaryAsset.size)}{/if}
             </a>
-          {:else if zapAssetStatus === 'loading'}
-            <span class="muted small" role="status">Preparing download…</span>
+          {:else if zapDetailsLoading}
+            <button type="button" class="secondary" disabled aria-busy="true">
+              <Icon name="download" size={15} />Preparing download…
+            </button>
           {/if}
         </div>
 
@@ -622,15 +670,15 @@
               </button>
             {/if}
           {/if}
+        {:else if zapReleaseStatus === 'loading'}
+          <p class="muted small">Checking release signer…</p>
         {/if}
       </div>
 
-      {#if selectedZapRelease}
+      {#if selectedZapRelease || zapReleaseStatus === 'loading'}
         <div class="details-card">
           <p class="section-label">Details</p>
-          {#if zapAssetStatus === 'loading'}
-            <p class="muted small" role="status">Reading signed APK details…</p>
-          {:else if zapAssetStatus === 'error'}
+          {#if selectedZapRelease && zapAssetStatus === 'error'}
             <p class="muted small">
               APK details unavailable.
               <button class="secondary small-btn" onclick={() => void zapstore.loadAssets(selectedZapRelease, true)}>Retry</button>
@@ -646,15 +694,23 @@
               </div>
               {#if primaryAsset?.size}
                 <div><dt>Size</dt><dd>{formatBytes(primaryAsset.size)}</dd></div>
+              {:else if zapDetailsLoading}
+                <div><dt>Size</dt><dd class="muted">–</dd></div>
               {/if}
               {#if primaryAsset?.minPlatform}
                 <div><dt>Requires</dt><dd>Android {primaryAsset.minPlatform}+</dd></div>
+              {:else if zapDetailsLoading}
+                <div><dt>Requires</dt><dd class="muted">–</dd></div>
               {/if}
               {#if primaryAsset?.versionCode}
                 <div><dt>Version code</dt><dd class="mono">{primaryAsset.versionCode}</dd></div>
+              {:else if zapDetailsLoading}
+                <div><dt>Version code</dt><dd class="muted">–</dd></div>
               {/if}
               {#if primaryAsset?.platforms.length}
                 <div><dt>Platforms</dt><dd><Platforms targets={primaryAsset.platforms} /></dd></div>
+              {:else if zapDetailsLoading}
+                <div><dt>Platforms</dt><dd class="muted">–</dd></div>
               {/if}
               {#if zapApp.license}
                 <div><dt>License</dt><dd>{zapApp.license}</dd></div>
@@ -707,19 +763,22 @@
                     </dd>
                   </div>
                 {/if}
+              {:else if zapDetailsLoading}
+                <div><dt>APK SHA-256</dt><dd class="muted">Loading…</dd></div>
+                <div><dt>Signing certificate</dt><dd class="muted">Loading…</dd></div>
               {/if}
             </dl>
-            {#if zapAssets.length < selectedZapRelease.assets.length}
+            {#if selectedZapRelease && !zapDetailsLoading && zapAssets.length < selectedZapRelease.assets.length}
               <p class="muted small">Some referenced files have no verified Android metadata available.</p>
             {/if}
           {/if}
         </div>
 
-        {#if primaryAsset}
-          {@const claims = [...(catalog.claims.get(primaryAsset.event.id)?.values() ?? [])]}
+        {#if primaryAsset || zapDetailsLoading}
+          {@const claims = primaryAsset ? [...(catalog.claims.get(primaryAsset.event.id)?.values() ?? [])] : []}
           <div class="apk-evidence">
             <p class="section-label">Haps evidence for this APK</p>
-            {#if catalog.claimStatus.get(primaryAsset.event.id) !== 'ready'}
+            {#if !primaryAsset || catalog.claimStatus.get(primaryAsset.event.id) !== 'ready'}
               <p class="muted small">Checking signed statements…</p>
             {:else if claims.length}
               <div class="claims">
@@ -753,8 +812,8 @@
   onConfirm={confirmAndLikeApp}
 />
 
-{#if lightboxIndex !== null && shots[lightboxIndex] && lightboxUrl}
-  {@const shot = shots[lightboxIndex]}
+{#if lightboxIndex !== null && visibleShots[lightboxIndex] && lightboxUrl}
+  {@const shot = visibleShots[lightboxIndex]}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <div class="lightbox" role="dialog" aria-modal="true" tabindex="-1" aria-label={`${displayTitle} screenshot preview`} onclick={() => (lightboxIndex = null)}>
@@ -775,8 +834,10 @@
 <style>
   .crumbs {
     display: flex;
+    align-items: center;
     flex-wrap: wrap;
     gap: 6px;
+    min-height: 44px;
     font-size: 13px;
     color: var(--text-muted);
     padding: 8px 0 20px;
@@ -821,7 +882,9 @@
     flex: 0 0 auto;
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 6px;
+    min-width: 96px;
     padding: 7px 12px;
     font-size: 13px;
     text-decoration: none;
@@ -851,9 +914,12 @@
   }
   .shots {
     display: flex;
+    align-items: flex-start;
     gap: 12px;
     overflow-x: auto;
-    padding: 4px 0 18px;
+    overflow-y: hidden;
+    padding: 4px 0 0;
+    height: 302px;
     max-width: 820px;
     scroll-snap-type: x proximity;
   }
@@ -870,11 +936,14 @@
   }
   .shot-skeleton {
     height: 280px;
-    width: 158px;
+    width: min(448px, 100%);
     border-radius: 12px;
     border: 1px solid var(--line);
     background: var(--surface);
     flex: 0 0 auto;
+  }
+  .shot-skeleton.portrait {
+    width: 158px;
   }
   .shot-btn {
     padding: 0;
@@ -1035,6 +1104,9 @@
     justify-content: space-between;
     gap: 16px;
     flex-wrap: wrap;
+  }
+  .release-card-title {
+    min-height: 50px;
   }
   .release-meta {
     display: flex;

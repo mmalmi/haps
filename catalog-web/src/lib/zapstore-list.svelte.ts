@@ -95,8 +95,13 @@ export class ZapstoreListing {
           ? existing
           : latestApps(appEvents).find((a) => a.id === id && a.event.pubkey === signer)
       if (current) {
+        const parsedReleases = latestByAddress(releaseEvents.map((e) => parseRelease(e, current)))
+        const defaultRelease = parsedReleases.find((r) => r.channel === 'main') ?? parsedReleases[0]
+        if (defaultRelease) {
+          await this.loadAssets(defaultRelease, force)
+        }
         this.rememberApps([current])
-        this.releases.set(key, latestByAddress(releaseEvents.map((e) => parseRelease(e, current))))
+        this.releases.set(key, parsedReleases)
       } else {
         if (force) this.byKey.delete(key)
         this.releases.set(key, [])

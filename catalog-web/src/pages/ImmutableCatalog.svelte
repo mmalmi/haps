@@ -402,6 +402,7 @@
     align-items: center;
     gap: 10px;
     flex-wrap: wrap;
+    min-height: 34px;
     margin-top: 14px;
   }
   .small-btn {

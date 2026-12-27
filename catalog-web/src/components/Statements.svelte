@@ -64,8 +64,8 @@
   const muterRemaining = $derived(Math.max(0, rel.friendMuters.length - muterSample.length))
 
   const hasKnownFollowers = $derived((rel.followersCount ?? 0) > 0)
-  const followingLabel = $derived(rel.followingCount !== null ? rel.followingCount.toLocaleString() : '—')
-  const followersLabel = $derived(rel.followersCount !== null ? rel.followersCount.toLocaleString() : ready ? '0' : '—')
+  const followingLabel = $derived(rel.followingCount !== null ? rel.followingCount.toLocaleString() : '–')
+  const followersLabel = $derived(rel.followersCount !== null ? rel.followersCount.toLocaleString() : ready ? '0' : '–')
 
   function openModal(kind: ConnectionKind) {
     void social.observeProfile(pubkey)
@@ -197,6 +197,8 @@
         </button>
       {/if}
     </div>
+  {:else}
+    <div class="follow-row follow-row-placeholder" aria-hidden="true"></div>
   {/if}
 
   {#if rel.overmuted && muterSample.length > 0 && !rel.muted}
@@ -235,6 +237,7 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 6px 16px;
+    min-height: 22px;
     font-size: 13.5px;
     line-height: 1.4;
   }
@@ -257,6 +260,8 @@
     color: var(--text);
   }
   .stat-num {
+    display: inline-block;
+    min-width: 1ch;
     font-weight: 660;
     color: var(--text);
     font-variant-numeric: tabular-nums;
@@ -277,10 +282,14 @@
     align-items: center;
     flex-wrap: wrap;
     gap: 6px 8px;
+    min-height: 22px;
     font-size: 13px;
     line-height: 1.45;
     color: var(--text-muted);
     min-width: 0;
+  }
+  .follow-row-placeholder {
+    visibility: hidden;
   }
   .follow-row.danger {
     color: var(--danger-text);
@@ -290,6 +299,22 @@
   }
   .follow-row :global(.row-avatars) {
     flex: 0 0 auto;
+    height: 22px;
+  }
+  .follow-row :global(.row-avatars .iris-avatar-group-item) {
+    width: 22px;
+    height: 22px;
+  }
+  .follow-row :global(.row-avatars .iris-avatar-group-item a) {
+    display: block;
+    width: 22px;
+    height: 22px;
+    line-height: 0;
+    border-radius: 999px;
+    background: var(--surface-raised);
+  }
+  .follow-row :global(.row-avatars .iris-minidenticon) {
+    display: block;
   }
   .row-text {
     min-width: 0;

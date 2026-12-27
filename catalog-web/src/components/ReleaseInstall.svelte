@@ -282,12 +282,14 @@
     display: grid;
     justify-items: start;
     gap: 8px;
+    min-height: 40px;
   }
   .direct-download {
     display: flex;
     align-items: center;
     gap: 10px 14px;
     flex-wrap: wrap;
+    min-height: 40px;
   }
   .cli-block {
     display: grid;
@@ -335,5 +337,13 @@
     margin: 0;
     font-size: 13px;
     color: var(--danger-text);
+  }
+  @media (max-width: 640px) {
+    .direct-download {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 8px;
+      min-height: 67px;
+    }
   }
 </style>

@@ -71,6 +71,7 @@ class Catalog {
   claims = new SvelteMap<string, Map<string, Claim>>()
   claimStatus = new SvelteMap<string, 'loading' | 'ready'>()
   profiles = new SvelteMap<string, Profile>()
+  profileStatus = new SvelteMap<string, 'loading' | 'ready'>()
   indexStatus = $state<'idle' | 'loading' | 'ready'>('idle')
   packageStatus = new SvelteMap<string, 'loading' | 'ready'>()
   rejected = $state(0)
@@ -247,13 +248,20 @@ class Catalog {
     }
   }
 
-  loadProfiles(pubkeys: Iterable<string>) {
+  loadProfiles(pubkeys: Iterable<string>, options: { immediate?: boolean } = {}) {
     let added = false
     for (const key of pubkeys) {
       if (!/^[0-9a-f]{64}$/.test(key) || this.profileRequests.has(key)) continue
       this.profileRequests.add(key)
+      this.profileStatus.set(key, 'loading')
       this.pendingProfiles.add(key)
       added = true
+    }
+    if (options.immediate && this.pendingProfiles.size > 0) {
+      clearTimeout(this.profileTimer)
+      this.profileTimer = undefined
+      void this.flushProfiles()
+      return
     }
     if (!added || this.profileTimer !== undefined) return
     this.profileTimer = setTimeout(() => {
@@ -269,39 +277,43 @@ class Catalog {
     const chunks: string[][] = []
     for (let i = 0; i < wanted.length; i += 100) chunks.push(wanted.slice(i, i + 100))
     await Promise.all(
-      chunks.map((authors) =>
-        lookup([{ kinds: [0], authors }], {
-          timeoutMs: 5000,
-          settle: { sources: 3, graceMs: 350 },
-          onEvent: (event) => {
-            if (event.kind !== 0) return
-            try {
-              verifySigned(event)
-            } catch {
-              return
-            }
-            const old = this.profiles.get(event.pubkey)
-            if (old && old.created_at >= event.created_at) return
-            try {
-              const content = JSON.parse(event.content)
-              if (!content || typeof content !== 'object') return
-              const text = (value: unknown, max: number) =>
-                typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : undefined
-              const picture = text(content.picture, 2048)
-              this.profiles.set(event.pubkey, {
-                name: text(content.name, 100),
-                display_name: text(content.display_name ?? content.displayName, 100),
-                picture: picture && /^https:\/\//.test(picture) ? picture : undefined,
-                nip05: text(content.nip05, 200),
-                about: text(content.about, 500),
-                created_at: event.created_at,
-              })
-            } catch {
-              // Ignore malformed profiles.
-            }
-          },
-        }),
-      ),
+      chunks.map(async (authors) => {
+        try {
+          await lookup([{ kinds: [0], authors }], {
+            timeoutMs: 5000,
+            settle: { sources: 3, graceMs: 350 },
+            onEvent: (event) => {
+              if (event.kind !== 0) return
+              try {
+                verifySigned(event)
+              } catch {
+                return
+              }
+              const old = this.profiles.get(event.pubkey)
+              if (old && old.created_at >= event.created_at) return
+              try {
+                const content = JSON.parse(event.content)
+                if (!content || typeof content !== 'object') return
+                const text = (value: unknown, max: number) =>
+                  typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : undefined
+                const picture = text(content.picture, 2048)
+                this.profiles.set(event.pubkey, {
+                  name: text(content.name, 100),
+                  display_name: text(content.display_name ?? content.displayName, 100),
+                  picture: picture && /^https:\/\//.test(picture) ? picture : undefined,
+                  nip05: text(content.nip05, 200),
+                  about: text(content.about, 500),
+                  created_at: event.created_at,
+                })
+              } catch {
+                // Ignore malformed profiles.
+              }
+            },
+          })
+        } finally {
+          for (const key of authors) this.profileStatus.set(key, 'ready')
+        }
+      }),
     )
   }
 }

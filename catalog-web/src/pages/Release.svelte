@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte'
   import ClaimCard from '../components/ClaimCard.svelte'
   import Comments from '../components/Comments.svelte'
   import Icon from '../components/Icon.svelte'
@@ -19,16 +20,35 @@
   import { routeHref, router } from '../lib/router.svelte'
   import { social } from '../lib/social.svelte'
 
+  const DIRECT_SETTLE_GRACE_MS = 450
   let { publisher, name, version }: { publisher: string; name: string; version: string } = $props()
+
+  const hadInitialData = untrack(() => Boolean(catalog.packages.get(packageKey(publisher, name))))
+  let settleExpired = $state(false)
 
   $effect(() => {
     void catalog.loadPackage(publisher, name)
+    void catalog.loadProfiles([publisher], { immediate: true })
+    void social.observeProfile(publisher)
   })
   const announcement = $derived(catalog.packages.get(packageKey(publisher, name)))
   const listing = $derived(announcement && nativeListingMetadata(announcement.event.tags))
   const rawSummary = $derived(listing?.summary ?? announcement?.head.description)
   const summary = $derived(rawSummary ? plainSummary(rawSummary, 360) : undefined)
   const loaded = $derived(catalog.packageStatus.get(packageKey(publisher, name)) === 'ready')
+  const publisherProfileReady = $derived(
+    catalog.profiles.has(publisher) || catalog.profileStatus.get(publisher) === 'ready',
+  )
+  $effect(() => {
+    if (hadInitialData || !announcement) return
+    const timer = setTimeout(() => {
+      settleExpired = true
+    }, DIRECT_SETTLE_GRACE_MS)
+    return () => clearTimeout(timer)
+  })
+  const showContent = $derived(
+    Boolean(announcement) && (hadInitialData || settleExpired || (loaded && publisherProfileReady)),
+  )
   const group = $derived(announcement && versionGroups(announcement).find((g) => g.version.raw === version))
   const latest = $derived(announcement && latestGroup(announcement))
   const pointers = $derived(group ? sortedPointers(group.pointers) : [])
@@ -91,22 +111,25 @@
 </svelte:head>
 
 <nav class="crumbs" aria-label="Breadcrumb">
-  <a href={routeHref('/')}>Apps</a><span>/</span>
-  <a href={publisherPath(publisher)}>{displayName(publisher)}</a><span>/</span>
-  <a href={packagePath(publisher, name)}>{name}</a><span>/</span>
-  <span aria-current="page">{version}</span>
+  <a href={routeHref('/')}>Apps</a>
+  {#if showContent || loaded}
+    <span>/</span>
+    <a href={publisherPath(publisher)}>{displayName(publisher)}</a><span>/</span>
+    <a href={packagePath(publisher, name)}>{name}</a><span>/</span>
+    <span aria-current="page">{version}</span>
+  {/if}
 </nav>
 
-{#if !announcement}
+{#if !showContent}
   <section class="state">
-    {#if loaded}
+    {#if loaded && !announcement}
       <h1>Package not found</h1>
       <p class="muted">No signed package head for <code>{name}</code> by this publisher was found on Nostr.</p>
     {:else}
       <p class="muted">Reading the publisher's signed package head…</p>
     {/if}
   </section>
-{:else if !group}
+{:else if !announcement || !group}
   <section class="state">
     <h1>{name} {version}</h1>
     <p class="muted">The current package head does not list this version.</p>
@@ -193,8 +216,10 @@
 <style>
   .crumbs {
     display: flex;
+    align-items: center;
     flex-wrap: wrap;
     gap: 6px;
+    min-height: 44px;
     font-size: 13px;
     color: var(--text-muted);
     padding: 8px 0 20px;
@@ -276,7 +301,9 @@
     font-size: 14px;
   }
   @media (max-width: 560px) {
-    .title :global(.tile) {
+    .title :global(.tile),
+    .title :global(.logo),
+    .title :global(.logo-wrap) {
       width: 48px !important;
       height: 48px !important;
       font-size: 22px !important;

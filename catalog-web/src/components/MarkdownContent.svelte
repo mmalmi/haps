@@ -1,43 +1,51 @@
 <script module lang="ts">
   import type MarkdownBodyComponent from './MarkdownBody.svelte'
 
-  let cached: typeof MarkdownBodyComponent | null = null
-  let pending: Promise<typeof MarkdownBodyComponent> | null = null
+  let cached = $state.raw<typeof MarkdownBodyComponent | null>(null)
+  let settled = $state(false)
+  let pending: Promise<typeof MarkdownBodyComponent | null> | null = null
 
-  function loadRenderer(): Promise<typeof MarkdownBodyComponent> {
-    if (cached) return Promise.resolve(cached)
+  function loadRenderer(): Promise<typeof MarkdownBodyComponent | null> {
+    if (cached) {
+      settled = true
+      return Promise.resolve(cached)
+    }
     pending ??= import('./MarkdownBody.svelte')
       .then((mod) => {
         cached = mod.default
+        settled = true
         return mod.default
+      })
+      .catch(() => {
+        settled = true
+        return null
       })
       .finally(() => {
         pending = null
       })
     return pending
   }
+
+  export function preloadMarkdown(): Promise<void> {
+    return loadRenderer().then(() => {})
+  }
+
+  export function isMarkdownSettled(): boolean {
+    return settled
+  }
 </script>
 
 <script lang="ts">
   let { text, compact = false }: { text: string; compact?: boolean } = $props()
 
-  let Renderer = $state<typeof MarkdownBodyComponent | null>(cached)
-
   $effect(() => {
-    if (Renderer || !text.trim()) return
-    let cancelled = false
+    if (cached || !text.trim()) return
     void loadRenderer()
-      .then((component) => {
-        if (!cancelled) Renderer = component
-      })
-      .catch(() => {})
-    return () => {
-      cancelled = true
-    }
   })
 </script>
 
-{#if Renderer}
+{#if cached}
+  {@const Renderer = cached}
   <Renderer {text} {compact} />
 {:else}
   <p class="md-fallback" class:compact>{text}</p>

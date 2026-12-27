@@ -477,6 +477,22 @@
   }
   .hc-friends {
     flex: 0 0 auto;
+    height: 20px;
+  }
+  .hc-friends :global(.iris-avatar-group-item) {
+    width: 20px;
+    height: 20px;
+  }
+  .hc-friends :global(.iris-avatar-group-item a) {
+    display: block;
+    width: 20px;
+    height: 20px;
+    line-height: 0;
+    border-radius: 999px;
+    background: var(--surface-raised);
+  }
+  .hc-friends :global(.iris-minidenticon) {
+    display: block;
   }
   .hc-actions {
     padding-top: 4px;

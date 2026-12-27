@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Component } from 'svelte'
   import Header from './components/Header.svelte'
+  import { isMarkdownSettled, preloadMarkdown } from './components/MarkdownContent.svelte'
   import Home from './pages/Home.svelte'
   import Publisher from './pages/Publisher.svelte'
   import Package from './pages/Package.svelte'
@@ -27,9 +28,20 @@
             ? !SettingsPage && (() => import('./pages/Settings.svelte').then((m) => { SettingsPage = m.default }))
             : page === 'profiles'
               ? !ProfilesPage && (() => import('./pages/Profiles.svelte').then((m) => { ProfilesPage = m.default }))
-              : page === 'nhash'
-                ? !ImmutableCatalogPage && (() => import('./pages/ImmutableCatalog.svelte').then((m) => { ImmutableCatalogPage = m.default }))
-                : false
+              : page === 'package'
+                ? !isMarkdownSettled() && (() => preloadMarkdown())
+                : page === 'nhash'
+                  ? (!ImmutableCatalogPage || !isMarkdownSettled()) &&
+                    (() =>
+                      Promise.all([
+                        ImmutableCatalogPage
+                          ? Promise.resolve()
+                          : import('./pages/ImmutableCatalog.svelte').then((m) => {
+                              ImmutableCatalogPage = m.default
+                            }),
+                        preloadMarkdown(),
+                      ]).then(() => {}))
+                  : false
     if (!load) return
     let promise = pending.get(page)
     if (!promise) {
@@ -93,8 +105,15 @@
 
 <style>
   main {
-    min-height: calc(100vh - 220px);
+    min-height: calc(100vh - 84px);
+    min-height: calc(100dvh - 84px);
     padding-bottom: 64px;
+  }
+  @media (max-width: 820px) {
+    main {
+      min-height: calc(100vh - 68px);
+      min-height: calc(100dvh - 68px);
+    }
   }
   .footer {
     display: flex;
