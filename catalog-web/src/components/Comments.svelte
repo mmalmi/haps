@@ -426,15 +426,14 @@
 </script>
 
 {#snippet likeControl(comment: ParsedComment)}
-  {@const info = likeMap.get(comment.id)}
-  {@const count = info?.count ?? 0}
-  {@const liked = Boolean(info?.likedByViewer)}
-  {@const isLiking = likingIds.has(comment.id)}
+  {const info = $derived(likeMap.get(comment.id))}
+  {const count = $derived(info?.count ?? 0)}
+  {const liked = $derived(Boolean(info?.likedByViewer))}
+  {const isLiking = $derived(likingIds.has(comment.id))}
   {#if accounts.active}
     <button
       type="button"
-      class="ghost tiny like-btn"
-      class:liked
+      class={['ghost tiny like-btn', { liked }]}
       aria-pressed={liked}
       aria-label={liked
         ? `Unlike comment${count ? ` (${count})` : ''}`
@@ -474,8 +473,7 @@
       <div class="sort-tabs" role="group" aria-label="Sort comments">
         <button
           type="button"
-          class="sort-btn"
-          class:active={sort === 'top'}
+          class={['sort-btn', { active: sort === 'top' }]}
           aria-pressed={sort === 'top'}
           onclick={() => (sort = 'top')}
         >
@@ -483,8 +481,7 @@
         </button>
         <button
           type="button"
-          class="sort-btn"
-          class:active={sort === 'new'}
+          class={['sort-btn', { active: sort === 'new' }]}
           aria-pressed={sort === 'new'}
           onclick={() => (sort = 'new')}
         >
@@ -534,8 +531,8 @@
   {:else}
     <ul class="thread-list">
       {#each threads as thread (thread.comment.id)}
-        {@const c = thread.comment}
-        {@const badge = authorBadge(c.pubkey)}
+        {const c = $derived(thread.comment)}
+        {const badge = $derived(authorBadge(c.pubkey))}
         <li class="comment-card" data-comment-id={c.id}>
           <div class="comment-meta">
             <Identity pubkey={c.pubkey} size={26} />
@@ -600,7 +597,7 @@
           {#if thread.replies.length}
             <ul class="replies">
               {#each thread.replies as reply (reply.id)}
-                {@const rBadge = authorBadge(reply.pubkey)}
+                {const rBadge = $derived(authorBadge(reply.pubkey))}
                 <li class="reply-item" data-comment-id={reply.id}>
                   <div class="comment-meta">
                     <Identity pubkey={reply.pubkey} size={22} />

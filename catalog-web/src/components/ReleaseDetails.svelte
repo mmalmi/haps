@@ -175,10 +175,10 @@
       </div>
     {/if}
     {#if releaseState.status === 'verified'}
-      {@const pkg = releaseState.release.package}
+      {const pkg = $derived(releaseState.release.package)}
       <div><dt>Signed</dt><dd>{formatDate(releaseState.release.event.created_at)}</dd></div>
       {#if pkg.source}
-        {@const source = sourceLinks(pkg.source)}
+        {const source = $derived(sourceLinks(pkg.source))}
         <div>
           <dt>Source</dt>
           <dd>

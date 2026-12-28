@@ -97,7 +97,7 @@
       </span>
     </label>
 
-    <label class="toggle" class:dim={!enabled}>
+    <label class={['toggle', { dim: !enabled }]}>
       <input type="checkbox" checked={fallbackToOriginal} disabled={!enabled} onchange={toggleFallback} />
       <span>
         <strong>Load original image if proxy fails</strong>

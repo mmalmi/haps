@@ -106,7 +106,7 @@
         {#if items.length}
           {#if choiceHint}<p>{choiceHint}</p>{/if}
           {#each platforms as os}
-            {@const editions = items.filter((item) => item.platform === os)}
+            {const editions = $derived(items.filter((item) => item.platform === os))}
             {#if editions.length && (!choicePlatform || choicePlatform === os)}
               <h3>{title(os)}</h3>
               <div class="editions">

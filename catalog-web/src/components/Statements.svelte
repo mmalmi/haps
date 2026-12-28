@@ -73,7 +73,7 @@
   }
 </script>
 
-<div class="social-summary" class:compact={!showStats} data-testid="social-summary">
+<div class={['social-summary', { compact: !showStats }]} data-testid="social-summary">
   {#if showStats}
     <div class="stats-row" data-testid="social-stats">
       <button
@@ -105,8 +105,7 @@
 
   {#if presentation.kind !== 'loading'}
     <div
-      class="follow-row"
-      class:danger={presentation.kind === 'muted' || presentation.kind === 'overmuted'}
+      class={['follow-row', { danger: presentation.kind === 'muted' || presentation.kind === 'overmuted' }]}
       data-testid="followed-by-row"
     >
       {#if showBadge}

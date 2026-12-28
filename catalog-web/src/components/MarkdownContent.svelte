@@ -45,10 +45,10 @@
 </script>
 
 {#if cached}
-  {@const Renderer = cached}
+  {const Renderer = $derived(cached)}
   <Renderer {text} {compact} />
 {:else}
-  <p class="md-fallback" class:compact>{text}</p>
+  <p class={['md-fallback', { compact }]}>{text}</p>
 {/if}
 
 <style>

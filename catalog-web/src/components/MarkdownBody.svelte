@@ -13,7 +13,7 @@
   })
 </script>
 
-<div class="md-content" class:compact>
+<div class={['md-content', { compact }]}>
   <MarkdownNodes {nodes} />
 </div>
 

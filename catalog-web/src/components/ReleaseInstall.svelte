@@ -129,7 +129,7 @@
 {#if !singleGame}
   <div class="tabs" role="tablist" aria-labelledby={ariaLabelledBy} aria-label={ariaLabelledBy ? undefined : 'Platforms'}>
     {#each pointers as pointer (pointer.id)}
-      {@const count = counts?.get(pointer.id)}
+      {const count = $derived(counts?.get(pointer.id))}
       <button
         type="button"
         role="tab"

@@ -179,8 +179,8 @@
         {:else}
           <ul class="list" data-testid="people-modal-list">
             {#each visiblePubkeys as person (person)}
-              {@const rel = social.relationship(person)}
-              {@const profile = catalog.profiles.get(person) ?? null}
+              {const rel = $derived(social.relationship(person))}
+              {const profile = $derived(catalog.profiles.get(person) ?? null)}
               <li class="row-item">
                 <!-- svelte-ignore a11y_click_events_have_key_events -->
                 <!-- svelte-ignore a11y_no_static_element_interactions -->

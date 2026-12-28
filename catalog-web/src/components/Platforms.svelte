@@ -6,7 +6,7 @@
   const sorted = $derived([...new Set(targets)].sort(comparePlatforms))
 </script>
 
-<span class="platforms" class:compact>
+<span class={['platforms', { compact }]}>
   {#each sorted as target (target)}
     <span class="platform" title={target}>
       <Icon name={PLATFORM_ICON[osFamily(target)]} size={13} />

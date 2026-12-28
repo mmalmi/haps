@@ -144,8 +144,7 @@
   onfocusout={onFocusOut}
 >
   <div
-    class="viewport"
-    class:dragging
+    class={['viewport', { dragging }]}
     id="store-screenshots"
     bind:this={viewport}
     role="group"
@@ -156,7 +155,7 @@
     onpointercancel={(event) => finishDrag(event, true)}
     onlostpointercapture={(event) => finishDrag(event, true)}
   >
-    <div class="slides" class:dragging style:transform={`translateX(calc(${-active * 100}% + ${dragOffset}px))`}>
+    <div class={['slides', { dragging }]} style:transform={`translateX(calc(${-active * 100}% + ${dragOffset}px))`}>
       {#each screenshots as shot, index (shot.file)}
         <div
           class="slide"

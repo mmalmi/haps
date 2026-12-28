@@ -441,8 +441,7 @@
         {#if accounts.active}
           <button
             type="button"
-            class="secondary like-app-btn"
-            class:liked={likedByMe}
+            class={['secondary like-app-btn', { liked: likedByMe }]}
             aria-pressed={likedByMe}
             aria-label={likedByMe
               ? `Unlike ${displayTitle}${likeCount ? ` (${likeCount})` : ''}`
@@ -485,7 +484,7 @@
   {#if shotsLoading}
     <section class="shots" aria-label="Loading screenshots">
       {#each listingImages.slice(0, 4) as placeholder (placeholder)}
-        <div class="shot-skeleton" class:portrait={portraitShots} aria-hidden="true"></div>
+        <div class={['shot-skeleton', { portrait: portraitShots }]} aria-hidden="true"></div>
       {/each}
     </section>
   {:else if visibleShots.length}
@@ -572,9 +571,9 @@
 
     <section class="block">
       <p class="section-label">Versions {#if groups.length > 1}<span class="muted">({groups.length})</span>{/if}</p>
-      <ul class="versions" class:scrollable={showAllVersions && groups.length > INITIAL_VERSIONS}>
+      <ul class={['versions', { scrollable: showAllVersions && groups.length > INITIAL_VERSIONS }]}>
         {#each visibleGroups as group (group.version.raw)}
-          {@const t = tally(group.pointers.map((p) => p.id))}
+          {const t = $derived(tally(group.pointers.map((p) => p.id)))}
           <li>
             <a class="version mono" href={releasePath(publisher, name, group.version)}>{group.version.raw}</a>
             {#if !isStable(group.version)}<span class="chip accent">Pre-release</span>{/if}
@@ -661,7 +660,7 @@
             Release signed by {selectedZapRelease.event.pubkey === INDEXER ? 'a catalog indexer' : 'the listing signer'}.
           </p>
           {#if selectedZapRelease.notes}
-            <div class="notes" class:clamped={!showFullNotes && isLongNotes}>
+            <div class={['notes', { clamped: !showFullNotes && isLongNotes }]}>
               <MarkdownContent text={selectedZapRelease.notes} compact />
             </div>
             {#if isLongNotes}
@@ -775,7 +774,7 @@
         </div>
 
         {#if primaryAsset || zapDetailsLoading}
-          {@const claims = primaryAsset ? [...(catalog.claims.get(primaryAsset.event.id)?.values() ?? [])] : []}
+          {const claims = $derived(primaryAsset ? [...(catalog.claims.get(primaryAsset.event.id)?.values() ?? [])] : [])}
           <div class="apk-evidence">
             <p class="section-label">Haps evidence for this APK</p>
             {#if !primaryAsset || catalog.claimStatus.get(primaryAsset.event.id) !== 'ready'}
@@ -813,7 +812,7 @@
 />
 
 {#if lightboxIndex !== null && visibleShots[lightboxIndex] && lightboxUrl}
-  {@const shot = visibleShots[lightboxIndex]}
+  {const shot = $derived(visibleShots[lightboxIndex])}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <div class="lightbox" role="dialog" aria-modal="true" tabindex="-1" aria-label={`${displayTitle} screenshot preview`} onclick={() => (lightboxIndex = null)}>

@@ -90,8 +90,8 @@
   {#if sorted.length}
     <ul class="list">
       {#each sorted as account (account.pubkey)}
-        {@const active = account.pubkey === accounts.active}
-        <li class="row" class:active data-testid="account-item">
+        {const active = $derived(account.pubkey === accounts.active)}
+        <li class={['row', { active }]} data-testid="account-item">
           <button class="pick" onclick={() => switchTo(account)} aria-current={active ? 'true' : undefined}>
             <Avatar pubkey={account.pubkey} profile={catalog.profiles.get(account.pubkey) ?? null} size={40} imgProxy={imgproxy.settings} />
             <span class="who">

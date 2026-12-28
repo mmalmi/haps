@@ -189,7 +189,7 @@
   <span class="identity-name">{name}</span>
 {/snippet}
 
-<div class="identity-row" class:with-actions={actions}>
+<div class={['identity-row', { 'with-actions': Boolean(actions) }]}>
   {#if link}
     <a
       bind:this={trigger}
@@ -233,8 +233,7 @@
 
 {#if open && canHover}
   <div
-    class="hover-card"
-    class:above={cardPos.above}
+    class={['hover-card', { above: cardPos.above }]}
     role="dialog"
     aria-label={`${name} profile preview`}
     tabindex="-1"

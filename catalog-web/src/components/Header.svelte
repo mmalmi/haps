@@ -30,7 +30,7 @@
   <nav aria-label="Main">
     <a class="get" href={routeHref('/faq')}>FAQ</a>
     <a class="get" href={INSTALL_PATH}>CLI</a>
-    <a class="icon-link" class:active={onSettings} href={routeHref('/settings')} title="Settings" aria-label="Settings">
+    <a class={['icon-link', { active: onSettings }]} href={routeHref('/settings')} title="Settings" aria-label="Settings">
       <Icon name="settings" size={18} />
     </a>
     {#if accounts.active}
