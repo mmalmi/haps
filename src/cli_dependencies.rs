@@ -89,11 +89,31 @@ pub(super) async fn install(
         ),
         ..options
     };
+    let mut refreshed = true;
     if ordered.len() > 1 {
-        refresh_feedback(home, config, trust, &ordered).await?;
+        let mut to_refresh = ordered.clone();
+        for release in &ordered {
+            if let Some(receipt) = receipts.get(&release.identity())
+                && let Ok(current) = haps::model::Release::verify(receipt.current.clone())
+                && !to_refresh.iter().any(|r| r.event.id == current.event.id)
+            {
+                to_refresh.push(current);
+            }
+        }
+        refreshed = refresh_feedback(home, config, trust, &to_refresh).await?;
     }
     // Dependency discovery can bring in new warnings about the root as well.
-    if options.allow_unaudited {
+    let inherits = |trust: &Trust, release: &haps::model::Release, minimum: usize| {
+        refreshed
+            && options.inherit_unaudited
+            && minimum <= 1
+            && receipts
+                .get(&release.identity())
+                .filter(|r| !r.audited)
+                .and_then(|r| haps::model::Release::verify(r.current.clone()).ok())
+                .is_some_and(|cur| crate::can_continue_unaudited(trust, &cur, release))
+    };
+    if options.allow_unaudited || inherits(trust, &root.release, options.minimum) {
         trust.authorize_with_policy(
             &root.release,
             options.allow_untrusted,
@@ -117,6 +137,7 @@ pub(super) async fn install(
                 .map_or(0, |r| r.minimum_attestations),
         );
         if release.event.id != root.release.event.id {
+            let dep_inherit_unaudited = inherits(trust, release, minimum);
             let _ = ensure_audited(
                 home,
                 config,
@@ -124,6 +145,7 @@ pub(super) async fn install(
                 candidate,
                 AuditOptions {
                     minimum,
+                    inherit_unaudited: dep_inherit_unaudited,
                     // Choosing one publisher does not implicitly trust every other
                     // publisher referenced by that publisher's package.
                     allow_untrusted: allow_foreign_untrusted
@@ -142,6 +164,10 @@ pub(super) async fn install(
     }
     let identity = root.release.identity();
     installation
-        .install_plan_checked(&requests, if_current.map(|id| (identity.as_str(), id)))
+        .install_reviewed(
+            &requests,
+            if_current.map(|id| (identity.as_str(), id)),
+            Some((&receipts, trust)),
+        )
         .await
 }

@@ -587,14 +587,18 @@ publisher/name identity for subsequent commands.
 
 ### Release audits
 
-By default, every install, update, and rollback requires at least one **explicit audit of the
+By default, a fresh install requires at least one **explicit audit of the
 exact signed release** from your social graph. Ordinary vouches and clean scanner
 reports do not count. Your own completed review counts for you; a publisher's own
 audit does not count for other readers. Muted reviewers, withdrawals, and audits
-of another version or platform do not count. Existing installations keep working,
-but their next update or rollback needs an audit. These commands are available from Haps 0.1.13.
+of another version or platform do not count. At the default threshold, an unaudited installation can update or roll back to
+another unaudited release of the same package and publisher. Haps checks for
+current audits, warnings and mutes first. An audited installation, a higher
+threshold or a new dependency still requires audits. This also applies to
+non-interactive updates. Haps remembers audited installs in new receipts and
+checks available audit records for older ones.
 
-To bypass the audit threshold for one operation, use `--allow-unaudited`:
+To explicitly bypass the audit threshold, use `--allow-unaudited`:
 
 ```sh
 haps install alice/hello --allow-unaudited
@@ -606,7 +610,7 @@ This records no audit and preserves your configured threshold for future operati
 Signatures, payload integrity, social filtering, direct mutes, and release warnings
 still apply. It cannot be combined with audit-review options.
 
-When an interactive install or update lacks an audit (with default threshold 1, no active warnings, and no mute), Haps warns that the release is unaudited and offers a choice menu defaulting to **Cancel**: **Cancel**, **Audit and install** (when pinned source is declared), or **Install without audit (this time only)**. Non-interactive runs and installations with `--require-attestations` > 1 never offer an interactive skip. In Iris App Store (desktop GUI), unaudited apps similarly show a warning banner and an unchecked opt-in checkbox to install/update unaudited for that operation only, while keeping active warnings and muted publishers blocked.
+When an interactive install or update needs an audit and lacks one (with default threshold 1, no active warnings, and no mute), Haps warns that the release is unaudited and offers a choice menu defaulting to **Cancel**: **Cancel**, **Audit and install** (when pinned source is declared), or **Install without audit (also allows unaudited updates by default)**. Non-interactive runs and installations with `--require-attestations` > 1 never offer an interactive skip. In Iris App Store (desktop GUI), unaudited apps similarly show a warning banner and an unchecked opt-in checkbox to install/update unaudited, while keeping active warnings and muted publishers blocked.
 
 Choosing **Audit and install** runs:
 
@@ -653,7 +657,7 @@ On an interactive failure, Haps offers a menu defaulting to **Stop**:
 
 - **Publish a public warning** (on blocking, malicious, or unrepairable findings) — previews the signed warning and asks **Publish this warning? y/N** (No is always the default, even when successful audit publication is enabled).
 - **Repair with agent** (on repairable or actionable failures, disabled for `malicious` or `unrepairable` packages) — prepares a repair checkout, runs the chosen coding agent with explicit confirmation, previews the diff, optionally pushes a public `htree://npub.../<repo>` fork and opens a NIP-34 PR (`htree pr create`), then runs a **separate** read-only audit and sandboxed build before installing locally.
-- **Install without audit (this time only)** (only on non-blocking `incomplete` results with threshold 1).
+- **Install without audit (also allows unaudited updates by default)** (only on non-blocking `incomplete` results with threshold 1).
 
 Non-interactive failures never publish warnings, start repairs, or bypass audits.
 

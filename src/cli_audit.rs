@@ -44,7 +44,7 @@ pub(super) fn prompt_unaudited(
         let items = [
             "Cancel",
             "Audit and install",
-            "Install without audit (this time only)",
+            "Install without audit (also allows unaudited updates by default)",
         ];
         let choice = dialoguer::Select::new()
             .with_prompt("This release needs an audit. How do you want to proceed?")
@@ -60,7 +60,10 @@ pub(super) fn prompt_unaudited(
         eprintln!(
             "Warning: {label} {version} has no trusted audits and no pinned source to audit."
         );
-        let items = ["Cancel", "Install without audit (this time only)"];
+        let items = [
+            "Cancel",
+            "Install without audit (also allows unaudited updates by default)",
+        ];
         let choice = dialoguer::Select::new()
             .with_prompt("This release has no trusted audits. How do you want to proceed?")
             .items(items)
@@ -204,7 +207,7 @@ async fn handle_failure_inner(
     if !finding.is_warnable() && !finding.is_beyond_repair() && minimum == 1 {
         actions.push((
             Choice::Bypass,
-            "Install without audit (bypass for this operation only)",
+            "Install without audit (also allows unaudited updates by default)",
         ));
     }
     if actions.len() == 1 {

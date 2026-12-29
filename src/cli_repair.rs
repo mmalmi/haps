@@ -633,6 +633,7 @@ async fn run_inner(
                         allow_untrusted: true,
                         allow_warnings: false,
                         allow_unaudited: false,
+                        inherit_unaudited: false,
                         minimum: 1,
                     },
                     false,

@@ -493,6 +493,7 @@ pub(super) async fn execute_build(
                 allow_untrusted: true,
                 allow_warnings: false,
                 allow_unaudited: false,
+                inherit_unaudited: false,
                 minimum: 1,
             },
             false,

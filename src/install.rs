@@ -13,12 +13,17 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Receipt {
     pub current: Event,
     pub previous: Option<Event>,
     #[serde(default)]
     pub minimum_attestations: usize,
+    /// Remember positive evidence even when a later lookup loses it.
+    #[serde(default)]
+    pub audited: bool,
+    #[serde(default)]
+    pub previous_audited: bool,
 }
 
 pub struct Installation {
@@ -304,11 +309,11 @@ impl Installation {
         .await
     }
     pub fn rollback(&self, name: &str) -> Result<()> {
-        self.rollback_dependencies(name, None)
+        self.rollback_dependencies(name, None, None)
     }
     /// Activate only the exact rollback closure the caller has authorized.
     pub fn rollback_checked(&self, name: &str, expected: &[Release]) -> Result<()> {
-        self.rollback_dependencies(name, Some(expected))
+        self.rollback_dependencies(name, Some(expected), None)
     }
     pub fn remove(&self, name: &str) -> Result<()> {
         self.remove_checked(name, None)
@@ -735,6 +740,8 @@ mod tests {
                 current: release.event.clone(),
                 previous: None,
                 minimum_attestations: 0,
+                audited: false,
+                previous_audited: false,
             },
         )]);
         installation.save_desktop_change(None, Some(&release.event), &receipts)?;

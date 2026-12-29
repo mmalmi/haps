@@ -14,9 +14,16 @@ pub fn valid(event: &Event) -> bool {
 
 /// Query indexes and relays through the shared router for exact-release findings.
 pub async fn refresh(lookup: &crate::lookup::Lookup, releases: &[Release]) -> Result<Vec<Event>> {
+    Ok(refresh_with_status(lookup, releases).await?.0)
+}
+
+pub async fn refresh_with_status(
+    lookup: &crate::lookup::Lookup,
+    releases: &[Release],
+) -> Result<(Vec<Event>, bool)> {
     let releases: Vec<_> = releases.iter().take(128).collect();
     if releases.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), false));
     }
     let ids: Vec<_> = releases.iter().map(|r| r.event.id.to_hex()).collect();
     let packages: Vec<_> = releases
@@ -48,10 +55,6 @@ pub async fn refresh(lookup: &crate::lookup::Lookup, releases: &[Release]) -> Re
             .custom_tags(SingleLetterTag::uppercase(Alphabet::A), packages)
             .limit(LIMIT),
     ];
-    Ok(lookup
-        .query(filters)
-        .await?
-        .into_iter()
-        .filter(valid)
-        .collect())
+    let (events, available) = lookup.query_with_status(filters).await?;
+    Ok((events.into_iter().filter(valid).collect(), available))
 }

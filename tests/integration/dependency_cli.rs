@@ -277,3 +277,87 @@ async fn explicit_parent_does_not_trust_foreign_dependencies_or_override_mutes()
     assert_eq!(installed.receipt("parent")?.current.id, root.event.id);
     Ok(())
 }
+
+#[tokio::test]
+async fn unaudited_parent_update_still_requires_audits_for_new_dependencies() -> anyhow::Result<()>
+{
+    let temp = tempfile::tempdir()?;
+    let home = temp.path().join("reader");
+    let payload = temp.path().join("payload");
+    fs::create_dir(&payload)?;
+    fs::write(payload.join("data"), "fixture")?;
+    let repo = Repository::local(temp.path().join("repo"))?;
+    let keys = nostr::Keys::generate();
+    let spec = |name: &str, version: &str, dependencies: Vec<Dependency>| PackageSpec {
+        name: name.into(),
+        version: version.parse().unwrap(),
+        target: target().into(),
+        description: "Dependency CLI fixture".into(),
+        commands: BTreeMap::new(),
+        dependencies,
+        source: None,
+        app: None,
+        desktop: None,
+    };
+    let pin = |release: &haps::model::Release| Dependency {
+        package: release.identity(),
+        release: release.event.id.to_hex(),
+    };
+    let v1 = repo
+        .publish(&keys, spec("parent", "1.0.0", vec![]), &payload)
+        .await?;
+    let new_dep = repo
+        .publish(&keys, spec("fresh-dep", "1.0.0", vec![]), &payload)
+        .await?;
+    ok(&home, &["identity", "init"]);
+    ok(
+        &home,
+        &[
+            "source",
+            "add",
+            "fixture",
+            repo.path().unwrap().to_str().unwrap(),
+            "--author",
+            &keys.public_key().to_hex(),
+        ],
+    );
+    ok(
+        &home,
+        &[
+            "--non-interactive",
+            "install",
+            &v1.identity(),
+            "--allow-unaudited",
+            "--json",
+        ],
+    );
+    let v2 = repo
+        .publish(
+            &keys,
+            spec("parent", "2.0.0", vec![pin(&new_dep)]),
+            &payload,
+        )
+        .await?;
+    let denied = cli(
+        &home,
+        &["--non-interactive", "update", &v1.identity(), "--json"],
+    );
+    let denied_out = String::from_utf8_lossy(&denied.stdout);
+    assert!(
+        !denied.status.success(),
+        "new unaudited dependency must not inherit parent's unaudited update: {denied_out}"
+    );
+    assert!(
+        denied_out.contains("not authorized") && denied_out.contains("requires 1 audit"),
+        "expected audit error on new dependency, got: {denied_out}"
+    );
+    audit::local(&home, new_dep.event.id)?;
+    ok(
+        &home,
+        &["--non-interactive", "update", &v1.identity(), "--json"],
+    );
+    let installed = Installation::new(home)?.with_desktop_dir(None);
+    assert_eq!(installed.receipt("parent")?.current.id, v2.event.id);
+    assert_eq!(installed.receipt("fresh-dep")?.current.id, new_dep.event.id);
+    Ok(())
+}

@@ -482,7 +482,7 @@ pub(crate) struct InstallArgs {
     /// Require this many explicit audits (at least one unless explicitly bypassed).
     #[arg(long, default_value_t = 1)]
     pub(crate) require_attestations: usize,
-    /// Bypass the audit threshold for this operation only; preserve the saved policy.
+    /// Skip this audit. At the default threshold, unaudited releases can keep updating without audits.
     #[arg(long, conflicts_with_all = ["audit", "audit_agent", "audit_model", "publish_audit"])]
     pub(crate) allow_unaudited: bool,
     /// Audit source and build it; install matching published bytes or the reviewed local output.
@@ -520,7 +520,7 @@ struct UpdateArgs {
     /// Override trusted release warnings for this operation only.
     #[arg(long)]
     allow_warnings: bool,
-    /// Bypass the audit threshold for this operation only; preserve the saved policy.
+    /// Skip this audit. At the default threshold, unaudited releases can keep updating without audits.
     #[arg(long, conflicts_with_all = ["audit", "audit_agent", "audit_model", "publish_audit"])]
     allow_unaudited: bool,
     #[arg(long)]
@@ -607,7 +607,7 @@ struct ListArgs {
 #[derive(Args)]
 struct RollbackArgs {
     package: String,
-    /// Bypass the audit threshold for this operation only; preserve the saved policy.
+    /// Skip this audit. At the default threshold, unaudited releases can keep updating without audits.
     #[arg(long)]
     allow_unaudited: bool,
 }
@@ -1273,6 +1273,7 @@ struct AuditOptions<'a> {
     allow_untrusted: bool,
     allow_warnings: bool,
     allow_unaudited: bool,
+    inherit_unaudited: bool,
     minimum: usize,
 }
 
@@ -1286,7 +1287,9 @@ async fn ensure_audited(
     let release = &candidate.release;
     trust.authorize_with_policy(release, options.allow_untrusted, 0, options.allow_warnings)?;
     if options.allow_unaudited {
-        eprintln!("Warning: bypassing the audit requirement for this operation only.");
+        eprintln!(
+            "Warning: bypassing the audit requirement. Unaudited releases can keep updating without audits at the default threshold."
+        );
         return Ok(true);
     }
     let enough = trust.audits(release).len() >= options.minimum.max(1);
@@ -1299,6 +1302,12 @@ async fn ensure_audited(
     );
     if enough && !requested {
         return Ok(false);
+    }
+    if !requested && options.inherit_unaudited && options.minimum <= 1 {
+        eprintln!(
+            "Note: updating without audit because the currently installed release is unaudited."
+        );
+        return Ok(true);
     }
     let interactive = is_interactive(options.non_interactive);
     if !requested {
@@ -1315,7 +1324,9 @@ async fn ensure_audited(
                         .map(|()| false);
                 }
                 cli_audit::UnauditedAction::InstallUnaudited => {
-                    eprintln!("Warning: bypassing the audit requirement for this operation only.");
+                    eprintln!(
+                        "Warning: bypassing the audit requirement. Unaudited releases can keep updating without audits at the default threshold."
+                    );
                     return Ok(true);
                 }
                 cli_audit::UnauditedAction::Audit => {}
@@ -1399,7 +1410,9 @@ async fn ensure_audited(
             .await
             {
                 Ok(cli_audit::FailureResolution::InstallUnaudited) => {
-                    eprintln!("Warning: bypassing the audit requirement for this operation only.");
+                    eprintln!(
+                        "Warning: bypassing the audit requirement. Unaudited releases can keep updating without audits at the default threshold."
+                    );
                     return Ok(true);
                 }
                 Ok(cli_audit::FailureResolution::Abort)
@@ -2881,6 +2894,7 @@ async fn run_update(
     let minimum_attestations = receipt
         .as_ref()
         .map_or(1, |r| r.minimum_attestations.max(1));
+    let was_audited = receipt.as_ref().is_some_and(|r| r.audited);
     let current = receipt.map(|r| Release::verify(r.current)).transpose()?;
     ensure!(
         if_current.is_none_or(|id| current.as_ref().is_some_and(|r| r.event.id == id)),
@@ -2892,9 +2906,14 @@ async fn run_update(
         .unwrap_or(package.clone());
     progress.stage("Reading package catalogs");
     let choices = candidates_for_version(home, config, &identity, None, target(), None).await?;
-    let releases: Vec<_> = choices.iter().map(|c| c.release.clone()).collect();
+    let mut releases: Vec<_> = choices.iter().map(|c| c.release.clone()).collect();
+    if let Some(cur) = &current
+        && !releases.iter().any(|r| r.event.id == cur.event.id)
+    {
+        releases.push(cur.clone());
+    }
     progress.stage("Checking release attestations and warnings");
-    refresh_feedback(home, config, trust, &releases).await?;
+    let refreshed = refresh_feedback(home, config, trust, &releases).await?;
     progress.clear();
     let candidate = select(
         choices,
@@ -2913,6 +2932,12 @@ async fn run_update(
         release_id.is_none_or(|id| id == candidate.release.event.id),
         "available release changed; check for updates again"
     );
+    let can_inherit = refreshed
+        && !was_audited
+        && minimum_attestations <= 1
+        && current
+            .as_ref()
+            .is_some_and(|cur| can_continue_unaudited(trust, cur, &candidate.release));
     if check {
         let current = current.context("no signed receipt for this installation")?;
         let unchanged = current.event.id == candidate.release.event.id;
@@ -2932,6 +2957,7 @@ async fn run_update(
                 "current": release_json(&current, trust, &config.aliases),
                 "release": release_json(&candidate.release, trust, &config.aliases),
                 "minimum_attestations": minimum_attestations,
+                "inherit_unaudited": can_inherit,
             })
         );
         return Ok(());
@@ -2939,6 +2965,11 @@ async fn run_update(
     if let Some(installer) = &bootstrap {
         installer.validate_release(&candidate.release)?;
     }
+    let audit_requested = audit
+        || audit_review.audit_agent.is_some()
+        || audit_review.audit_model.is_some()
+        || audit_review.publish_audit.is_some();
+    let inherit_unaudited = !allow_unaudited && !audit_requested && can_inherit;
     let options = AuditOptions {
         requested: audit,
         review: &audit_review,
@@ -2946,11 +2977,13 @@ async fn run_update(
         allow_untrusted: allow_untrusted || package.contains('/'),
         allow_warnings,
         allow_unaudited,
+        inherit_unaudited,
         minimum: minimum_attestations,
     };
-    let allow_unaudited = ensure_audited(home, config, trust, &candidate, options).await?;
+    let root_allow_unaudited = ensure_audited(home, config, trust, &candidate, options).await?;
     let options = AuditOptions {
-        allow_unaudited,
+        // An inherited exception is never a blanket dependency override.
+        allow_unaudited: root_allow_unaudited && !inherit_unaudited,
         ..options
     };
     install_authorized_candidate(
@@ -2962,7 +2995,7 @@ async fn run_update(
         options,
         allow_untrusted,
         &[],
-        if_current,
+        if_current.or_else(|| current.as_ref().map(|cur| cur.event.id)),
         json,
     )
     .await?;
@@ -2980,6 +3013,15 @@ async fn run_update(
     )
 }
 
+fn can_continue_unaudited(trust: &Trust, current: &Release, next: &Release) -> bool {
+    current.identity() == next.identity()
+        && trust.audits(current).is_empty()
+        && trust.warnings(current).is_empty()
+        && trust.warnings(next).is_empty()
+        && !trust.muted(&next.author())
+        && !trust.overmuted(&next.author())
+}
+
 async fn run_rollback(
     home: &Path,
     config: &Config,
@@ -2989,19 +3031,37 @@ async fn run_rollback(
     allow_unaudited: bool,
 ) -> Result<()> {
     let plan = installation.rollback_plan(&package)?;
-    refresh_feedback(home, config, trust, &plan).await?;
+    let receipts = installation.receipts()?;
+    let mut to_refresh = plan.clone();
+    let mut current_states = Vec::with_capacity(plan.len());
     for release in &plan {
-        let receipt = installation.receipt(&release.identity())?;
-        if allow_unaudited {
+        let receipt = receipts
+            .get(&release.identity())
+            .context("missing rollback receipt")?;
+        let current = Release::verify(receipt.current.clone())?;
+        if !to_refresh.iter().any(|r| r.event.id == current.event.id) {
+            to_refresh.push(current.clone());
+        }
+        current_states.push((receipt, current));
+    }
+    let refreshed = refresh_feedback(home, config, trust, &to_refresh).await?;
+    for (release, (receipt, current)) in plan.iter().zip(&current_states) {
+        let inherit_unaudited = refreshed
+            && !receipt.audited
+            && receipt.minimum_attestations <= 1
+            && can_continue_unaudited(trust, current, release);
+        if allow_unaudited || inherit_unaudited {
             trust.authorize_with_policy(release, true, 0, false)?;
         } else {
             trust.authorize_install(release, true, receipt.minimum_attestations, false)?;
         }
     }
     if allow_unaudited {
-        eprintln!("Warning: bypassing the audit requirement for this operation only.");
+        eprintln!(
+            "Warning: bypassing the audit requirement. Unaudited releases can keep updating without audits at the default threshold."
+        );
     }
-    installation.rollback_checked(&package, &plan)?;
+    installation.rollback_dependencies(&package, Some(&plan), Some((&receipts, trust)))?;
     println!("Rolled back {package}");
     Ok(())
 }
@@ -3949,9 +4009,9 @@ async fn refresh_feedback(
     config: &Config,
     trust: &mut Trust,
     releases: &[Release],
-) -> Result<()> {
+) -> Result<bool> {
     if releases.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     let result = async {
         let relay = optional_relay_bus(home, config, "feedback").await;
@@ -3959,20 +4019,19 @@ async fn refresh_feedback(
         let lookup = Discovery::open(home)?
             .event_lookup(relay, &indexes, std::time::Duration::from_secs(3))
             .await?;
-        let events: Vec<Event> = futures::future::try_join_all(
+        let batches = futures::future::try_join_all(
             releases
                 .chunks(128)
-                .map(|batch| haps::feedback::refresh(&lookup, batch)),
+                .map(|batch| haps::feedback::refresh_with_status(&lookup, batch)),
         )
-        .await?
-        .into_iter()
-        .flatten()
-        .collect();
-        Ok::<_, anyhow::Error>(events)
+        .await?;
+        let available = batches.iter().all(|(_, ok)| *ok);
+        let events = batches.into_iter().flat_map(|(events, _)| events).collect();
+        Ok::<_, anyhow::Error>((events, available))
     }
     .await;
-    let events = match result {
-        Ok(events) => events,
+    let (events, available) = match result {
+        Ok(result) => result,
         Err(error) => {
             if haps::verbose_diagnostics() {
                 eprintln!(
@@ -3981,10 +4040,11 @@ async fn refresh_feedback(
             } else {
                 eprintln!("Feedback refresh unavailable; cached findings may be incomplete.");
             }
-            return Ok(());
+            return Ok(false);
         }
     };
-    ingest_feedback_events(home, trust, events)
+    ingest_feedback_events(home, trust, events)?;
+    Ok(available)
 }
 
 async fn flush_announcements(

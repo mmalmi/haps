@@ -255,9 +255,17 @@ impl Lookup {
     }
 
     pub async fn query(&self, filters: Vec<Filter>) -> Result<Vec<Event>> {
+        Ok(self.query_with_status(filters).await?.0)
+    }
+
+    /// Keep useful results, but expose source failures to policy decisions.
+    pub(crate) async fn query_with_status(
+        &self,
+        filters: Vec<Filter>,
+    ) -> Result<(Vec<Event>, bool)> {
         let mut updates = self.query_updates(filters);
         let mut events = BTreeMap::new();
-        let mut warned_unavailable = false;
+        let mut available = true;
         while let Some(batch) = updates.next().await {
             match batch {
                 Ok(batch) => {
@@ -268,15 +276,15 @@ impl Lookup {
                 Err(error) => {
                     if crate::verbose_diagnostics() {
                         eprintln!("Event source unavailable; results may be incomplete: {error}");
-                    } else if !warned_unavailable {
-                        warned_unavailable = true;
+                    } else if available {
                         eprintln!(
                             "Some event sources were unavailable; results may be incomplete."
                         );
                     }
+                    available = false;
                 }
             }
         }
-        Ok(events.into_values().take(2048).collect())
+        Ok((events.into_values().take(2048).collect(), available))
     }
 }

@@ -1463,7 +1463,10 @@ class Hapstore:
         has_warnings = bool(row.get('warnings'))
         is_muted = bool(row.get('muted'))
         has_audits = len(row.get('audits') or []) >= minimum_attestations
+        inherited = (action == 'Update' and check.get('inherit_unaudited') is True
+                     and minimum_attestations == 1 and not has_audits and not is_muted and not has_warnings)
         can_skip_audit = (
+            not inherited and
             action in ('Install', 'Update')
             and not has_audits
             and not has_warnings
@@ -1499,6 +1502,9 @@ class Hapstore:
                         'A trusted reviewer warned against this version. Iris App Store does not bypass active warnings.')
                 tk.Label(banner, text=note, wraplength=476, justify='left', anchor='w',
                          font=self.fonts['small'], bg=c['danger_bg'], fg=c['danger_fg']).pack(anchor='w', fill='x')
+            elif inherited:
+                ttk.Label(frame, text='Both versions are unaudited. Your current settings allow this update.',
+                          wraplength=476).pack(anchor='w', pady=(0, 12))
             elif can_skip_audit:
                 banner = tk.Frame(frame, bg=c['warning_bg'], padx=12, pady=10)
                 banner.pack(fill='x', pady=(0, 10))
@@ -1506,10 +1512,10 @@ class Hapstore:
                 tk.Label(banner, text=note, wraplength=476, justify='left', anchor='w',
                          font=self.fonts['small'], bg=c['warning_bg'], fg=c['warning_fg']).pack(anchor='w', fill='x')
                 self.unaudited_var = tk.BooleanVar(value=False)
-                verb = 'Install' if action == 'Install' else 'Update to'
+                verb = 'Install' if action == 'Install' else 'Update'
                 self.unaudited_check = ttk.Checkbutton(
                     frame,
-                    text=f'{verb} this unaudited version anyway (this time only)',
+                    text=f'{verb} without audit (also allows unaudited updates by default)',
                     variable=self.unaudited_var,
                 )
                 self.unaudited_check.pack(anchor='w', pady=(0, 12))
@@ -1547,7 +1553,7 @@ class Hapstore:
                 try:
                     self.haps.run(*args, as_json=action != 'Remove')
                     verb = {'Remove': 'Removed', 'Update': 'Updated', 'Install': 'Installed'}[action]
-                    suffix = ' (unaudited).' if skip_audit else '.'
+                    suffix = ' (unaudited).' if skip_audit or inherited else '.'
                     return f'{verb} {self.row_app_name(row)}{suffix}'
                 except (OSError, ValueError, RuntimeError) as error:
                     return problem(error)
@@ -1569,7 +1575,7 @@ class Hapstore:
         if self.unaudited_check is not None:
             self.unaudited_check.configure(command=sync_apply_button)
             sync_apply_button()
-        elif action in ('Install', 'Update') and (is_muted or has_warnings or not has_audits):
+        elif action in ('Install', 'Update') and (is_muted or has_warnings or (not has_audits and not inherited)):
             self.apply_button.state(['disabled'])
         dialog.protocol('WM_DELETE_WINDOW', dismiss)
         dialog.bind('<Escape>', lambda _: dismiss())

@@ -30,6 +30,16 @@ impl Installation {
         requests: &[InstallRequest<'_>],
         expected: Option<(&str, nostr::EventId)>,
     ) -> Result<()> {
+        self.install_reviewed(requests, expected, None).await
+    }
+
+    /// Check the receipts used for the audit decision again under the lock.
+    pub async fn install_reviewed(
+        &self,
+        requests: &[InstallRequest<'_>],
+        expected: Option<(&str, nostr::EventId)>,
+        review: Option<(&BTreeMap<String, Receipt>, &crate::trust::Trust)>,
+    ) -> Result<()> {
         ensure!(
             !requests.is_empty() && requests.len() <= crate::dependencies::MAX_PACKAGES,
             "invalid installation plan size"
@@ -61,6 +71,12 @@ impl Installation {
                 "duplicate package in installation plan"
             );
             let old = before.get(&identity);
+            if let Some((receipts, _)) = review {
+                ensure!(
+                    old == receipts.get(&identity),
+                    "installation changed after authorization; retry"
+                );
+            }
             let unchanged = old.is_some_and(|r| r.current.id == release.event.id);
             if let Some(old) = old.filter(|_| !unchanged) {
                 let installed = Release::verify(old.current.clone())?;
@@ -76,6 +92,15 @@ impl Installation {
                 identity,
                 Receipt {
                     current: release.event.clone(),
+                    audited: (unchanged && old.is_some_and(|r| r.audited))
+                        || review.is_some_and(|(_, trust)| !trust.audits(&release).is_empty()),
+                    previous_audited: old.is_some_and(|r| {
+                        if unchanged {
+                            r.previous_audited
+                        } else {
+                            r.audited
+                        }
+                    }),
                     previous: if unchanged {
                         old.and_then(|r| r.previous.clone())
                     } else {
@@ -149,10 +174,11 @@ impl Installation {
         crate::dependencies::resolve_verified(&root, &retained)
     }
 
-    pub(super) fn rollback_dependencies(
+    pub fn rollback_dependencies(
         &self,
         name: &str,
         expected: Option<&[Release]>,
+        review: Option<(&BTreeMap<String, Receipt>, &crate::trust::Trust)>,
     ) -> Result<()> {
         let _guard = lock(&self.home.join(".install.lock"))?;
         let before = self.receipts()?;
@@ -178,6 +204,12 @@ impl Installation {
             let old = before
                 .get(&identity)
                 .context("dependency receipt is unavailable")?;
+            if let Some((receipts, _)) = review {
+                ensure!(
+                    Some(old) == receipts.get(&identity),
+                    "installation changed after rollback authorization; retry"
+                );
+            }
             if old.current.id == release.event.id {
                 continue;
             }
@@ -185,6 +217,9 @@ impl Installation {
                 identity.clone(),
                 Receipt {
                     current: release.event.clone(),
+                    audited: old.previous_audited
+                        || review.is_some_and(|(_, trust)| !trust.audits(release).is_empty()),
+                    previous_audited: old.audited,
                     previous: Some(old.current.clone()),
                     minimum_attestations: old.minimum_attestations,
                 },
