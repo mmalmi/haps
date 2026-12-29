@@ -248,6 +248,7 @@ async fn install_inner(
             allow_untrusted: effective_allow_untrusted,
             allow_warnings,
             allow_unaudited,
+            inherit_unaudited: false,
             minimum: effective_minimum,
         },
     )
@@ -270,6 +271,7 @@ async fn install_inner(
             allow_untrusted: effective_allow_untrusted,
             allow_warnings,
             allow_unaudited,
+            inherit_unaudited: false,
             minimum: effective_minimum,
         },
         allow_untrusted,

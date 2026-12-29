@@ -90,10 +90,19 @@ pub(super) async fn install(
         ..options
     };
     if ordered.len() > 1 {
-        refresh_feedback(home, config, trust, &ordered).await?;
+        let mut to_refresh = ordered.clone();
+        for release in &ordered {
+            if let Some(receipt) = receipts.get(&release.identity())
+                && let Ok(current) = haps::model::Release::verify(receipt.current.clone())
+                && !to_refresh.iter().any(|r| r.event.id == current.event.id)
+            {
+                to_refresh.push(current);
+            }
+        }
+        refresh_feedback(home, config, trust, &to_refresh).await?;
     }
     // Dependency discovery can bring in new warnings about the root as well.
-    if options.allow_unaudited {
+    if options.allow_unaudited || (options.inherit_unaudited && options.minimum <= 1) {
         trust.authorize_with_policy(
             &root.release,
             options.allow_untrusted,
@@ -117,6 +126,12 @@ pub(super) async fn install(
                 .map_or(0, |r| r.minimum_attestations),
         );
         if release.event.id != root.release.event.id {
+            let dep_inherit_unaudited = options.inherit_unaudited
+                && minimum <= 1
+                && receipts
+                    .get(&release.identity())
+                    .and_then(|r| haps::model::Release::verify(r.current.clone()).ok())
+                    .is_some_and(|cur| trust.audits(&cur).is_empty());
             let _ = ensure_audited(
                 home,
                 config,
@@ -124,6 +139,7 @@ pub(super) async fn install(
                 candidate,
                 AuditOptions {
                     minimum,
+                    inherit_unaudited: dep_inherit_unaudited,
                     // Choosing one publisher does not implicitly trust every other
                     // publisher referenced by that publisher's package.
                     allow_untrusted: allow_foreign_untrusted

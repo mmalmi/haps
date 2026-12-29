@@ -1281,3 +1281,108 @@ async fn bare_catalog_reads_latest_per_author_even_without_package_cards() -> an
     assert!(latest.iter().any(|r| r.event.id == two.event.id));
     Ok(())
 }
+
+#[tokio::test]
+async fn unaudited_current_release_updates_without_requiring_audit_while_keeping_guards()
+-> anyhow::Result<()> {
+    let fixture = Fixture::new("iris").await?;
+    let reader = Keys::generate();
+    let home = fixture.temp.path().join("unaudited-home");
+    let server = Server::new(fixture.repo.path().unwrap().into(), true);
+    let identity = fixture.release.identity();
+    let v1 = payload_release(&fixture, "1.9.0").await?;
+    let v2 = payload_release(&fixture, "1.10.0").await?;
+    let v3 = payload_release(&fixture, "1.11.0").await?;
+
+    latest_catalog(&fixture, std::slice::from_ref(&v1), 1).await?;
+    configure(&fixture, &home, &reader, Some(server.url.as_str()))?;
+
+    // Fresh install of an unaudited release still requires explicit bypass.
+    let (ok, output) = command(&fixture, &home, &["install", &identity, "--json"])?;
+    assert!(
+        !ok && output.contains("requires 1 audit"),
+        "fresh unaudited install must still require audit: {output}"
+    );
+    let (ok, output) = command(
+        &fixture,
+        &home,
+        &["install", &identity, "--allow-unaudited", "--json"],
+    )?;
+    assert!(ok, "unaudited install failed: {output}");
+    assert_current(&home, &identity, &v1)?;
+
+    // Because v1 is unaudited (default threshold 1), updating to v2 works non-interactively
+    // without requiring --allow-unaudited, and rollback back to v1 works too.
+    latest_catalog(&fixture, &[v1.clone(), v2.clone()], 2).await?;
+    let (ok, output) = command(
+        &fixture,
+        &home,
+        &[
+            "update",
+            &identity,
+            "--if-current",
+            &v1.event.id.to_hex(),
+            "--release",
+            &v2.event.id.to_hex(),
+            "--json",
+        ],
+    )?;
+    assert!(
+        ok,
+        "updating an unaudited release to next release must not fail on missing audit: {output}"
+    );
+    assert_current(&home, &identity, &v2)?;
+
+    let (ok, output) = command(&fixture, &home, &["rollback", &identity])?;
+    assert!(ok, "rolling back an unaudited release failed: {output}");
+    assert_current(&home, &identity, &v1)?;
+
+    // Warnings on the candidate release must still block updates even when current is unaudited.
+    let warning = haps::trust::warn_at(
+        &reader,
+        v3.event.id,
+        true,
+        "Known bad release".into(),
+        nostr::Timestamp::now().as_secs() * 1000,
+    )?;
+    let social_path = home.join("social.json");
+    let mut social: Vec<nostr::Event> = if social_path.exists() {
+        haps::model::read_json(&social_path)?
+    } else {
+        vec![]
+    };
+    social.push(warning);
+    fs::write(&social_path, serde_json::to_vec(&social)?)?;
+    latest_catalog(&fixture, &[v1.clone(), v2.clone(), v3.clone()], 3).await?;
+    let (ok, output) = command(&fixture, &home, &["update", &identity, "--json"])?;
+    assert!(
+        !ok && output.contains("warning"),
+        "warnings must still block updates from an unaudited release: {output}"
+    );
+    assert_current(&home, &identity, &v1)?;
+
+    // Hardened threshold (> 1) must still require audits even when current is unaudited.
+    let hardened_home = fixture.temp.path().join("hardened-home");
+    configure(&fixture, &hardened_home, &reader, Some(server.url.as_str()))?;
+    latest_catalog(&fixture, std::slice::from_ref(&v1), 4).await?;
+    let (ok, output) = command(
+        &fixture,
+        &hardened_home,
+        &[
+            "install",
+            &identity,
+            "--require-attestations",
+            "2",
+            "--allow-unaudited",
+            "--json",
+        ],
+    )?;
+    assert!(ok, "hardened install failed: {output}");
+    latest_catalog(&fixture, &[v1.clone(), v2.clone()], 5).await?;
+    let (ok, output) = command(&fixture, &hardened_home, &["update", &identity, "--json"])?;
+    assert!(
+        !ok && output.contains("requires 2 audit"),
+        "hardened threshold must still require audits on update: {output}"
+    );
+    Ok(())
+}
