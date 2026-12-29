@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build, package, smoke-test, index, and optionally publish Haps locally without GitHub Actions."""
 import argparse
+import base64
 import concurrent.futures
 import json
 import os
@@ -8,9 +9,9 @@ from pathlib import Path
 import platform
 import re
 import shlex
-import shutil
 import subprocess
 import sys
+import uuid
 
 try:
     import tomllib
@@ -24,6 +25,11 @@ from release import TARGETS, index as write_release_index  # noqa: E402
 MACOS_TARGETS = ('aarch64-apple-darwin', 'x86_64-apple-darwin')
 LINUX_TARGETS = ('x86_64-unknown-linux-gnu', 'aarch64-unknown-linux-gnu')
 WINDOWS_TARGETS = ('x86_64-pc-windows-msvc',)
+RUST_VERSION = json.loads((ROOT / 'scripts/build-inputs.json').read_text())['rust']['version']
+UBUNTU = {
+    'linux/amd64': 'ubuntu@sha256:9040fa528ca1bf83869d9572c53fa2047335e980ac5606774b369d3363d97591',
+    'linux/arm64': 'ubuntu@sha256:477286735e8d748f06cd3ed2891148bf5cdd1cd1651f1ec6931b79b5d308c056',
+}
 
 
 def git_output(*args, cwd=ROOT):
@@ -72,7 +78,7 @@ def run_checked(cmd, *, cwd=ROOT, env=None, dry_run=False):
 
 
 def build_macos_target(target, tag, output, dry_run=False):
-    env = dict(os.environ, MACOSX_DEPLOYMENT_TARGET='11.0', CARGO_INCREMENTAL='0')
+    env = dict(os.environ, RUSTUP_TOOLCHAIN=RUST_VERSION, MACOSX_DEPLOYMENT_TARGET='11.0', CARGO_INCREMENTAL='0')
     run_checked(['cargo', 'build', '--release', '--locked', '--target', target], env=env, dry_run=dry_run)
     pkg_cmd = [sys.executable, str(ROOT / 'scripts/release.py'), 'package',
                '--tag', tag, '--target', target, '--output', str(output)]
@@ -83,8 +89,7 @@ def build_macos_target(target, tag, output, dry_run=False):
 
 def build_linux_target_docker(target, tag, commit, output, dry_run=False):
     platform_arg = 'linux/amd64' if target.startswith('x86_64-') else 'linux/arm64'
-    rust_version = json.loads((ROOT / 'scripts/build-inputs.json').read_text())['rust']['version']
-    toolchain_bin = f'$HOME/.rustup/toolchains/haps-pinned-{rust_version}-{target}/bin'
+    toolchain_bin = f'$HOME/.rustup/toolchains/haps-pinned-{RUST_VERSION}-{target}/bin'
     docker_cmd = (
         f'set -euo pipefail; '
         f'export DEBIAN_FRONTEND=noninteractive CARGO_INCREMENTAL=0; '
@@ -105,26 +110,25 @@ def build_linux_target_docker(target, tag, commit, output, dry_run=False):
     cmd.extend([
         '-v', f'{ROOT}:/src:ro',
         '-v', f'{output}:/out',
-        'ubuntu:22.04', 'bash', '-lc', docker_cmd,
+        UBUNTU[platform_arg], 'bash', '-lc', docker_cmd,
     ])
     run_checked(cmd, dry_run=dry_run)
 
 
 def build_linux_target_ssh(host, target, tag, commit, output, dry_run=False):
-    remote_repo = f'/tmp/haps-release-{tag}-{target}'
+    remote_repo = f'/tmp/haps-release-{uuid.uuid4().hex}'
     remote_bare = '~/src/haps.git'
     run_checked(['ssh', host, f'mkdir -p ~/src && (test -d {remote_bare} || git init --bare {remote_bare})'],
                 dry_run=dry_run)
-    run_checked(['git', '-C', str(ROOT), 'push', '--force', f'{host}:{remote_bare}',
+    run_checked(['git', '-C', str(ROOT), 'push', f'{host}:{remote_bare}',
                  f'{commit}:refs/heads/release-{tag}', f'refs/tags/{tag}:refs/tags/{tag}'],
                 dry_run=dry_run)
     remote_script = (
         f'set -euo pipefail; '
-        f'rm -rf {shlex.quote(remote_repo)}; '
         f'git clone {remote_bare} {shlex.quote(remote_repo)}; '
         f'cd {shlex.quote(remote_repo)}; '
         f'git checkout --detach {shlex.quote(commit)}; '
-        f'CARGO_TARGET_DIR="$HOME/.cache/haps-release-target" cargo build --release --locked --target {shlex.quote(target)}; '
+        f'RUSTUP_TOOLCHAIN={RUST_VERSION} CARGO_TARGET_DIR="$HOME/.cache/haps-release-target" cargo build --release --locked --target {shlex.quote(target)}; '
         f'mkdir -p target/{shlex.quote(target)}/release; '
         f'cp "$HOME/.cache/haps-release-target/{target}/release/haps" target/{shlex.quote(target)}/release/haps; '
         f'python3 scripts/release.py package --tag {shlex.quote(tag)} --target {shlex.quote(target)} --output dist'
@@ -139,36 +143,45 @@ def build_linux_target_ssh(host, target, tag, commit, output, dry_run=False):
 
 
 def build_windows_target_ssh(host, target, tag, commit, output, dry_run=False):
+    def powershell(script):
+        encoded = base64.b64encode(script.encode('utf-16le')).decode('ascii')
+        return f'powershell.exe -NoProfile -EncodedCommand {encoded}'
+
     remote_bare = 'src/haps.git'
-    run_checked(['ssh', host,
-                 f'powershell -NoProfile -Command "New-Item -ItemType Directory -Force -Path $HOME\\src | Out-Null; '
-                 f'if (!(Test-Path $HOME\\src\\haps.git)) {{ git init --bare $HOME\\src\\haps.git }}"'],
-                dry_run=dry_run)
-    run_checked(['git', '-C', str(ROOT), 'push', '--force', f'{host}:{remote_bare}',
+    prepare = (
+        '$ErrorActionPreference = "Stop"; '
+        'New-Item -ItemType Directory -Force -Path "$HOME\\src" | Out-Null; '
+        'if (!(Test-Path "$HOME\\src\\haps.git")) { git init --bare "$HOME\\src\\haps.git"; exit $LASTEXITCODE }'
+    )
+    run_checked(['ssh', host, powershell(prepare)], dry_run=dry_run)
+    run_checked(['git', '-C', str(ROOT), 'push', f'{host}:{remote_bare}',
                  f'{commit}:refs/heads/release-{tag}', f'refs/tags/{tag}:refs/tags/{tag}'],
                 dry_run=dry_run)
+    work = 'haps-release-' + uuid.uuid4().hex
     ps = (
         f'$ErrorActionPreference = "Stop"; '
-        f'$work = Join-Path $HOME "src\\haps-release-{tag}"; '
-        f'if (Test-Path $work) {{ Remove-Item -Recurse -Force $work }}; '
+        f'$work = Join-Path $HOME "{work}"; '
         f'git clone (Join-Path $HOME "src\\haps.git") $work; '
         f'Set-Location $work; '
         f'git checkout --detach {commit}; '
+        f'if ($LASTEXITCODE) {{ throw "checkout failed" }}; '
+        f'$env:RUSTUP_TOOLCHAIN = "{RUST_VERSION}"; '
         f'cargo build --release --locked --target {target}; '
-        f'python scripts/release.py package --tag {tag} --target {target} --output dist'
+        f'if ($LASTEXITCODE) {{ throw "build failed" }}; '
+        f'python scripts/release.py package --tag {tag} --target {target} --output dist; exit $LASTEXITCODE'
     )
     cleanup_ps = (
-        f'$work = Join-Path $HOME "src\\haps-release-{tag}"; '
+        f'$work = Join-Path $HOME "{work}"; '
         f'if (Test-Path $work) {{ Remove-Item -Recurse -Force $work }}'
     )
     try:
-        run_checked(['ssh', host, f'powershell -NoProfile -ExecutionPolicy Bypass -Command {shlex.quote(ps)}'],
+        run_checked(['ssh', host, powershell(ps)],
                     dry_run=dry_run)
         archive_name = f'haps-{tag}-{target}.zip'
-        run_checked(['scp', f'{host}:src/haps-release-{tag}/dist/{archive_name}', str(output / archive_name)],
+        run_checked(['scp', f'{host}:{work}/dist/{archive_name}', str(output / archive_name)],
                     dry_run=dry_run)
     finally:
-        run_checked(['ssh', host, f'powershell -NoProfile -ExecutionPolicy Bypass -Command {shlex.quote(cleanup_ps)}'],
+        run_checked(['ssh', host, powershell(cleanup_ps)],
                     dry_run=dry_run)
 
 
@@ -197,12 +210,24 @@ def main(argv=None):
         parser.error('--publish requires --expected-root <CID>')
 
     targets = parse_targets(args.targets)
+    if args.publish and (args.allow_dirty or args.skip_index or set(targets) != set(TARGETS)):
+        parser.error('publication requires clean sources, all five targets and a fresh index')
     commit = validate_tag_and_source(args.tag, allow_dirty=args.allow_dirty)
     output = (args.output or (ROOT / 'dist' / f'release-{args.tag}')).resolve()
     if not args.dry_run:
         output.mkdir(parents=True, exist_ok=True)
 
     print(f'Local Haps release build: tag={args.tag} commit={commit} targets={",".join(targets)}', flush=True)
+
+    # Check the immutable helpers and public source before starting any builders.
+    machine = {'arm64': 'aarch64', 'amd64': 'x86_64'}.get(platform.machine().lower(), platform.machine())
+    suffix = {'darwin': 'apple-darwin', 'linux': 'unknown-linux-gnu', 'win32': 'pc-windows-msvc'}[sys.platform]
+    helpers = ROOT / 'work' / 'release-helpers' / f'{machine}-{suffix}'
+    run_checked([sys.executable, 'scripts/bundle.py'], dry_run=args.dry_run)
+    run_checked([sys.executable, 'scripts/bundle.py', '--target', f'{machine}-{suffix}',
+                 '--destination', str(helpers)], dry_run=args.dry_run)
+    run_checked([sys.executable, 'scripts/verify-public-source.py', '--commit', commit,
+                 '--helpers', str(helpers / 'libexec')], dry_run=args.dry_run)
 
     # Run independent host lanes concurrently: local macOS targets sequentially on Mac,
     # Linux targets via Docker/SSH, and Windows via SSH in parallel.

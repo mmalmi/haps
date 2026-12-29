@@ -175,13 +175,25 @@ class PublicSourceGate(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 module.verify('htree://npub1fixture/source', revision, ROOT)
 
-    def test_workflow_checks_source_before_build_and_publication(self):
-        workflow = (ROOT / '.github/workflows/release.yml').read_text()
-        source_job, build_job = workflow.split('  build:', 1)
-        self.assertIn('scripts/verify-public-source.py', source_job)
-        self.assertLess(source_job.index('Require successful CI'), source_job.index('scripts/verify-public-source.py'))
-        self.assertIn('needs: source', build_job)
-        self.assertIn('needs: [source, build]', build_job)
+    def test_local_release_checks_source_before_any_build(self):
+        self.assertFalse((ROOT / '.github/workflows/release.yml').exists())
+        spec = importlib.util.spec_from_file_location('local_release', ROOT / 'scripts/local-release.py')
+        release = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(release)
+        calls = []
+
+        def command(cmd, **kwargs):
+            calls.append(cmd)
+            if 'scripts/verify-public-source.py' in cmd:
+                raise RuntimeError('unavailable source')
+
+        with patch.object(release, 'validate_tag_and_source', return_value='a' * 40), \
+                patch.object(release, 'run_checked', side_effect=command):
+            with self.assertRaisesRegex(RuntimeError, 'unavailable source'):
+                release.main(['--tag', 'v0.1.33', '--dry-run'])
+        self.assertEqual([cmd[1] for cmd in calls],
+                         ['scripts/bundle.py', 'scripts/bundle.py', 'scripts/verify-public-source.py'])
+        self.assertIn('a' * 40, calls[-1])
 
 
 if __name__ == '__main__':

@@ -286,7 +286,7 @@ class ReleaseRecipeTest(unittest.TestCase):
                 local_release.build_linux_target_ssh(
                     'ubuntu-dev', 'x86_64-unknown-linux-gnu', 'v0.1.33', 'a' * 40, Path('/tmp/out'),
                 )
-        self.assertEqual(captured[-1], ['ssh', 'ubuntu-dev', 'rm -rf /tmp/haps-release-v0.1.33-x86_64-unknown-linux-gnu'])
+        self.assertRegex(captured[-1][-1], r'^rm -rf /tmp/haps-release-[0-9a-f]{32}$')
 
         captured.clear()
         with patch.object(local_release, 'run_checked', side_effect=fake_run):
@@ -294,7 +294,10 @@ class ReleaseRecipeTest(unittest.TestCase):
                 local_release.build_windows_target_ssh(
                     'win11-dev', 'x86_64-pc-windows-msvc', 'v0.1.33', 'a' * 40, Path('/tmp/out'),
                 )
-        self.assertIn('Remove-Item -Recurse -Force $work', captured[-1][-1])
+        import base64
+        cleanup = base64.b64decode(captured[-1][-1].split()[-1]).decode('utf-16le')
+        self.assertRegex(cleanup, r'haps-release-[0-9a-f]{32}')
+        self.assertIn('Remove-Item -Recurse -Force $work', cleanup)
 
 
 if __name__ == '__main__':

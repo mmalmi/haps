@@ -1380,67 +1380,34 @@ Package input manifests and upstream archive checksums live in `packages/`.
 
 ### Binary releases
 
-`.github/workflows/release.yml` builds native archives on five platforms from an
-existing stable version tag. It requires green Linux/macOS/Windows CI for that
-exact commit, checks the crate version against the tag, then extracts each archive
-and tests publishing, installing, and running its binary before creating a GitHub
-release. Binaries are built once and promoted unchanged to every download channel.
+Run `scripts/local-release.py` from a clean, tagged checkout after local checks
+pass. It checks the pinned Hashtree helpers and cold-fetches the exact public
+source history before starting the builders. The five packages share the tag
+and use locked dependencies. Each package is extracted and tested before
+indexing. A cross-built Intel Mac package gets static architecture, deployment
+target and dependency checks when the host cannot run it.
 
-CI and binary releases install Rust/Cargo 1.99.1 from the native archives pinned
-by SHA-256 in `scripts/build-inputs.json`; verification precedes extraction and
-execution. The compiler lives under the normal `.rustup/toolchains` directory,
-which the existing source-build isolation exposes read-only. On macOS, setup
-links the bundled LLVM library into the object-copy helper's relative library
-path and checks that the helper starts without rustup's library environment.
-Workflow actions
-use full commits. Builds use default Cargo features,
-`--release --locked`, and the selected native target. The five release targets
-are Linux GNU x86_64/aarch64, macOS x86_64/aarch64, and Windows x86_64 MSVC.
-Linux release runners use Ubuntu 22.04 and its preinstalled GNU linker/glibc;
-macOS uses Xcode/Apple SDKs on standard macOS 15 ARM or macOS 15 Intel with
-`MACOSX_DEPLOYMENT_TARGET=11.0`; Windows uses the preinstalled Visual Studio/MSVC
-and Windows SDK on Windows Server 2025. Git, Python 3 (with tar extraction
-filters), Bash, curl, archive tools, and the platform C toolchain must already be
-installed. Ubuntu's source-check job additionally requires Python 3.11+.
-Runner OS images and system libraries are external prerequisites, recorded in
-the hosted job logs; this does not claim bit-for-bit OS or compiler bootstrapping.
+Use a Mac with both Rust targets at the version in `scripts/build-inputs.json`,
+Python 3.11+, Xcode, Docker with both Linux architectures, and an SSH-accessible
+Windows MSVC builder with the matching Rust toolchain, Git and Python. Linux
+uses digest-pinned Ubuntu images and verified Rust archives. Record the SDK
+and system tool versions used for the release. Check disk capacity on each
+builder before starting. Set `HAPS_WINDOWS_SSH_HOST` to select the Windows VM.
+Use `--dry-run` to review the plan.
 
-Each binary-release job has a 35-minute deadline. Native builds use two Cargo
-workers, disable incremental compilation, and clear compiler wrappers and flags.
-On Windows, Cargo's cache, temporary files, and the pinned compiler share the runner's work drive. Before input acquisition,
-compilation, packaging, artifact transfers, and indexing, capacity checks require
-20 GiB free reserve on every output filesystem, plus the phase's planned growth,
-2 GiB for background writers, and 1 GiB response margin. The build entry plan is
-12 GiB: 4 GiB for authenticated Rust extraction and installation overlap, plus
-8 GiB for Cargo caches/targets, helper downloads, archive creation and the
-temporary extraction, signed package and installed payload copies. Source-helper
-staging and cold history share a 4 GiB plan; the publisher also allows 4 GiB for
-all five artifacts, overlapping download/extraction copies, indexing and upload
-scratch. Fresh checks precede each phase and record each job's final boundary.
-These are phase observations and planning allowances, not continuous quotas or
-free-space guarantees. A failed check stops the job without deleting runner data.
-
-Linux CI uses Ubuntu 24.04 with its existing AppArmor parser and runtime libraries.
-Its two additional test-tool packages are hash-pinned and installed without
-downloading dependencies. The Arch acceptance container is pinned by digest;
-fixed repository database hashes pin the downloaded package versions and
-checksums, which pacman verifies without refreshing the databases. These are CI
-setup steps. The canonical `haps.toml` source-build recipe installs no privileged
-host prerequisites and uses the caller's preinstalled Rust/Python tools and
-explicit build permissions. Different tools or system libraries can produce a
-different local payload; only Haps's complete payload comparison establishes a
-published-binary match.
-
-After bumping the version (`python3 scripts/release.py bump --version X.Y.Z`), committing, pushing `master`, and waiting for CI:
+After bumping the version with `python3 scripts/release.py bump --version X.Y.Z`,
+committing, testing and pushing the release commit, create and push its tag.
+Build once and promote those exact files. Check the existing release root and
+signed package listing before publishing. Add `--mirror-github` to the final
+command to mirror the same archives to GitHub Releases.
 
 ```sh
 python3 scripts/bundle.py --target "$(haps target)" --destination work/release-helpers
 git tag vX.Y.Z
-PATH="$PWD/work/release-helpers/libexec:$PATH" git push origin master
-git push github vX.Y.Z
-gh workflow run release.yml --repo mmalmi/haps -f tag=vX.Y.Z
-# Once the workflow succeeds, mirror its exact assets using the maintainer's htree identity:
-python3 scripts/publish-hashtree-release.py --tag vX.Y.Z --expected-root VERIFIED_RELEASES_ROOT_CID --expect-listing-head CURRENT_HAPS_LISTING_EVENT_ID
+PATH="$PWD/work/release-helpers/libexec:$PATH" git push origin master refs/tags/vX.Y.Z
+git push github refs/tags/vX.Y.Z
+python3 scripts/local-release.py --tag vX.Y.Z
+python3 scripts/publish-hashtree-release.py --tag vX.Y.Z --asset-dir dist/release-vX.Y.Z --expected-root VERIFIED_RELEASES_ROOT_CID --expect-listing-head CURRENT_HAPS_LISTING_EVENT_ID
 ```
 
 To pin bulk uploads to a specific origin, put its URL in a JSON array in
@@ -1450,8 +1417,6 @@ mirror checks the selected htree profile before downloading or uploading. Its
 list must be empty. Configure public readback endpoints in `read_servers`.
 This optional check uses Python 3.11 or newer.
 
-GitHub release workflow first cold-fetches the tagged commit from the configured
-Hashtree source and refuses to publish binaries if its history is incomplete.
 The `origin` push above uses the checksum-pinned Git helper to upload source
 through this repository's Hashtree remote.
 Resolve and verify the current `releases/haps` root before mirroring; the
@@ -1459,8 +1424,7 @@ Resolve and verify the current `releases/haps` root before mirroring; the
 verifies asset sizes/checksums and the tag's source commit,
 publishes and cold-fetches its source through `haps import-release --publish-source`,
 then uses `htree release publish` to retain previous versions and move `latest`.
-The publisher requires `gh`, `htree`, Python 3.11+, and the release identity already
-configured locally. Crates.io publication and website deployment remain separate
+The publisher requires `htree`, Python 3.11+ and the local release identity. GitHub mirroring also requires `gh`. Crates.io publication and website deployment remain separate
 steps after their checks. Never replace the files behind an existing release tag.
 
 Installer checks can be run without downloading or executing public binaries:
@@ -1469,5 +1433,5 @@ Installer checks can be run without downloading or executing public binaries:
 python3 scripts/run-python-tests.py --exclude omarchy_test.py
 # Optional full terminal audit/rebuild/install with an installed, signed-in agent:
 HAPS_LIVE_AUDIT=1 python3 -m unittest discover -s tests -p audit_live_test.py
-actionlint .github/workflows/release.yml .github/workflows/ci.yml
+actionlint .github/workflows/ci.yml
 ```
