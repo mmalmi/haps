@@ -4014,8 +4014,25 @@ async fn refresh_feedback(
         return Ok(false);
     }
     let result = async {
-        let relay = optional_relay_bus(home, config, "feedback").await;
+        let (relay, relay_failed) = if networking_enabled(config) {
+            match haps::discovery::relay_bus(home).await {
+                Ok(bus) => (bus.map(Arc::new), false),
+                Err(error) => {
+                    if haps::verbose_diagnostics() {
+                        eprintln!("Relay feedback unavailable; using indexes: {error:#}");
+                    } else {
+                        eprintln!("Relay feedback unavailable; using indexes.");
+                    }
+                    (None, true)
+                }
+            }
+        } else {
+            (None, false)
+        };
         let indexes = configured_indexes(config);
+        if relay_failed && indexes.is_empty() {
+            return Ok::<_, anyhow::Error>((Vec::new(), false));
+        }
         let lookup = Discovery::open(home)?
             .event_lookup(relay, &indexes, std::time::Duration::from_secs(3))
             .await?;

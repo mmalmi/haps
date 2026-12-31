@@ -632,8 +632,8 @@ impl Discovery {
             state.root.clone(),
             EventSource::local_index("haps-private"),
         );
-        let mut lookup =
-            crate::lookup::Lookup::default().index("haps-private", std::sync::Arc::new(bus))?;
+        let mut lookup = crate::lookup::Lookup::default()
+            .local_index("haps-private", std::sync::Arc::new(bus))?;
         for (location, author) in indexes {
             let reader = crate::index_reader::IndexReader::new(&self.home, location, author)
                 .with_timeout(window);
